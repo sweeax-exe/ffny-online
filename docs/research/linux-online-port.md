@@ -94,6 +94,15 @@ broken it (the deterministic layer is there, so they cannot), and it says nothin
 Also found on the way: rollback.c's stand-ins for the sound engine's allocator and the mixer locks were empty
 off Windows, so the first Linux boot died in the audio library (SIGFPE in `sub_0026236B`); fixed (819f0f41).
 
+## 5b. Linux against Linux online
+
+`dj.py scenario online --matches 2` run inside WSL (the relay built from the server source on Linux, two
+headless Linux copies, lockstep, `logs/dj/20261125-001044-online`): both matches started (lockstep, delay 3),
+ended by KO with the same winner on both copies, 10 and 20 step-hash checks equal, nothing in `problems`,
+208.6 s. Two fixes were needed first: the overlay's descriptor pool (e3412b04) and djlib's window pictures, which
+are Windows only. A Windows-against-Linux match (`RECOMP_TEST_CROSSPLAY=1`) is the next test: the copies must
+reach one relay (the relay in WSL on the VM's address), which dj.py's local-address rule does not allow yet.
+
 ## 6. Unit tests
 
 Windows: 1,569 passed, 676 skipped. Linux (WSL): 1,849 passed, 330 skipped, 1 failed
