@@ -5912,6 +5912,12 @@ static void build_fingerprint_of(uint8_t out[8], uint32_t content)
      * meets only copies like it. RECOMP_TEST_DETMATH_SAME_FP=1 (tests) lets it meet the others on
      * purpose, to measure the desync the libm difference causes. */
     if (recomp_detmath_mode() == 0 && !getenv("RECOMP_TEST_DETMATH_SAME_FP")) h2 = mix32(h2 ^ 0x444D3000u);
+#if !defined(_WIN32)
+    /* Linux and macOS meet only each other until cross-play with Windows is switched on (the owner's call,
+     * after the cross-platform replay check, tests/crossplatform): the same build number on another
+     * system is another fingerprint. RECOMP_TEST_CROSSPLAY=1 (tests) lets such a copy meet Windows copies. */
+    if (!getenv("RECOMP_TEST_CROSSPLAY")) h2 = mix32(h2 ^ 0x504F5358u);    /* "POSX" */
+#endif
     /* FFNY Online's community content (pc_content.c): a PC with `content` packs (new fighters,
      * clothing, venues) only meets PCs with the same set. None: the fingerprint builds before
      * 72 had. Replacements and language packs never count. */
