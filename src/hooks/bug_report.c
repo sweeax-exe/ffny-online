@@ -14,16 +14,31 @@
 #include "bug_report.h"
 #include "pc_content.h"
 
-#if defined(_WIN32)
+#if defined(_WIN32) || DEFJAM_ONLINE_POSIX
 #include "account.h"
 #include "updater.h"
 
+#if defined(_WIN32)
 #ifndef WIN32_LEAN_AND_MEAN
 #define WIN32_LEAN_AND_MEAN
 #endif
 #include <windows.h>
 #include <bcrypt.h>
 #include <io.h>
+#else
+/* Linux and macOS: the log is found through /proc/self/fd/2, the home folder is $HOME; the rest is the
+ * runtime's Win32 file calls (win32_compat.h) and online_posix.h. */
+#include "host.h"
+#include "online_posix.h"
+#include <unistd.h>
+static DWORD GetEnvironmentVariableA(const char *name, char *out, DWORD size)
+{
+    const char *v = getenv(name);
+    if (!v || !*v || strlen(v) >= size) return 0;
+    snprintf(out, size, "%s", v);
+    return (DWORD)strlen(out);
+}
+#endif
 #include <stdio.h>
 #include <stdlib.h>
 #include <string.h>
@@ -249,6 +264,15 @@ static int read_picture(const char *path, Buf *out)
 /* This session's log: wherever stderr goes, if it is a file. */
 static int own_log(char *out, int size)
 {
+#if !defined(_WIN32)
+    char path[MAX_PATH + 8];
+    ssize_t n = readlink("/proc/self/fd/2", path, sizeof(path) - 1);
+    if (n <= 0 || path[0] != '/') return 0;      /* a terminal or pipe is not a file to send */
+    path[n] = 0;
+    if (!strncmp(path, "/dev/", 5)) return 0;
+    snprintf(out, size, "%s", path);
+    return 1;
+#else
     HANDLE h = (HANDLE)_get_osfhandle(_fileno(stderr));
     char path[MAX_PATH + 8];
     DWORD n;
@@ -257,6 +281,7 @@ static int own_log(char *out, int size)
     if (!n || n >= sizeof(path)) return 0;
     snprintf(out, size, "%s", strncmp(path, "\\\\?\\", 4) == 0 ? path + 4 : path);
     return 1;
+#endif
 }
 
 typedef struct {

@@ -23,12 +23,13 @@ HERE = os.path.dirname(os.path.abspath(__file__))
 REPO = os.path.abspath(os.path.join(HERE, "..", "..", ".."))
 DATA = os.environ.get("DEFJAM_DATA") or r"D:\DefJam\data"
 LOCK_PATH = os.environ.get("DEFJAM_TEST_LOCK") or os.path.join(os.path.dirname(DATA.rstrip("\\/")), "test-lock.txt")
-GAME_IMAGE = "defjam_recomp.exe"
+GAME_IMAGE = "defjam_recomp.exe" if os.name == "nt" else "defjam_recomp"
+DEFAULT_PRESET = "win-x64-release" if os.name == "nt" else "posix-release"
 INTRO_MOVIES = r"movies\eagames.mad;movies\thx.mad;movies\intro.mad"
 WINDOWS = os.name == "nt"
 
 
-def exe_path(preset="win-x64-release"):
+def exe_path(preset=DEFAULT_PRESET):
     return os.path.join(REPO, "build", preset, GAME_IMAGE)
 
 
@@ -144,6 +145,22 @@ def processes(image=None):
     """[(pid, image name, full path or None)] of running processes, optionally by image name."""
     out = []
     if not WINDOWS:
+        # Linux: /proc (a process whose exe cannot be read is listed without a path)
+        for d in os.listdir("/proc") if os.path.isdir("/proc") else []:
+            if not d.isdigit():
+                continue
+            try:
+                with open("/proc/%s/comm" % d, encoding="utf-8", errors="replace") as f:
+                    name = f.read().strip()
+            except OSError:
+                continue
+            try:
+                path = os.readlink("/proc/%s/exe" % d)
+                name = os.path.basename(path) or name     # comm is cut at 15 characters
+            except OSError:
+                path = None
+            if image is None or name.lower() == image.lower():
+                out.append((int(d), name, path))
         return out
     snap = _k32.CreateToolhelp32Snapshot(0x2, 0)
     if not snap or snap == wt.HANDLE(-1).value:
@@ -224,7 +241,7 @@ def stray_own_processes():
     """Game or relay processes whose exe is inside this checkout (left by a crashed earlier run)."""
     out = []
     for pid, name, path in processes():
-        if name.lower() in (GAME_IMAGE, "relay.exe") and inside(path, REPO):
+        if name.lower() in (GAME_IMAGE, "relay.exe", "relay") and path and inside(path, REPO):
             out.append((pid, path))
     return out
 

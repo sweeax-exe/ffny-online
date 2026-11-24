@@ -115,7 +115,7 @@ class Copy:
 
 
 class Session:
-    def __init__(self, name="session", preset="win-x64-release", keep_roots=False, lock_timeout=None, log=None,
+    def __init__(self, name="session", preset=machine.DEFAULT_PRESET, keep_roots=False, lock_timeout=None, log=None,
                  agent=None):
         self.name = name
         self.preset = preset
