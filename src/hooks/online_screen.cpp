@@ -20,6 +20,10 @@
 #include <wincodec.h>
 #include <d3d11.h>
 #endif
+#if !defined(_WIN32) && DEFJAM_ONLINE_POSIX
+#include "host.h"
+#include "online_posix.h"
+#endif
 #include <ctype.h>
 #include <float.h>
 #include <math.h>
@@ -137,7 +141,86 @@ extern "C" void online_menu_on_funccall(const char *text)
     }
 }
 
-#if defined(_WIN32)
+#if defined(_WIN32) || DEFJAM_ONLINE_POSIX
+
+#if !defined(_WIN32)
+// Linux and macOS: the art is decoded with stb_image and handed to Dear ImGui as its own textures
+// (ImTextureData, 1.92): the Vulkan overlay uploads them. The Windows names below keep the code as it is:
+// a "shader resource view" here is the ImTextureData, the device only says the overlay is up. Paths are
+// built the Windows way (L"\\") and turned into '/' where they reach the file system.
+#define STB_IMAGE_STATIC
+#define STB_IMAGE_IMPLEMENTATION
+#include "../../tools/xboxrecomp/src/nv2a/stb/stb_image.h"
+#include <sys/stat.h>
+// A texture the screens hold: Release() asks the overlay to destroy it and frees it once that is done.
+struct ID3D11ShaderResourceView {
+    ImTextureData *td;
+    void Release();
+};
+typedef void ID3D11Device;
+#define OS_TEX(srv) ImTextureRef((srv)->td)
+static std::vector<ImTextureData *> s_dying;
+void ID3D11ShaderResourceView::Release()
+{
+    if (td) {
+        if (td->Status == ImTextureStatus_OK) td->SetStatus(ImTextureStatus_WantDestroy);
+        s_dying.push_back(td);
+    }
+    delete this;
+}
+// From prepare(), each frame: the textures the backend has destroyed are freed.
+static void os_sweep_textures()
+{
+    for (size_t i = 0; i < s_dying.size();) {
+        ImTextureData *t = s_dying[i];
+        if (t->Status == ImTextureStatus_Destroyed || t->Status == ImTextureStatus_WantCreate) {
+            ImGui::UnregisterUserTexture(t);
+            IM_DELETE(t);
+            s_dying[i] = s_dying.back();
+            s_dying.pop_back();
+        } else {
+            i++;
+        }
+    }
+}
+#define _mkgmtime timegm
+static std::string os_narrow(const wchar_t *w)
+{
+    char buf[MAX_PATH * 4];
+    if (!online_posix_from_wide(w, buf, sizeof(buf))) return std::string();
+    for (char *c = buf; *c; c++) if (*c == '\\') *c = '/';
+    return buf;
+}
+static DWORD GetFileAttributesW(const wchar_t *w) { return GetFileAttributesA(os_narrow(w).c_str()); }
+static FILE *_wfopen(const wchar_t *w, const wchar_t *mode) { return fopen(os_narrow(w).c_str(), os_narrow(mode).c_str()); }
+#undef WideCharToMultiByte
+#define WideCharToMultiByte(cp, flags, w, n, out, size, d, u) \
+    (snprintf((out), (size_t)(size), "%s", os_narrow(w).c_str()), (int)strlen(out) + 1)
+// The program's path with '\\' for '/', so the Windows code's walk up the folders works unchanged.
+static DWORD GetModuleFileNameW(void *module, wchar_t *out, DWORD size)
+{
+    char path[MAX_PATH * 2];
+    ssize_t n = readlink("/proc/self/exe", path, sizeof(path) - 1);
+    (void)module;
+    if (n <= 0) return 0;
+    path[n] = 0;
+    for (char *c = path; *c; c++) if (*c == '/') *c = '\\';
+    return online_posix_to_wide(path, out, (int)size) ? (DWORD)wcslen(out) : 0;
+}
+static ID3D11ShaderResourceView *os_texture(const unsigned char *rgba, int w, int h)
+{
+    ID3D11ShaderResourceView *v = new ID3D11ShaderResourceView;
+    ImTextureData *t = IM_NEW(ImTextureData)();
+    t->Create(ImTextureFormat_RGBA32, w, h);
+    memcpy(t->GetPixels(), rgba, (size_t)w * h * 4);
+    t->UseColors = true;
+    ImGui::RegisterUserTexture(t);
+    v->td = t;
+    return v;
+}
+#else
+#define OS_TEX(srv) ((ImTextureID)(intptr_t)(srv))
+#endif
 
 namespace {
 
@@ -194,6 +277,23 @@ void art_status_log()
     if (g_art_missing || !strstr(all, "result=ok")) fprintf(stderr, "[ONLINE] art status:%s\n", all);
 }
 
+#if !defined(_WIN32)
+bool load_png(const std::wstring &path, Tex &t)
+{
+    int w = 0, h = 0, n = 0;
+    unsigned char *px;
+    if (!g_dev || GetFileAttributesW(path.c_str()) == INVALID_FILE_ATTRIBUTES) return false;
+    px = stbi_load(os_narrow(path.c_str()).c_str(), &w, &h, &n, 4);
+    if (!px) return false;
+    if (w > 0 && h > 0 && w <= 4096 && h <= 4096) {
+        t.srv = os_texture(px, w, h);
+        t.w = (float)w;
+        t.h = (float)h;
+    }
+    stbi_image_free(px);
+    return t.srv != nullptr;
+}
+#else
 bool load_png(const std::wstring &path, Tex &t)
 {
     IWICImagingFactory *factory = nullptr;
@@ -238,6 +338,7 @@ bool load_png(const std::wstring &path, Tex &t)
     if (ok) { t.w = (float)w; t.h = (float)h; }
     return ok;
 }
+#endif
 
 const Tex &tex(const std::string &rel)
 {
@@ -404,7 +505,7 @@ bool image(ImDrawList *dl, const Frame &f, const Tex &t, float x, float y, float
            ImU32 tint = IM_COL32_WHITE, ImVec2 uv0 = ImVec2(0, 0), ImVec2 uv1 = ImVec2(1, 1))
 {
     if (!t.srv) return false;
-    dl->AddImage((ImTextureID)(intptr_t)t.srv, f.p(x, y), f.p(x + w, y + h), uv0, uv1, tint);
+    dl->AddImage(OS_TEX(t.srv), f.p(x, y), f.p(x + w, y + h), uv0, uv1, tint);
     return true;
 }
 
@@ -445,7 +546,7 @@ void selector(ImDrawList *dl, const Frame &f, float x, float y, float w, float h
     float us[4] = { S0x, S0x + C, S1x - C, S1x }, vs[4] = { S0y, S0y + C, S1y - C, S1y };
     for (int i = 0; i < 3; i++)
         for (int j = 0; j < 3; j++)
-            dl->AddImage((ImTextureID)(intptr_t)t.srv, f.p(xs[i], ys[j]), f.p(xs[i + 1], ys[j + 1]),
+            dl->AddImage(OS_TEX(t.srv), f.p(xs[i], ys[j]), f.p(xs[i + 1], ys[j + 1]),
                          ImVec2(us[i] / t.w, vs[j] / t.h), ImVec2(us[i + 1] / t.w, vs[j + 1] / t.h));
 }
 
@@ -702,6 +803,16 @@ bool find_ffny_branding(const wchar_t *file, std::wstring &out)
     return false;
 }
 
+#if !defined(_WIN32)
+bool make_texture(const std::vector<unsigned char> &rgba, int w, int h, Tex &t)
+{
+    if (!g_dev) return false;
+    t.srv = os_texture(rgba.data(), w, h);
+    t.w = (float)w;
+    t.h = (float)h;
+    return true;
+}
+#else
 bool make_texture(const std::vector<unsigned char> &rgba, int w, int h, Tex &t)
 {
     D3D11_TEXTURE2D_DESC desc = {};
@@ -721,6 +832,7 @@ bool make_texture(const std::vector<unsigned char> &rgba, int w, int h, Tex &t)
     if (ok) { t.w = (float)w; t.h = (float)h; }
     return ok;
 }
+#endif
 
 void load_look()
 {
@@ -830,14 +942,14 @@ void picture(ImDrawList *dl, ImVec2 display, ImVec2 a, ImVec2 b, LookId id)
     float x0 = std::min(0.0f, std::max(W - pw, W * 0.5f - fx * pw));
     float y0 = std::min(0.0f, std::max(H - ph, H * 0.5f - fy * ph));
     ImVec2 uv0((a.x - x0) / pw, (a.y - y0) / ph), uv1((b.x - x0) / pw, (b.y - y0) / ph);
-    dl->AddImage((ImTextureID)(intptr_t)g_bg_blur.srv, a, b, uv0, uv1);
+    dl->AddImage(OS_TEX(g_bg_blur.srv), a, b, uv0, uv1);
     dl->AddRectFilled(a, b, IM_COL32(0, 0, 0, (int)(L.dim * 255)));
     // the coloured light, then the vignette and the grain over everything
     if (g_light.srv) {
         ImVec2 c(L.lx * W, L.ly * H);
         float r = L.size * H;
         dl->PushClipRect(a, b, true);
-        dl->AddImage((ImTextureID)(intptr_t)g_light.srv, ImVec2(c.x - r, c.y - r), ImVec2(c.x + r, c.y + r), ImVec2(0, 0),
+        dl->AddImage(OS_TEX(g_light.srv), ImVec2(c.x - r, c.y - r), ImVec2(c.x + r, c.y + r), ImVec2(0, 0),
                      ImVec2(1, 1), ImGui::GetColorU32(ImVec4(L.r, L.g, L.b, L.strength)));
         dl->PopClipRect();
     }
@@ -849,7 +961,7 @@ void finish_picture(ImDrawList *dl, ImVec2 display, ImVec2 a, ImVec2 b)
     if (!g_bg_blur.srv) return;
     dl->PushClipRect(a, b, true);
     if (g_vignette.srv)
-        dl->AddImage((ImTextureID)(intptr_t)g_vignette.srv, ImVec2(0, 0), display, ImVec2(0, 0), ImVec2(1, 1),
+        dl->AddImage(OS_TEX(g_vignette.srv), ImVec2(0, 0), display, ImVec2(0, 0), ImVec2(1, 1),
                      IM_COL32(0, 0, 0, 205));
     if (g_grain.srv) {
         // one texel a pixel, tiled (the overlay's sampler clamps); it shifts every few frames like film
@@ -857,7 +969,7 @@ void finish_picture(ImDrawList *dl, ImVec2 display, ImVec2 a, ImVec2 b)
         float ox = (float)((frame * 97) % 256), oy = (float)((frame * 61) % 256);
         for (float y = a.y - oy; y < b.y; y += g_grain.h)
             for (float x = a.x - ox; x < b.x; x += g_grain.w)
-                dl->AddImage((ImTextureID)(intptr_t)g_grain.srv, ImVec2(x, y), ImVec2(x + g_grain.w, y + g_grain.h),
+                dl->AddImage(OS_TEX(g_grain.srv), ImVec2(x, y), ImVec2(x + g_grain.w, y + g_grain.h),
                              ImVec2(0, 0), ImVec2(1, 1), IM_COL32(255, 255, 255, 34));
     }
     dl->PopClipRect();
@@ -6106,7 +6218,7 @@ void versus_mark(ImDrawList *dl, const Frame &f, float cx, float cy, float size,
 {
     if (g_light.srv) {
         float r = size * 1.6f * s;
-        dl->AddImage((ImTextureID)(intptr_t)g_light.srv, f.p(cx - r, cy - r * 0.8f), f.p(cx + r, cy + r * 0.8f),
+        dl->AddImage(OS_TEX(g_light.srv), f.p(cx - r, cy - r * 0.8f), f.p(cx + r, cy + r * 0.8f),
                      ImVec2(0, 0), ImVec2(1, 1), IM_COL32(220, 20, 30, 150));
     }
     float px = size * s;
@@ -7390,6 +7502,9 @@ namespace online_screen {
 void prepare(void *device)
 {
     g_dev = (ID3D11Device *)device;
+#if !defined(_WIN32)
+    os_sweep_textures();
+#endif
     if (!g_fonts_tried) {
         g_fonts_tried = true;
         g_title = add_font("TradeBld.ttf");             // items and door titles, like STORY
@@ -8651,7 +8766,7 @@ extern "C" void online_test_room_settings(NetRoomSettings *out, int mode, int ma
     *out = s;
 }
 
-#else   // the online screens are drawn on Windows only for now
+#else   // online play off (DEFJAM_ONLINE_POSIX 0)
 
 namespace online_screen {
 void prepare(void *) {}
