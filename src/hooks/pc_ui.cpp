@@ -5434,7 +5434,14 @@ void overlay_init_backend(const D3D8VkOverlayFrame *f)
     info.Device = (VkDevice)f->device;
     info.QueueFamily = f->queue_family;
     info.Queue = (VkQueue)f->queue;
+#if DEFJAM_ONLINE_POSIX
+    // FFNY Online's screens make a texture of each picture they show (portraits, venues, avatars: online_screen.cpp),
+    // one descriptor each; the minimum (8, the font atlas) ran out at the first versus card and the next draw
+    // bound a null set (a SIGSEGV in the driver).
+    info.DescriptorPoolSize = IMGUI_IMPL_VULKAN_MINIMUM_SAMPLED_IMAGE_POOL_SIZE + 2048;
+#else
     info.DescriptorPoolSize = IMGUI_IMPL_VULKAN_MINIMUM_SAMPLED_IMAGE_POOL_SIZE;
+#endif
     info.MinImageCount = 2;
     info.ImageCount = f->image_count < 2 ? 2 : f->image_count;
     info.PipelineInfoMain.RenderPass = (VkRenderPass)f->render_pass;
