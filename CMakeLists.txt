@@ -183,7 +183,7 @@ if(DEFJAM_BUILD_GAME)
         # (Vulkan, in the game's window) are the same screen as on Windows,
         # in pc_ui.cpp; pc_launcher.cpp is the Direct3D 11 one.
         list(FILTER HOOK_SOURCES EXCLUDE REGEX "/(watchpoint\\.c|pc_launcher\\.cpp)$")
-        set(HOST_SOURCES src/host_posix.c src/host_posix_keys.c)
+        set(HOST_SOURCES src/host_posix.c src/host_posix_keys.c src/host_posix_files.c)
         if(APPLE)
             enable_language(OBJC)
             list(APPEND HOST_SOURCES src/host_macos.m)
@@ -229,6 +229,18 @@ if(DEFJAM_BUILD_GAME)
         # simulation would then differ from the Windows build's).
         target_compile_options(${PROJECT_NAME} PRIVATE
             -fno-strict-aliasing -fwrapv -ffp-contract=off -g)
+        # FFNY Online's online play (relay, hub, accounts, updater, bug reports) on Linux and macOS:
+        # the Windows code through net_compat.h / host_posix_files.h, libcurl and OpenSSL. OFF builds
+        # the old stubs (no online play) for a system where it does not work yet.
+        option(DEFJAM_ONLINE_POSIX "Online play on Linux/macOS" ON)
+        if(DEFJAM_ONLINE_POSIX)
+            find_package(CURL REQUIRED)
+            find_package(OpenSSL REQUIRED COMPONENTS Crypto)
+            target_compile_definitions(${PROJECT_NAME} PRIVATE DEFJAM_ONLINE_POSIX=1)
+            target_link_libraries(${PROJECT_NAME} PRIVATE CURL::libcurl OpenSSL::Crypto)
+        else()
+            target_compile_definitions(${PROJECT_NAME} PRIVATE DEFJAM_ONLINE_POSIX=0)
+        endif()
         if(APPLE)
             # One named section for the title's code (src/recomp/guest_section.h).
             set_source_files_properties(${RECOMP_GEN_SOURCES} PROPERTIES COMPILE_OPTIONS

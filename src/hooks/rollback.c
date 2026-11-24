@@ -2900,6 +2900,10 @@ void rollback_check_emitters(const char *where)
 }
 
 #else
+/* Rollback needs the page-protection save/load of the guest's memory, which is Windows only so far:
+ * off on other systems (rollback_enabled() 0, so a room there runs lockstep). */
+void (*rollback_crash_cb)(void);
+void rollback_keep_sound_globals_once(void) {}
 void rollback_check_emitters(const char *where) { (void)where; }
 int rollback_enabled(void) { return 0; }
 int rollback_opted_in(void) { return 0; }

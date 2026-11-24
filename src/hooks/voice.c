@@ -497,10 +497,14 @@ static DWORD WINAPI voice_thread(LPVOID unused)
     ULONGLONG next_tone = 0;
     (void)unused;
     {   /* named for crash reports (main.c prints the thread's name) */
+#if defined(_WIN32)
         typedef HRESULT (WINAPI *SetThreadDescriptionFn)(HANDLE, PCWSTR);
         SetThreadDescriptionFn name = (SetThreadDescriptionFn)(void *)GetProcAddress(GetModuleHandleW(L"kernel32.dll"),
                                                                                     "SetThreadDescription");
         if (name) name(GetCurrentThread(), L"voice chat");
+#else
+        host_thread_name("voice chat");
+#endif
     }
     for (;;) {
         int mode = recomp_settings_get("online", "voice", 1);     /* 0 off, 1 push to talk, 2 open */

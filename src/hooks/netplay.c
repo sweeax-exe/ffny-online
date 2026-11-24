@@ -24,9 +24,8 @@
  * from what it injected itself. A player is a position 0..players-1, the game's
  * player number; in a hub room positions follow the room slots in order. */
 #define _CRT_SECURE_NO_WARNINGS
+#include "net_compat.h"     /* <winsock2.h> and <ws2tcpip.h> on Windows; BSD sockets elsewhere */
 #if defined(_WIN32)
-#include <winsock2.h>
-#include <ws2tcpip.h>
 #pragma comment(lib, "ws2_32.lib")
 #endif
 #include "host.h"
@@ -106,7 +105,7 @@ void netplay_set_original(int mode, int on)
     if (recomp_settings_set("online", "original_fighters", (int)v) > 0) pc_settings_save();
 }
 
-#if !defined(_WIN32)
+#if !defined(_WIN32) && !DEFJAM_ONLINE_POSIX   /* online play off: the build switch DEFJAM_ONLINE_POSIX (CMakeLists.txt) */
 
 int netplay_host(const char *s, const char *n, int d) { (void)s; (void)n; (void)d; return -1; }
 int netplay_join(const char *s, const char *n, const char *r) { (void)s; (void)n; (void)r; return -1; }
@@ -234,6 +233,29 @@ int netplay_debug_json(char *o, int n) { return snprintf(o, (size_t)n, "{}"); }
 int netplay_rollback_brief(char *o, int n) { return snprintf(o, (size_t)n, "offline"); }
 extern void sub_00081170(void);
 void netplay_crowd_update(void) { sub_00081170(); }
+int netplay_rerunning(void) { return 0; }
+int netplay_files_json(char *json, int size, int n) { (void)n; return snprintf(json, (size_t)size, "[]"); }
+volatile LONG g_netplay_step_wait;
+extern BOOL (*g_xbox_game_file_redirect)(const char *relative, char *host_path, DWORD size);
+/* As the Windows build's below: a language mod's rebuilt copy, then the override folder's, then the dump's. */
+FILE *netplay_open_fight_file(const char *name, int *overridden)
+{
+    const char *data = getenv("DEFJAM_DATA");
+    char path[MAX_PATH];
+    FILE *f = NULL;
+    *overridden = 0;
+    if (g_xbox_game_file_redirect && g_xbox_game_file_redirect(name, path, MAX_PATH) && (f = fopen(path, "rb")) != NULL)
+        *overridden = 1;
+    if (!f && data && *data) {
+        snprintf(path, sizeof(path), "%s/override/%s", data, name);
+        if ((f = fopen(path, "rb")) != NULL) *overridden = 1;
+    }
+    if (!f) {
+        snprintf(path, sizeof(path), "game/%s", name);
+        f = fopen(path, "rb");
+    }
+    return f;
+}
 
 #else
 
@@ -5480,10 +5502,14 @@ static DWORD WINAPI net_thread(LPVOID unused)
         if (lag_ms > 0) fprintf(stderr, "[NETPLAY] tests: arriving packets held %d ms (+0..%d)\n", lag_ms, lag_jitter);
     }
     {   /* named for crash reports (main.c prints the thread's name) */
+#if defined(_WIN32)
         typedef HRESULT (WINAPI *SetThreadDescriptionFn)(HANDLE, PCWSTR);
         SetThreadDescriptionFn name = (SetThreadDescriptionFn)(void *)GetProcAddress(GetModuleHandleW(L"kernel32.dll"),
                                                                                     "SetThreadDescription");
         if (name) name(GetCurrentThread(), L"online play");
+#else
+        host_thread_name("online play");
+#endif
     }
     N.started = N.last_rx = GetTickCount64();
     data_print_ready();     /* made in the background since the start: waits only while that pass runs */

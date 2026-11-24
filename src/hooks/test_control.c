@@ -24,12 +24,13 @@
 #include "automatch.h"
 #include "test_observations.h"
 
-#if defined(_WIN32)
-#include <winsock2.h>
-#include <ws2tcpip.h>
+#if defined(_WIN32) || DEFJAM_ONLINE_POSIX
+#include "net_compat.h"
 #include "input_host.h"
 #include "input_map.h"
+#if defined(_WIN32)
 #pragma comment(lib, "ws2_32.lib")
+#endif
 
 #define ACTORS      0x003B92E0u
 #define STRIDE      0x12E8u

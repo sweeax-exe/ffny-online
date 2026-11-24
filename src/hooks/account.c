@@ -30,6 +30,15 @@
 #pragma comment(lib, "winhttp.lib")
 #pragma comment(lib, "bcrypt.lib")
 #pragma comment(lib, "crypt32.lib")
+#elif DEFJAM_ONLINE_POSIX
+/* Linux and macOS: libcurl for WinHTTP, OpenSSL and getentropy for BCrypt, a 0600 file for DPAPI
+ * (online_posix.h, http_posix.h). */
+#include "online_posix.h"
+#include "http_posix.h"
+#define __declspec(x) __thread      /* the two per-thread variables below */
+#endif
+
+#if defined(_WIN32) || DEFJAM_ONLINE_POSIX
 
 #define ACCOUNT_HOST L"play.defjam.online"
 #define ACCOUNT_URL "https://play.defjam.online"
@@ -65,6 +74,67 @@ static __declspec(thread) int g_last_len;
 /* Extra request headers of this thread's next request_full ("Name: value\r\n" lines; account_send). */
 static __declspec(thread) const char *g_extra_headers;
 
+#if !defined(_WIN32)
+/* The test service's address (RECOMP_ACCOUNT_SERVER=127.0.0.1:8095, plain HTTP) or the real one. */
+static void service_of(HttpRequest *r, char *host, int size)
+{
+    const char *test = getenv("RECOMP_ACCOUNT_SERVER");
+    if (test && *test) {
+        const char *colon = strchr(test, ':');
+        int len = colon ? (int)(colon - test) : (int)strlen(test);
+        snprintf(host, (size_t)size, "%.*s", len, test);
+        r->port = colon ? atoi(colon + 1) : 80;
+        r->secure = 0;
+        r->no_proxy = 1;
+    } else {
+        snprintf(host, (size_t)size, "%s", "play.defjam.online");
+        r->port = 443;
+        r->secure = 1;
+    }
+    r->host = host;
+}
+
+/* As the WinHTTP version below, through libcurl. `live` holds the request's HttpCancel while it runs. */
+static int request_full(const wchar_t *method, const wchar_t *path, const char *token, const char *ctype,
+                        const void *body, DWORD blen, char *buf, int size, int limit_ms, int receive_ms,
+                        void *volatile *live)
+{
+    HttpRequest r;
+    HttpCancel cancel = { 0 };
+    char host[64], m[16], p[1024], headers[1400] = "";
+    int canceled = 0, status = 0, n = 0;
+    buf[0] = 0;
+    memset(&r, 0, sizeof(r));
+    service_of(&r, host, sizeof(host));
+    if (!online_posix_from_wide(method, m, sizeof(m)) || !online_posix_from_wide(path, p, sizeof(p))) return 0;
+    if (token && *token) snprintf(headers, 200, "Authorization: Bearer %s\r\n", token);
+    if (body) snprintf(headers + strlen(headers), 300 - strlen(headers), "Content-Type: %s\r\n", ctype);
+    if (g_extra_headers && strlen(g_extra_headers) < 600)
+        snprintf(headers + strlen(headers), sizeof(headers) - strlen(headers), "%s", g_extra_headers);
+    r.method = m; r.path = p; r.headers = headers[0] ? headers : NULL;
+    r.body = body; r.body_len = blen;
+    if (limit_ms > 0) r.connect_ms = r.send_ms = r.receive_ms = limit_ms;
+    else { r.connect_ms = 5000; r.send_ms = blen > 65536 ? 120000 : 10000; r.receive_ms = receive_ms > 0 ? receive_ms : 15000; }
+    r.buf = buf; r.size = size;
+    r.cancel = live ? &cancel : NULL;
+    if (live) {
+        AcquireSRWLockExclusive(&g_live_lock);
+        if (*live == (void *)1) canceled = 1;           /* canceled before it started */
+        else *live = &cancel;
+        ReleaseSRWLockExclusive(&g_live_lock);
+    }
+    if (!canceled) status = http_posix_request(&r, &n);
+    if (live) {
+        AcquireSRWLockExclusive(&g_live_lock);
+        if (*live == &cancel) *live = NULL;
+        else if (!canceled) canceled = 2;               /* account_cancel_call stopped it */
+        ReleaseSRWLockExclusive(&g_live_lock);
+    }
+    SecureZeroMemory(headers, sizeof(headers));
+    g_last_len = n;
+    return canceled ? 0 : status;
+}
+#else
 static int request_full(const wchar_t *method, const wchar_t *path, const char *token, const char *ctype,
                         const void *body, DWORD blen, char *buf, int size, int limit_ms, int receive_ms,
                         void *volatile *live)
@@ -134,6 +204,7 @@ static int request_full(const wchar_t *method, const wchar_t *path, const char *
     g_last_len = n;
     return canceled ? 0 : (int)status;
 }
+#endif
 
 static int request_body_ms(const wchar_t *method, const wchar_t *path, const char *token, const char *ctype,
                            const void *body, DWORD blen, char *buf, int size, int limit_ms)
@@ -227,6 +298,9 @@ static void save(void)
     if (!CryptProtectData(&in, L"FFNY Online session", NULL, NULL, NULL, CRYPTPROTECT_UI_FORBIDDEN, &out)) return;
     f = fopen(path, "wb");
     if (f) { fwrite(out.pbData, 1, out.cbData, f); fclose(f); }
+#if !defined(_WIN32)
+    online_posix_private(path);
+#endif
     SecureZeroMemory(plain, sizeof(plain));
     LocalFree(out.pbData);
 }
@@ -889,6 +963,53 @@ int account_test_server_local(void)
     return srv && (!strncmp(srv, "127.0.0.1:", 10) || !strncmp(srv, "localhost:", 10));
 }
 
+#if !defined(_WIN32)
+typedef struct { int (*sink)(void *ctx, const char *data, unsigned n); void *ctx; int failed; } DownloadSink;
+static int download_piece(void *c, const char *data, unsigned n)
+{
+    DownloadSink *d = (DownloadSink *)c;
+    if (!d->sink(d->ctx, data, n)) { d->failed = 1; return 1; }
+    return 0;
+}
+
+int account_download(const char *path, unsigned long long from, int (*sink)(void *ctx, const char *data, unsigned n),
+                     void *ctx, int *partial)
+{
+    HttpRequest r;
+    DownloadSink d;
+    char host[64], token[65], headers[300];
+    int status;
+    if (partial) *partial = 0;
+    if (g_state != ACCOUNT_IN && g_state != ACCOUNT_CHECKING) return -1;
+    memset(&r, 0, sizeof(r));
+    service_of(&r, host, sizeof(host));
+    AcquireSRWLockShared(&g_lock);
+    memcpy(token, g_token, sizeof(token));
+    ReleaseSRWLockShared(&g_lock);
+    snprintf(headers, sizeof(headers), "Authorization: Bearer %s\r\n", token);
+    SecureZeroMemory(token, sizeof(token));
+    if (from) snprintf(headers + strlen(headers), sizeof(headers) - strlen(headers), "Range: bytes=%llu-\r\n", from);
+    d.sink = sink; d.ctx = ctx; d.failed = 0;
+    r.method = "GET"; r.path = path; r.headers = headers;
+    r.connect_ms = 5000; r.send_ms = 15000; r.receive_ms = 30000;
+    r.sink = download_piece; r.ctx = &d;
+    status = http_posix_request(&r, NULL);
+    SecureZeroMemory(headers, sizeof(headers));
+    if (d.failed) status = 0;
+    if (status == 200 || status == 206) { if (partial) *partial = status == 206; }
+    else if (status != 401) status = status ? status : 0;
+    if (status == 401) { forget(); set_reason("Your sign-in ran out; sign in again."); set_state(ACCOUNT_OUT); }
+    return status;
+}
+
+void account_cancel_call(void *volatile *live)
+{
+    AcquireSRWLockExclusive(&g_live_lock);
+    if (*live && *live != (void *)1) http_posix_cancel((HttpCancel *)*live);
+    *live = (void *)1;      /* stopped, or not to start: the owner leaves it alone */
+    ReleaseSRWLockExclusive(&g_live_lock);
+}
+#else
 int account_download(const char *path, unsigned long long from, int (*sink)(void *ctx, const char *data, unsigned n),
                      void *ctx, int *partial)
 {
@@ -957,6 +1078,7 @@ void account_cancel_call(void *volatile *live)
     *live = (void *)1;      /* closed, or not to start: the owner leaves the handle alone */
     ReleaseSRWLockExclusive(&g_live_lock);
 }
+#endif
 
 static int send_report_body(const wchar_t *path, const char *ctype, const void *body, int len, char *out, int size)
 {
@@ -1036,7 +1158,7 @@ int account_report_crash(const char *json, unsigned timeout_ms)
     return (int)g_crash_status;
 }
 
-#else   /* sign-in is Windows only for now, like online play */
+#else   /* online play off (DEFJAM_ONLINE_POSIX 0) */
 
 void account_init(void) {}
 void account_refresh(void) {}
@@ -1081,6 +1203,8 @@ int account_pair_secret(char secret[65], char login[65]) { secret[0] = login[0] 
 int account_send_bug_report(const char *ctype, const void *body, int len, char *out, int size)
 { (void)ctype; (void)body; (void)len; if (size > 0) out[0] = 0; return 0; }
 int account_send_run_end(const char *json) { (void)json; return 0; }
+int account_fetch(const char *path, void *buf, int size, int *len)
+{ (void)path; (void)buf; (void)size; if (len) *len = 0; return -1; }
 int account_send_report_note(const char *ctype, const void *body, int len, char *out, int size)
 { (void)ctype; (void)body; (void)len; if (size > 0) out[0] = 0; return 0; }
 

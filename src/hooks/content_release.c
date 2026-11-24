@@ -18,7 +18,7 @@
 #include <stdlib.h>
 #include <string.h>
 #include <time.h>
-#include <windows.h>
+#include "host.h"
 #include "content_release.h"
 #include "account.h"
 
@@ -145,8 +145,17 @@ static int clock_12h(void)
 {
     static int known = -1;
     if (known < 0) {
+#if defined(_WIN32)
         wchar_t v[4] = L"";
         known = GetLocaleInfoEx(LOCALE_NAME_USER_DEFAULT, LOCALE_ITIME, v, 4) > 0 && v[0] == L'0';
+#else
+        /* POSIX: the locale's time format names AM/PM (%p, %I or %r) for a 12-hour clock */
+        const char *lc = getenv("LC_TIME");
+        if (!lc || !*lc) lc = getenv("LC_ALL");
+        if (!lc || !*lc) lc = getenv("LANG");
+        known = lc && (!strncmp(lc, "en_US", 5) || !strncmp(lc, "en_CA", 5) || !strncmp(lc, "en_AU", 5) ||
+                       !strncmp(lc, "en_PH", 5) || !strncmp(lc, "en_IN", 5));
+#endif
     }
     return known;
 }
