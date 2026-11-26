@@ -9100,6 +9100,9 @@ static void cpus_only_end(uint32_t s, int offline)
         uint32_t rec = ACTORS + (uint32_t)i * STRIDE;
         int held = MEM32(rec + F_STATE_WORD) != STATE_FREE || cpu_end_mode() == 2;
         if (i == winner || fighter_out(rec) || (held && !late)) continue;
+        /* build 113: a Team match (Team rooms with CPU partners, a Team Tower floor): the winner's partner stays up,
+         * only the other side goes down */
+        if (N.report_m.type == ONLINE_MODE_TEAM && N.fighters == 4 && (i >> 1) == (winner >> 1)) continue;
         MEMF(rec + F_HEALTH_NOW) = 0.0f;
         MEMF(rec + F_HEALTH_SHARE) = 0.0f;
         MEM8(rec + F_KO_FALL) = 1;      /* the plain knockout fall */
