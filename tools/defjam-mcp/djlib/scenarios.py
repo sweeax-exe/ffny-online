@@ -1859,7 +1859,9 @@ def online(matches=3, mode="1v1", players=2, fighters=None, rollback="off", fast
            linger=None, reports=False, fighter_rules=None, max_ping=None, banned_tier=None, room_menu=None,
            results_leave=None, hill_pick=None, hill_idle=None, password=False, social=False, drop_downlink=None, cut=None,
            cut_expect="resume", room_venues=None):
-    """room_venues (build 110): "4,14,21": no quick match; copy 0 opens a private room by CREATE A ROOM's own settings on
+    """mode "team" with players 2 or 3 (build 113): the quick room is a Team room for that many, the other places are CPU
+    partners (relay team_cpu.go); the result's `team_cpu` (team_cpu_check) says per copy what its STARTs filled.
+    room_venues (build 110): "4,14,21": no quick match; copy 0 opens a private room by CREATE A ROOM's own settings on
     that remembered CUSTOM list (RECOMP_TEST_CREATE_ROOM, RECOMP_ROOM_VENUES) and the other copies, started once it is
     there, join it by its code. Every vote's candidates (relay log) and every match's venue must be on the list
     (room_venues_check, the result's `room_venues`). The list is what is expected: with RECOMP_ROOM_VENUES@0= (empty) in
@@ -2382,6 +2384,8 @@ def online(matches=3, mode="1v1", players=2, fighters=None, rollback="off", fast
     rows, ok = online_rows(analyses, matches, require_hits, problems)
     if cpu_level or winner == "humans":
         result["cpu"] = cpu_check(logs, cpu_level, winner == "humans", leaver, problems, players)
+    if mode == "team" and players < 4:
+        result["team_cpu"] = team_cpu_check(logs, players, leaver, problems)
     if fighter_rules or max_ping or banned_tier is not None:
         result["rules"] = rules_check(logs, fighter_rules, banned_tier, problems)
         ok = ok and not any(p.startswith("cpu:") for p in problems)
@@ -2488,6 +2492,31 @@ def cpu_check(logs, level, humans_out, leaver, problems, players=2):
             problems.append("cpu: copy %d never ended a fight of CPU fighters only" % i)
         if humans_out and any(w & ((1 << players) - 1) or not w for w in results):
             problems.append("cpu: copy %d reported a fight won by a human or nobody: %s" % (i, results))
+    return out
+
+
+def team_cpu_check(logs, players, leaver, problems):
+    """Build 113, Team rooms with CPU partners (`--mode team --players 2|3`: the quick room is for that many): every
+    copy heard the relay take them (its extension word), every START named the players and filled the other places
+    with 4 - players CPU fighters, and every reported decision is a whole side (places 1 and 2, or 3 and 4)."""
+    out = {}
+    for i, path in logs.items():
+        if leaver and i == leaver[0]:
+            continue
+        text = logparse.read_text(path)
+        ext = "(Team rooms with CPUs)" in text
+        starts = [int(n) for n in re.findall(r"START: seed [0-9A-F]+, type 1, rules \d+, venue \d+, (\d+) players, this PC", text)]
+        cpus = [int(n) for n in re.findall(r"START: (\d+) CPU fighters at level", text)]
+        results = [int(w, 16) for w in re.findall(r"match result: winners 0x([0-9A-Fa-f]+)", text)]
+        out[str(i)] = {"relay_ext": ext, "starts": starts, "cpus": cpus, "reported_winners": results}
+        if not ext:
+            problems.append("team_cpu: copy %d never heard the relay take Team rooms with CPUs" % i)
+        if not starts or any(n != players for n in starts):
+            problems.append("team_cpu: copy %d's Team STARTs named %s players, not %d" % (i, starts, players))
+        if len(cpus) != len(starts) or any(n != 4 - players for n in cpus):
+            problems.append("team_cpu: copy %d's STARTs filled %s CPU fighters, not %d each" % (i, cpus, 4 - players))
+        if any(w not in (0, 3, 12) for w in results):     # 0: a draw
+            problems.append("team_cpu: copy %d reported a decision that is not a side: %s" % (i, results))
     return out
 
 
@@ -2977,16 +3006,18 @@ def rematch_tail(matches, p2):
     h = harness()
     tail = h.FIGHT_TAIL.replace("right:", "left:") if p2 else h.FIGHT_TAIL
     parts = [tail]
+    # build 113: anchored on GetMatchSummary(0), once a match whatever the fighters (it asks once per fighter: two
+    # calls a match in One on One, four in a Team room with CPU partners, where the old count of all calls fell behind).
+    # A match every player lost (a Team room's CPUs won) saves no rewardun: such a series needs --ko-winner 0.
     for k in range(2, matches + 1):
-        nth = "#%d" % (2 * k - 3) if k > 2 else ""
         prev = "#%d" % (k - 1) if k > 2 else ""
         choose = "left:3:3.3,a:9:9.05" if p2 else "left:3:3.3,a:5:5.05"
-        parts.append("@game.getmatchsummary(%s,a:4:4.05,a:7:7.05" % nth)
+        parts.append("@game.getmatchsummary(0%s,a:4:4.05,a:7:7.05" % prev)
         parts.append("@game.updatematchrewardspoints(%s,a:3:3.05" % prev)
         parts.append("@memcard.save( battle/rewardun%s,%s" % (prev, choose))
         parts.append(tail.replace("@game.startgame(", "@game.startgame(#%d" % k))
     if matches > 1:     # the last match's summary too (the run is done once every copy accepted it)
-        parts.append("@game.getmatchsummary(#%d,a:4:4.05,a:7:7.05,a:10:10.05" % (2 * matches - 1))
+        parts.append("@game.getmatchsummary(0#%d,a:4:4.05,a:7:7.05,a:10:10.05" % matches)
     return ",".join(parts)
 
 
