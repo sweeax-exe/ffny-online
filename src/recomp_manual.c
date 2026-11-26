@@ -141,6 +141,50 @@ void sub_000B5AD0(void)
     if (recording_mode_on()) { g_esp += 4; return; }
     sub_000B5AD0_gen();
 }
+/* Build 113, damage faces of HD fighter textures (community skins and new fighters). As health drops the game
+ * draws a bruised head (the shape brNN of the fighter's .xsh) into its main texture: sub_000A4740 reads the
+ * shape's 0x7C hotspot (sub_001DF775) and calls this function (cdecl: target, shape, x, y), which draws the shape
+ * at (x, y) to (x + width, y + height) in texels. Every stock brNN is 256x256 at (256, 0), the top right quarter
+ * of a 512x512 texture. FFNY Studio's HD packs scale the main texture and the bruised heads by 2 or 4 but keep
+ * the hotspot (256, 0), so the 512 (1024) head was drawn into the top middle of the 1024 (2048) texture, over the
+ * body and the top of the head (Discord, Nov 26: dark body, "the face on top of his head" once hit). A brNN of
+ * N x N texels (N a multiple of 256 above 256) with the stock hotspot goes to (N, 0), the same quarter scaled.
+ * Picture only: the texture is never read by the fight. RECOMP_SKIN_DAMAGE_FIX=0 draws it as before (tests). */
+extern void sub_000A46C0_gen(void);
+static int shape_is_bruise(uint32_t shape)
+{
+    uint32_t rec = shape;
+    int i;
+    for (i = 0; i < 16; i++) {                       /* the shape's attachments, as sub_001DF775 walks them */
+        uint32_t head = MEM32(rec);
+        int32_t next = (int32_t)head >> 8;
+        if ((head & 0xFF) == 0x70)                   /* its name */
+            return MEM8(rec + 4) == 'b' && MEM8(rec + 5) == 'r' && MEM8(rec + 6) >= '0' && MEM8(rec + 6) <= '9'
+                && MEM8(rec + 7) >= '0' && MEM8(rec + 7) <= '9';
+        if (next <= 0) return 0;
+        rec += (uint32_t)next;
+    }
+    return 0;
+}
+void sub_000A46C0(void)
+{
+    static int fix = -1;
+    uint32_t shape = MEM32(g_esp + 8);
+    if (fix < 0) { const char *v = getenv("RECOMP_SKIN_DAMAGE_FIX"); fix = !(v && v[0] == '0'); }
+    if (shape && MEM32(g_esp + 0xC) == 256 && MEM32(g_esp + 0x10) == 0) {
+        int32_t w = SMEM16(shape + 4), h = SMEM16(shape + 6);
+        if (w > 256 && w == h && w % 256 == 0 && shape_is_bruise(shape)) {
+            static uint32_t logged;
+            if (logged != shape) {
+                logged = shape;
+                fprintf(stderr, "[SKINDMG] bruised head %dx%d at (256,0) %s\n", (int)w, (int)h,
+                        fix ? "drawn at its scaled place" : "drawn as before (RECOMP_SKIN_DAMAGE_FIX=0)");
+            }
+            if (fix) MEM32(g_esp + 0xC) = (uint32_t)w;  /* the x argument on the caller's stack, as if the hotspot said so */
+        }
+    }
+    sub_000A46C0_gen();
+}
 /* Build 99, [gameplay] slow_motion (recording_mode.h): the fight's per-step time scale. sub_001A4900 (cdecl,
  * one float: the match scale CLogic+4 = 0x349764, which the camera director sub_000AC1F0 lowers for big hits
  * and Blazin moves) stores it as 0x3B8F2C, multiplied by the knockout ramp (0x2F0580..88) while bit 0x04 of
