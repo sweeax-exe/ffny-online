@@ -93,6 +93,21 @@ def test_cpu_level_matches_the_relay():
     assert "CAPS_SPEC_LATE | CAPS_CPULEVEL |" in NETPLAY_C       # announced in CAPS
 
 
+def test_team_cpu_matches_the_relay():
+    # build 113: Team rooms for two or three with CPU partners (CAPS extension bit 1, relay team_cpu.go)
+    path = RELAY_SRC / 'team_cpu.go'
+    if not path.exists():
+        pytest.skip('the relay source checked out has no Team rooms with CPUs yet (server branch feat/team-cpu)')
+    go = path.read_text(encoding='utf-8')
+    m = re.search(r'^const ExtTeamCPU uint32 = 1 << (\d+)', go, re.M)
+    assert m
+    assert c_define(NETPLAY_C, 'EXT_TEAM_CPU') == 1 << int(m.group(1))
+    assert 'func teamCPURoom(s RoomSettings) bool { return s.Mode == ModeTeam && int(s.Max) < TeamPlayers }' in go
+    lobby = (RELAY_SRC / 'protocol_lobby.go').read_text(encoding='utf-8')
+    assert re.search(r'^\s*TeamPlayers\s+= 4\b', lobby, re.M) and c_define(NETPLAY_H, 'NETPLAY_TEAM_PLAYERS') == 4
+    assert '#define NETPLAY_CPU_FILL_ROOM(mode, max) (NETPLAY_CPU_FILL(mode) || ((mode) == 1 && (max) < NETPLAY_TEAM_PLAYERS))' in NETPLAY_H
+
+
 def test_room_rules_match_the_relay():
     # build 68: room rules (CAPS bit 16; FIGHTER RULES 0..3, MAX PING u16, ERROR 13 ping too high)
     path = RELAY_SRC / 'protocol_rules.go'

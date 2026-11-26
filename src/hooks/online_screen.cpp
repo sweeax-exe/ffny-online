@@ -1335,11 +1335,15 @@ int lobby_caps()
 }
 // The relay takes RANDOM in the venue vote (build 67): the vote shows a fourth card.
 bool random_venue_offered() { int c = lobby_caps(); return c > 0 && (c & NETPLAY_CAP_RANDOM_VENUE); }
-// build 67: a room of this mode has a CPU level to set (its free places go to CPU fighters, the relay takes it)
-bool cpu_level_offered(int mode)
+// build 113: the relay takes Team rooms for two or three players with CPU partners (netplay.h NETPLAY_CPU_FILL_ROOM)
+bool team_cpu_offered() { return gallery_on() || netplay_team_cpu(); }
+// build 67: a room of this mode (and size: build 113, a Team room for fewer than four) has a CPU level to set (its
+// free places go to CPU fighters, the relay takes it)
+bool cpu_level_offered(int mode, int max)
 {
     int c = lobby_caps();
-    return NETPLAY_CPU_FILL(mode) && c > 0 && (c & NETPLAY_CAP_CPULEVEL);
+    if (mode == ONLINE_MODE_TEAM && !team_cpu_offered()) return false;
+    return NETPLAY_CPU_FILL_ROOM(mode, max) && c > 0 && (c & NETPLAY_CAP_CPULEVEL);
 }
 const char *cpu_level_text(int level)
 {
@@ -1727,7 +1731,8 @@ bool is_team(int type) { return type == ONLINE_MODE_TEAM; }
 const char *mode_blurb(int type)
 {
     switch (type) {
-    case 1: return "Two on two: places 1 and 2 against 3 and 4. Four players, no CPU.";
+    case 1: return team_cpu_offered() ? "Two on two: places 1 and 2 against 3 and 4. Fewer than four players: CPUs fill in."
+                                      : "Two on two: places 1 and 2 against 3 and 4. Four players, no CPU.";
     case 6: return "One on one in the underground parkade. The cars are part of the fight.";
     case 7: return "One on one in the burning tire warehouse. The fire is part of the fight.";
     case 8: return "One on one on the subway platform. Mind the train.";
@@ -3715,7 +3720,7 @@ void draw_settings(ImDrawList *dl, const Frame &f, const Pad &pad, const NetRoom
     if (rts && rts_points_offered()) rows_of.insert(rows_of.begin() + 1, R_RTS_MODE);
     if (was_koth) rows_of.insert(rows_of.begin() + 1, R_VENUE_CHOICE);
     // build 67: how strong the CPU fighters are that fill a 3-Way's or Free for All's free places
-    if (cpu_level_offered(s.mode)) rows_of.insert(rows_of.begin() + (rts ? (rts_points_offered() ? 5 : 4) : 2), R_CPU);
+    if (cpu_level_offered(s.mode, s.max)) rows_of.insert(rows_of.begin() + (rts ? (rts_points_offered() ? 5 : 4) : 2), R_CPU);
     // build 68: which fighters may be picked, and the highest ping a joining player may have (before LISTED)
     if (rules_offered()) rows_of.insert(rows_of.end() - 2, { R_RULES, R_PING });
     // build 82: community content (new fighters, new venues) on or off for this room, when this PC has some
@@ -3735,8 +3740,8 @@ void draw_settings(ImDrawList *dl, const Frame &f, const Pad &pad, const NetRoom
     const OnlineMode *m = online_mode(s.mode);
     // King of the Hill: 3..10 in the line (two fight, the others wait their turn)
     // FFA rotation: 3..8 (up to four fight, the others wait their turn)
-    // Team: four, no CPU partners (the relay starts a Team room with four only)
-    auto least_of = [](int mode) { return NETPLAY_IS_HILL(mode) ? 3 : is_team(mode) ? 4 : 2; };
+    // Team: four (build 113: two or three with CPU partners, on a relay that takes them)
+    auto least_of = [](int mode) { return NETPLAY_IS_HILL(mode) ? 3 : is_team(mode) && !team_cpu_offered() ? 4 : 2; };
     auto most_of = [](int mode) {
         if (NETPLAY_IS_RTS(mode)) return NETPLAY_RTS_SLOTS;
         if (NETPLAY_IS_KOTH(mode)) return NETPLAY_ROOM_SLOTS;
@@ -3821,7 +3826,7 @@ void draw_settings(ImDrawList *dl, const Frame &f, const Pad &pad, const NetRoom
     }
     if (rts && !ow_rules_rts_valid(s.rounds)) s.rounds = 0;
     if (rts && !rts_points_offered() && ow_rules_rts_points(s.rounds)) s.rounds = 0;   // a relay without it
-    if (!NETPLAY_CPU_FILL(s.mode)) s.cpu_level = NETPLAY_CPU_HARD;     // no CPU fighters: the default
+    if (!NETPLAY_CPU_FILL_ROOM(s.mode, s.max)) s.cpu_level = NETPLAY_CPU_HARD;     // no CPU fighters: the default
     m = online_mode(s.mode);
     if (s.max > most_of(s.mode)) s.max = most_of(s.mode);
     if (s.max < least_of(s.mode)) s.max = least_of(s.mode);
@@ -3878,7 +3883,8 @@ void draw_settings(ImDrawList *dl, const Frame &f, const Pad &pad, const NetRoom
         if (row == R_SERVER && value.size() > 22) vsize = std::max(12.0f, vsize - 2);   // "Automatic: Asia (Singapore), 168 ms"
         text(dl, f, g_title, vsize, x + 12, y + (row_h < 30 ? 12 : row_h < 34 ? 14 : row_h < 40 ? 16 : 19), sel ? WHITE : GREY, value.c_str());
         // a fixed row (a special match's venue and players) has nothing to step through
-        bool fixed = (fixed_venue(s.mode) && (row == R_POOL || row == R_PLAYERS)) || (is_team(s.mode) && row == R_PLAYERS) ||
+        bool fixed = (fixed_venue(s.mode) && (row == R_POOL || row == R_PLAYERS)) ||
+                     (is_team(s.mode) && row == R_PLAYERS && !team_cpu_offered()) ||
                      (rts && row == R_MODE) || (row == R_RTS_KOS && ow_rules_rts_points(s.rounds));
         if (row == R_POOL && !fixed && mouse_click(f, x, y, w, h)) const_cast<Pad &>(pad).a = true;     // build 110
         if (sel && !fixed) { text(dl, f, g_title, 17, x + w - 26, y + h / 2 - 10, ORANGE, "<", CENTER); text(dl, f, g_title, 17, x + w - 10, y + h / 2 - 10, ORANGE, ">", CENTER); }
@@ -5498,7 +5504,7 @@ void draw_room(ImDrawList *dl, const Frame &f, const Pad &pad, const NetRoom &r)
             sx -= text_width(f, g_title, 10, sn.c_str()) + 12;
         }
         // build 67: the CPU fighters' level, in a room whose free places go to CPU fighters
-        if (cpu_level_offered(r.settings.mode) && !NETPLAY_IS_HILL(r.settings.mode)) {
+        if (cpu_level_offered(r.settings.mode, r.settings.max) && !NETPLAY_IS_HILL(r.settings.mode)) {
             std::string cl = "CPU " + upper(cpu_level_text(r.settings.cpu_level));
             text(dl, f, g_title, 10, sx, 73, ORANGE, cl.c_str(), RIGHT, 0.6f);
             sx -= text_width(f, g_title, 10, cl.c_str()) + 12;
@@ -5601,7 +5607,10 @@ void draw_room(ImDrawList *dl, const Frame &f, const Pad &pad, const NetRoom &r)
     // the players' cards. Team: the two sides apart, with their names under them (room slots 0 and 1
     // against 2 and 3; the room holds four, in slot order). A special match: the two players on the
     // left, its venue on the right.
-    int places = std::max(r.settings.max, r.player_count);
+    // Build 113: a Team room for two or three (CPU partners) shows four cards too, in the order the fight has them
+    // (the players in slot order, then the CPUs): its places after the room's PLAYERS are CPU cards.
+    const bool cpu_team = is_team(r.settings.mode) && r.settings.max < 4;
+    int places = cpu_team ? 4 : std::max(r.settings.max, r.player_count);
     bool team = is_team(r.settings.mode) && places == 4;
     int venue = fixed_venue(r.settings.mode);
     float w = 128, gap = 10, x0 = 320 - (places * w + (places - 1) * gap) / 2, top = 86;
@@ -5647,14 +5656,19 @@ void draw_room(ImDrawList *dl, const Frame &f, const Pad &pad, const NetRoom &r)
         float x = card_x(i), y = top;
         // a Team room's card is its room slot (the side), the others list the players in order
         int at = i;
-        if (team) {
+        if (team && !cpu_team) {
             at = r.player_count;
             for (int k = 0; k < r.player_count; k++) if (r.players[k].slot == i) at = k;
         }
         glass(dl, f, x, y, w, 270, 10, at < r.player_count && r.players[at].slot == r.you ?IM_COL32(44, 30, 20, 255) : IM_COL32(10, 10, 13, 255), 0.62f);
+        if (at >= r.player_count && cpu_team && i >= std::max(r.settings.max, r.player_count)) {
+            text(dl, f, g_title, 26, x + w / 2, y + 100, with_alpha(CREAM, 0.7f), "CPU", CENTER, 1.0f);
+            text(dl, f, g_title, 11, x + w / 2, y + 134, GREY, upper(cpu_level_text(r.settings.cpu_level)).c_str(), CENTER, 0.6f);
+            continue;
+        }
         if (at >= r.player_count) {
             text(dl, f, g_hand, 15, x + w / 2, y + 110, with_alpha(ORANGE, 0.6f), "WAITING", CENTER, 0.8f);
-            text(dl, f, g_title, 11, x + w / 2, y + 134, GREY, "an open place", CENTER, 0.6f);
+            text(dl, f, g_title, 11, x + w / 2, y + 134, GREY, cpu_team ? "an open place, or a CPU" : "an open place", CENTER, 0.6f);
             continue;
         }
         const NetRoomPlayer &p = r.players[at];
@@ -5842,7 +5856,7 @@ void draw_room(ImDrawList *dl, const Frame &f, const Pad &pad, const NetRoom &r)
         netlobby_search_line_cap(line, sizeof(line), own, (int)((tick - S.quick_since) / 1000), scope_words(sv, scope).c_str(),
                                  gallery_on() ? 0 : netplay_quick_cap_ms());
         text(dl, f, g_hand, 15, 320, my, ORANGE, line, CENTER, 0.8f);
-    } else if (team && r.player_count < 4) {
+    } else if (team && r.settings.max >= 4 && r.player_count < 4) {
         char line[96];
         snprintf(line, sizeof(line), "Team is two on two: waiting for %d more player%s...", 4 - r.player_count,
                  4 - r.player_count == 1 ? "" : "s");
@@ -6513,7 +6527,7 @@ void gallery_step()
                                          "create", "create-3", "create-6", "create-1", "create-koth",
                                          "create-koth-3", "create-koth-6", "create-koth-1",
                                          // Team (2 vs 2) and the special matches
-                                         "create-team", "create-special", "create-subway", "room-team", "room-team-3",
+                                         "create-team", "create-team-cpu", "create-special", "create-subway", "room-team", "room-team-3", "room-team-cpu",
                                          "room-special", "vote-team",
                                          // build 67: RANDOM in the grid and in the vote
                                          "fighters-random", "vote-random",
@@ -7003,6 +7017,7 @@ void gallery_step()
         else if (last == '1') S.settings.pool_count = 1;
         // Team (every venue but the one-on-one ones); a special match on its own venue
         if (p == "create-team") { S.settings.mode = 1; S.settings.max = 4; apply_preset(S.settings, 0); }
+        if (p == "create-team-cpu") { S.settings.mode = 1; S.settings.max = 2; S.settings.cpu_level = NETPLAY_CPU_NORMAL; apply_preset(S.settings, 0); }   // build 113
         if (p == "create-special" || p == "create-subway") {
             S.settings.mode = p == "create-subway" ? 8 : 7;
             S.settings.max = 2;
@@ -7204,6 +7219,11 @@ void gallery_step()
         G.room = sample_room(1, 4, 4);
         G.room.players[2] = G.room.players[3];
         G.room.player_count = 3;
+    }
+    else if (p == "room-team-cpu") {    // build 113: a Team room for three with CPU partners, two in: a waiting place, a CPU
+        S.page = HUB;
+        G.room = sample_room(1, 3, 2);
+        G.room.settings.cpu_level = NETPLAY_CPU_EASY;
     }
     else if (p == "room-special") { S.page = HUB; G.room = sample_room(10, 2, 2); }
     else if (p == "room-rollback" || p == "room-rollback-restart" || p == "room-rollback-all") {
