@@ -106,6 +106,13 @@ typedef struct ItState {
     ItVictim v[IT_SLOTS];
     ItFighterMem f[IT_SLOTS];
     ItDet det[IT_DET_MAX];
+    /* Stage 2 (enforcement, a ranked or tournament set game whose relay switched it on; docs/research/illegal-tech.md):
+     * the first detection voids the fight at its step. All of it is in the rollback save and the checksum like the rest. */
+    uint32_t enforce;       /* this match is enforced (set at the match's set-up, the same on every PC of the match) */
+    uint32_t closed;        /* enforced, and the fight was decided some other way: nothing more is listed */
+    uint32_t void_at;       /* the step the fight was voided at (0: not voided); nothing is listed after it */
+    uint32_t void_rule, void_attacker, void_victim;     /* the first detection of that step */
+    uint32_t void_attackers;    /* bit per slot: the attacker of every detection of that step */
 } ItState;
 
 /* A match is set up. */
@@ -115,6 +122,12 @@ void it_reset(ItState *s);
 void it_hit(ItState *s, int attacker, int victim, uint32_t flags, const ItObs *a, const ItObs *v);
 /* A fight step begins: every slot as it is now. Returns how many detections this step added. */
 int it_step(ItState *s, const ItObs obs[IT_SLOTS]);
+/* Stage 2: after it_step, with enforcement on and the fight still undecided: when the step added detections (the total
+ * was `total_before` before it), the fight is void from this step. Returns 1 when it was voided now. */
+int it_void_mark(ItState *s, uint32_t total_before);
+/* The void as JSON: ,"it_void":{"s":step,"r":rule,"a":slot,"v":slot,"am":mask} appended at n (unchanged when the fight was
+ * not voided or there is no room); returns the new length. */
+int it_void_json(const ItState *s, char *json, int size, int n);
 /* The state's hash for the lockstep checksum (FNV-1a over its words; never 0). */
 uint32_t it_hash(const ItState *s);
 

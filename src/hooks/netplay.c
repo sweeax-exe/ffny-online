@@ -221,6 +221,7 @@ int netplay_rts_room(void) { return 0; }
 void netplay_lobby_tower_choice(int c) { (void)c; }
 int netplay_fighter_of_room_slot(int s) { (void)s; return -1; }
 int netplay_relay_rts(void) { return 0; }
+int netplay_illegal_tech_enforced(void) { return 0; }
 int netplay_relay_rts_points(void) { return 0; }
 int netplay_delay_info(NetDelayInfo *o) { if (o) memset(o, 0, sizeof(*o)); return 0; }
 void netplay_on_seed(uint32_t e, int w, uint32_t x) { (void)e; (void)w; (void)x; }
@@ -317,6 +318,16 @@ void netplay_crowd_update(void) { sub_00081170(); }
 #define T_TCHOICE     0x40      /* -> token 8, u8 choice (0 hello, 1 resume, 2 new climb), u8 the Towers rules version */
 #define TOWER_TRAILER 0x54      /* START: after the numbers trailer, the floor (u8 rules, tower, u16 floor, floors, cpu 1, cpu 2) */
 #define TOWER_RESULT  0xF7      /* RESULT: after the winner, u32 steps, u8 the team's health %, the CPUs' */
+/* Illegal tech, stage 2 (illegal_tech.c; server relay/illegaltech.go): a set room's START to a game that announced
+ * EXT_IT_ENFORCE carries this trailer after the numbers trailer (every trailer before it then there, counts maybe 0):
+ * u8 IT_TRAILER, u8 flags (IT_FLAG_ENFORCE: the relay's switch is on for this game). One body for both players, so
+ * both PCs of the match enforce or neither does; a START without it (an older relay, a room that is no set, a player
+ * whose game did not announce it) is not enforced. A voided game's RESULT is WINNER_VOID followed by u8 IT_RESULT and
+ * u8 the room slots (bit per slot) whose illegal tech voided it. */
+#define IT_TRAILER    0x49
+#define IT_FLAG_ENFORCE 1u
+#define IT_RESULT     0x49
+#define WINNER_VOID   0xFEu
 #define TSET_RETRY_MS 2000      /* TJOIN again while no answer came (the relay asks the account service) */
 #define TSET_TRIES    15
 #define IDENT_OK      0
@@ -463,6 +474,8 @@ uint32_t netplay_client_caps(void)
  * word (server relay/resume.go). An older relay drops that longer CAPS as malformed: the first CAPS_EXT_TRIES go
  * with it, the rest without, so an older relay still answers within the tries. */
 #define EXT_RESUME    1u        /* the fight resume, both ways */
+#define EXT_IT_ENFORCE 2u       /* illegal tech, stage 2 (build 113), both ways: this game reads START's IT_TRAILER and
+                                 * sends a voided game's RESULT as WINNER_VOID with IT_RESULT */
 #define CAPS_EXT_TRIES 2
 #define WINNER_DRAW   0xFFu
 #define SET_MENU_MS   4000u     /* a ranked set's game: the results' Rematch menu goes back to the room by itself */
@@ -654,6 +667,10 @@ static struct {
     int rts_match;                  /* this START is a Run the Streets fight (NETPLAY_MODE_RTS room) */
     int rts_rules;                  /* build 87: its round rules, START's rounds byte (never the game's own rules) */
     int tower_match;                /* this START is a Team Tower Online floor (its tower trailer; towers.c plays it) */
+    int it_enforce;                 /* stage 2: this START's IT_TRAILER said the match is enforced (illegal_tech.c) */
+    int it_res_on;                  /* the RESULT to repeat is a void by illegal tech: IT_RESULT and it_res_slots */
+    uint8_t it_res_slots;           /* ... the offenders' room slots, bit per slot */
+    int it_told;                    /* the players were told of this match's void */
     int tower_res_on;               /* the RESULT to repeat carries the tower trailer: */
     uint32_t tower_res_steps;       /* ... the step the floor was decided at */
     uint8_t tower_res_health[2];    /* ... the team's and the CPUs' health % (255 unknown) */
@@ -1077,6 +1094,8 @@ int netplay_fighter_of_room_slot(int slot)
     return pos >= 0 && pos < MAXP && pos < N.players ? pos : -1;
 }
 int netplay_relay_rts(void) { return N.relay_caps > 0 && (N.relay_caps & NETPLAY_CAP_RTS) != 0; }
+/* Stage 2 (illegal_tech.c, at the match's set-up): this online match's START said it is enforced. */
+int netplay_illegal_tech_enforced(void) { return N.lobby && N.match_live && N.it_enforce; }
 int netplay_relay_rts_points(void)
 {
     return netplay_relay_rts() && ((uint32_t)N.relay_caps & CAPS_RTS_POINTS) != 0;
@@ -4655,6 +4674,7 @@ static void on_start_as(const uint8_t *b, int len, int watching)
     int hill_watch = watching == 3, leaving = 0, ring_type = RING_NONE;
     int skin_of_slot[ROOMSLOTS], templ[MAXP], fixed = 0;
     int tower_floor = 0, tower_floors = 0, tower_rules = 0, tower_tower = 0, tower_opp[2] = { 55, 55 };
+    int it_flags = 0;
     unsigned lineup = 0;
     memset(skin_of_slot, 0, sizeof(skin_of_slot));
     if (len < 4) return;
@@ -4672,6 +4692,7 @@ static void on_start_as(const uint8_t *b, int len, int watching)
     for (i = 0; i < count; i++) templ[i] = fighters[i];     /* build 95: a number's template (START's byte) */
     {   /* created fighters: the records START names (absent: none) */
         uint32_t named[ROOMSLOTS];
+        int trailer;
         memset(named, 0, sizeof(named));
         if (r.i < r.n) {
             int nc = rd8(&r), k;
@@ -4711,7 +4732,12 @@ static void on_start_as(const uint8_t *b, int len, int watching)
             if (r.bad) return;
         }
         tower_floor = 0;
-        if (r.i < r.n && rd8(&r) == TOWER_TRAILER) {    /* Team Tower Online: the floor and its CPUs (relay/tower.go) */
+        trailer = r.i < r.n ? rd8(&r) : -1;
+        if (trailer == IT_TRAILER) {   /* illegal tech, stage 2: a set room's enforcement (relay/illegaltech.go) */
+            it_flags = rd8(&r);
+            if (r.bad) it_flags = 0;
+        }
+        if (trailer == TOWER_TRAILER) {    /* Team Tower Online: the floor and its CPUs (relay/tower.go) */
             tower_rules = rd8(&r);
             tower_tower = rd8(&r);
             tower_floor = rd8(&r); tower_floor |= rd8(&r) << 8;
@@ -4926,6 +4952,16 @@ static void on_start_as(const uint8_t *b, int len, int watching)
     /* build 112: a ranked or tournament set game reports its illegal-tech detections (illegal_tech.c; the detector
      * itself runs in every fight alike) */
     illegal_tech_set_reported(N.set_match && !N.tower_match);
+    /* build 113 (stage 2): enforced when the START's trailer says so; the relay sends it on only in a ranked or
+     * tournament set's room, to both players and their spectators alike (one START body), so every PC of the match
+     * ends the fight at the same detection */
+    N.it_enforce = (it_flags & IT_FLAG_ENFORCE) && !N.koth_match && !N.tower_match && !N.rot_match;
+    N.it_res_on = 0;
+    N.it_res_slots = 0;
+    N.it_told = 0;
+    if (it_flags & IT_FLAG_ENFORCE)
+        fprintf(stderr, "[ILLEGAL-TECH] START: the relay enforces illegal tech in this match%s\n",
+                N.it_enforce ? "" : " (not a set game here: ignored)");
     N.koth_fights = N.roomv.hill.fights;
     N.koth_winner = -1;
     N.tower_res_on = 0;
@@ -5206,8 +5242,8 @@ static void on_packet(const uint8_t *b, int len)
             {   /* build 110: the extension word after the rollback ping limit (only to a CAPS that carried one) */
                 int ext = (get32(b + 6) & CAPS_RB_MODES) && (get32(b + 6) & CAPS_RB_PING) && len >= 22 ? (int)get32(b + 18) : 0;
                 if (ext != N.relay_ext)
-                    fprintf(stderr, "[NETPLAY] the relay's extension word: %08X%s\n", (unsigned)ext,
-                            ext & EXT_RESUME ? " (the fight resume)" : "");
+                    fprintf(stderr, "[NETPLAY] the relay's extension word: %08X%s%s\n", (unsigned)ext,
+                            ext & EXT_RESUME ? " (the fight resume)" : "", ext & EXT_IT_ENFORCE ? " (illegal-tech enforcement)" : "");
                 N.relay_ext = ext;
             }
             if (had != N.relay_caps)
@@ -5679,7 +5715,12 @@ static DWORD WINAPI net_thread(LPVOID unused)
                               CAPS_PINGSUM | CAPS_DIRECT | CAPS_RELAYS | CAPS_TSET | CAPS_FFAROT | CAPS_RANDOM_VENUE | CAPS_HILL_WATCH | CAPS_HILL_READYUP |
                               CAPS_SKINS | CAPS_SKINSWIDE_OPT | CAPS_RTS_POINTS | CAPS_QUICKCAP | CAPS_XPLAY_OPT | CAPS_HILL_CREATED); n += 4;
                 /* build 110: the extension word (the fight resume), in the first tries only (an older relay drops it) */
-                if (N.caps_tries <= CAPS_EXT_TRIES && !getenv("RECOMP_TEST_NO_RESUME")) { put32(cb + n, EXT_RESUME); n += 4; }
+                /* build 113: and illegal tech's stage 2 (RECOMP_TEST_NO_IT_ENFORCE: a test plays a game without it) */
+                {
+                    uint32_t ext = (getenv("RECOMP_TEST_NO_RESUME") ? 0u : EXT_RESUME) |
+                                   (getenv("RECOMP_TEST_NO_IT_ENFORCE") ? 0u : EXT_IT_ENFORCE);
+                    if (N.caps_tries <= CAPS_EXT_TRIES && ext) { put32(cb + n, ext); n += 4; }
+                }
                 send_raw(cb, n);
             } else {
                 N.relay_caps = 0;
@@ -5832,6 +5873,10 @@ static DWORD WINAPI net_thread(LPVOID unused)
                 memcpy(rb + n, N.token, 8); n += 8;
                 put32(rb + n, N.start_seed); n += 4;
                 rb[n++] = (uint8_t)N.koth_winner;
+                if (N.it_res_on) {      /* illegal tech, stage 2: the void's offenders (relay/illegaltech.go) */
+                    rb[n++] = IT_RESULT;
+                    rb[n++] = N.it_res_slots;
+                }
                 if (N.tower_res_on) {   /* Team Tower Online: the floor's steps and the sides' health (relay/tower.go) */
                     rb[n++] = TOWER_RESULT;
                     put32(rb + n, N.tower_res_steps); n += 4;
@@ -7411,6 +7456,49 @@ void netplay_on_crash(void)
     fflush(stderr);
 }
 
+/* Illegal tech, stage 2: the players' notice of an enforced match's void, once per match, from a final step (the
+ * decision's reading). Returns 1 when this match is void. */
+static int it_void_notice(void)
+{
+    int rule, attacker, tell;
+    char who[40];
+    if (!N.lobby || !N.match_live || !N.it_enforce || !illegal_tech_voided(&rule, &attacker, NULL, NULL)) return 0;
+    EnterCriticalSection(&g_cs);
+    tell = !N.it_told;
+    N.it_told = 1;
+    if (attacker >= 0 && attacker < MAXP && N.report_names[attacker][0])
+        snprintf(who, sizeof(who), "%s", N.report_names[attacker]);
+    else
+        snprintf(who, sizeof(who), "player %d", attacker + 1);
+    LeaveCriticalSection(&g_cs);
+    if (tell) toast(10000, "Illegal tech: %s by %s. The game is played again.", illegal_tech_rule_title(rule), who);
+    return 1;
+}
+
+/* Stage 2: a set game voided by illegal tech: its RESULT is WINNER_VOID with the offenders' room slots, so the relay
+ * neither counts it nor moves the set on (the same game is played again). From koth_check_result (final steps). */
+static void it_void_result(void)
+{
+    unsigned attackers = 0;
+    int k;
+    uint8_t slots = 0;
+    illegal_tech_voided(NULL, NULL, NULL, &attackers);
+    it_void_notice();
+    for (k = 0; k < N.fighters && k < MAXP; k++)
+        if ((attackers & (1u << k)) && N.start_slots[k] >= 0 && N.start_slots[k] < 8) slots |= (uint8_t)(1u << N.start_slots[k]);
+    EnterCriticalSection(&g_cs);
+    N.koth_done = 1;
+    N.koth_tries = 0;
+    N.koth_sent = 0;
+    N.koth_winner = (int)WINNER_VOID;
+    N.it_res_on = 1;
+    N.it_res_slots = slots;
+    LeaveCriticalSection(&g_cs);
+    fight_waits_log();
+    fprintf(stderr, "[NETPLAY] ranked set: the fight is void (illegal tech by room slots %02X); sending RESULT %u\n",
+            (unsigned)slots, (unsigned)WINNER_VOID);
+}
+
 /* The winners of a room match whose decision named fighter slot w: that slot, or in a Team match
  * (2 vs 2) its whole side. The game's decision names one fighter (the last one put out's primary
  * opponent; docs/research/team-and-special-match-types.md 3.4), and the side is the slot's pair:
@@ -7425,12 +7513,14 @@ static uint32_t winners_of(uint32_t w)
 /* The room match decided, from netplay_on_step (code 4 a draw); once per match. */
 void netplay_on_result(uint32_t winners, uint32_t losers, uint32_t code)
 {
+    int voided;
     (void)losers;
     InitOnceExecuteOnce(&g_once, init_once, NULL, NULL);
+    voided = it_void_notice();  /* stage 2: a fight voided by illegal tech is no draw: nobody's streak changes */
     EnterCriticalSection(&g_cs);
     /* Build 98: the room streaks on the fight HUD (hud_stats.c), once per match, signed in or not; the same
      * decision every PC of the match reports, so every PC counts the same */
-    if (N.lobby && N.match_live && !N.streak_counted && !N.desync && (N.lockstep || N.decided_alone) && !N.watching) {
+    if (N.lobby && N.match_live && !N.streak_counted && !N.desync && (N.lockstep || N.decided_alone) && !N.watching && !voided) {
         char names[MAXP][25], key[40];
         const char *list[MAXP];
         int i, n = N.report_m.count < 2 ? 2 : N.report_m.count > MAXP ? MAXP : N.report_m.count;
@@ -7457,8 +7547,12 @@ void netplay_on_result(uint32_t winners, uint32_t losers, uint32_t code)
     N.reported = 1;
     LeaveCriticalSection(&g_cs);
     disarm_crash_report();
-    fprintf(stderr, "[NETPLAY] match result: winners 0x%X, code 0x%X; reporting it when signed in\n",
-            (unsigned)winners, (unsigned)code);
+    if (voided) {   /* no winner; the report's "it" and "it_void" say why (illegal_tech_json) */
+        winners = 0;
+        code = 4u;
+    }
+    fprintf(stderr, "[NETPLAY] match result: winners 0x%X, code 0x%X%s; reporting it when signed in\n",
+            (unsigned)winners, (unsigned)code, voided ? " (void: illegal tech)" : "");
     report_event("result", winners, 0, (code & 4u) != 0);
 }
 
@@ -9715,6 +9809,10 @@ static void koth_check_result(int final)
     if (phase == 1u) N.koth_fought = 1;
     if (!N.koth_fought) return;
     if (N.tower_match) { tower_check_result(final); return; }
+    if (N.set_match && N.it_enforce && illegal_tech_voided(NULL, NULL, NULL, NULL)) {
+        it_void_result();       /* illegal tech, stage 2: the game is void, the same one is played again */
+        return;
+    }
     if (N.rot_match) {
         /* FFA rotation: who is put out when (the game marks a fighter it puts out as ended, +0x932 bit
          * 0x200, as report_missed_result reads it), for the finishing order the relay rotates the line by */
