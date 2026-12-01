@@ -164,7 +164,8 @@ void illegal_tech_hit(uint32_t attacker, uint32_t defender, uint32_t flags)
                 flags, ao.move, ao.state, vo.state, vo.bearing, vo.rehit, vo.stun);
 }
 
-/* The fight voided: the game's own draw record with every fighter of the match out, and the match-over flag, from the
+/* The fight voided: the game's own draw record with every fighter of the match out, the match-over flag and the decided
+ * phase, from the
  * step hook (the registers and the FPU stack as they were; the lists and the call below the hook's frame). */
 static void void_end(void)
 {
@@ -189,6 +190,10 @@ static void void_end(void)
     PUSH32(g_esp, 0u);                  /* a return address the lifted ret only pops */
     sub_001A6A80();
     MEM32(G_FLAGS) |= 8u;
+    /* and the decided phase, as a time-up draw leaves the phase machine (its phase 2 copies the winner word and goes
+     * to 3): a phase left at 1 read as "fighting" between the next START and its set-up, and the stale draw record was
+     * taken as the next match's result (online run 20261201-171949-online, game 2) */
+    MEM32(G_PHASE) = 2u;
     g_eax = eax_; g_ecx = ecx_; g_edx = edx_; g_ebx = ebx_; g_esi = esi_; g_edi = edi_; g_ebp = ebp_;
     g_esp = sp;
     memcpy(g_fp_stack, fp, sizeof(fp));

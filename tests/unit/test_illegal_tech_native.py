@@ -347,7 +347,7 @@ def test_wiring_stage2():
     assert 'if (it_void_mark(&S, total)) {\n        void_end();' in it
     assert 'return it_void_json(&S, json, size, n);' in it
     # the void's draw record is the game's own: no winner, every fighter of the match out, then the match-over flag
-    assert 'sub_001A6A80();\n    MEM32(G_FLAGS) |= 8u;' in it
+    assert 'sub_001A6A80();\n    MEM32(G_FLAGS) |= 8u;' in it and 'MEM32(G_PHASE) = 2u;' in it
 
 
 def test_wiring():

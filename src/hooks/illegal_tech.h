@@ -47,7 +47,7 @@ unsigned illegal_tech_count(void);
  * game whose START carried the relay's switch on (netplay_illegal_tech_enforced). RECOMP_ILLEGAL_TECH_ENFORCE=test
  * (tests, every PC of the match: it changes the fight) enforces every fight, offline ones too. With enforcement the
  * first detection ends the fight at its step with no winner (the game's own draw record, "everybody out", and its
- * match-over flag), on every PC alike, and nothing is listed after it. */
+ * match-over flag and the decided phase), on every PC alike, and nothing is listed after it. */
 int netplay_illegal_tech_enforced(void);
 int illegal_tech_enforce_test(void);
 int illegal_tech_enforced(void);
