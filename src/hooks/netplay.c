@@ -474,7 +474,7 @@ uint32_t netplay_client_caps(void)
  * word (server relay/resume.go). An older relay drops that longer CAPS as malformed: the first CAPS_EXT_TRIES go
  * with it, the rest without, so an older relay still answers within the tries. */
 #define EXT_RESUME    1u        /* the fight resume, both ways */
-#define EXT_IT_ENFORCE 2u       /* illegal tech, stage 2 (build 113), both ways: this game reads START's IT_TRAILER and
+#define EXT_IT_ENFORCE 4u       /* illegal tech, stage 2 (build 113), both ways: this game reads START's IT_TRAILER and
                                  * sends a voided game's RESULT as WINNER_VOID with IT_RESULT */
 #define CAPS_EXT_TRIES 2
 #define WINNER_DRAW   0xFFu

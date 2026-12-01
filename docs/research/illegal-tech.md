@@ -109,7 +109,7 @@ Deploy order: bot, account service, relays, then the game (build 113); the switc
 happy with stage 1's false-positive rate.
 
 **The gate.** Every CAPS bit is taken, so the game announces stage 2 in the CAPS extension word (build 110's word,
-`EXT_RESUME` is bit 0): `EXT_IT_ENFORCE`, bit 1 (relay `ExtITEnforce`). The relay echoes it whether the switch is on
+`EXT_RESUME` is bit 0): `EXT_IT_ENFORCE`, bit 2 (relay `ExtITEnforce`; bit 1 is the Team rooms CPU fill). The relay echoes it whether the switch is on
 or off. `RECOMP_TEST_NO_IT_ENFORCE=1` (tests) plays a game without it.
 
 **The START.** While the relay's switch is on, a ranked or tournament set game's START carries a trailer after the

@@ -335,7 +335,7 @@ def test_a_rollback_that_removes_the_detection_undoes_the_void(run):
 def test_wiring_stage2():
     """The START trailer, the CAPS extension bit, the void's RESULT and report, the end in the step."""
     net = (ROOT / 'src/hooks/netplay.c').read_text(encoding='utf-8')
-    assert '#define EXT_IT_ENFORCE 2u' in net and '#define IT_TRAILER    0x49' in net and '#define WINNER_VOID   0xFEu' in net
+    assert '#define EXT_IT_ENFORCE 4u' in net and '#define IT_TRAILER    0x49' in net and '#define WINNER_VOID   0xFEu' in net
     assert 'if (trailer == IT_TRAILER) {' in net and 'if (trailer == TOWER_TRAILER) {' in net
     assert 'N.it_enforce = (it_flags & IT_FLAG_ENFORCE) && !N.koth_match && !N.tower_match && !N.rot_match;' in net
     assert '(getenv("RECOMP_TEST_NO_IT_ENFORCE") ? 0u : EXT_IT_ENFORCE)' in net
