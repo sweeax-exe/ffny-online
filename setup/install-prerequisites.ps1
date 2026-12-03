@@ -16,14 +16,30 @@ function Assert-Microsoft($path) {
         throw 'Microsoft Build Tools publisher verification failed'
     }
 }
-# What the Visual Studio Installer's exit codes mean for a player.
+# What the Visual Studio Installer's exit codes mean for a player: Microsoft's documented codes
+# (learn.microsoft.com, "Use command-line parameters to install Visual Studio", Error codes), plus
+# 5001, which Microsoft does not document (a player hit it on 2026-12-03, ticket #283).
 function Explain-Exit($code) {
+    $retry = 'restart Windows and run setup again; if it fails again, open the Visual Studio Installer from the Start menu, let it update or repair, then run setup again'
+    $logs = 'the Visual Studio Installer''s own logs are the dd_*.log files in %TEMP%'
     switch ($code) {
+        740 { 'the installer needs administrator rights; run setup again and choose Yes at the Windows prompt' }
+        1001 { 'the Visual Studio Installer is already running; close it (or restart Windows) and try again' }
+        1003 { 'Visual Studio is in use; close it and try again' }
         1602 { 'the installation was cancelled (in the installer window or at the Windows administrator prompt)' }
         1618 { 'another installation is running; wait for it to finish (or restart Windows) and try again' }
+        5001 { "the Visual Studio Installer hit an internal error (code 5001); $retry. Still failing: $logs" }
+        5003 { 'the installer could not be downloaded; check your internet connection (and that no firewall or antivirus blocks Microsoft downloads) and try again' }
+        5004 { 'the installation was cancelled' }
         5007 { 'the installation is blocked on this PC (a company policy or security software)' }
+        8002 { 'the installer''s download check failed; check your internet connection and free space on drive C: and try again' }
+        8004 { 'the install folder could not be used; free some space on drive C: (at least 10 GB) and try again' }
+        8005 { 'the downloaded installer files did not verify; check your internet connection and try again' }
         8006 { 'Visual Studio or another installer is running; close it and try again' }
-        default { "the Visual Studio Installer stopped with code $code; its own logs are the dd_*.log files in %TEMP%" }
+        8010 { 'this Windows version is too old for the Build Tools; Windows 10 or 11 is needed' }
+        -1073720687 { 'the installer could not reach Microsoft''s servers; check your internet connection (and that no firewall or antivirus blocks it) and try again' }
+        -1073741510 { 'the installer was closed before it finished (by you or by security software); run setup again' }
+        default { "the Visual Studio Installer stopped with code $code; $retry. Still failing: $logs" }
     }
 }
 # The error lines of the installer logs written since this script started, newest files last.
