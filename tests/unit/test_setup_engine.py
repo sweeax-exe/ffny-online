@@ -1031,3 +1031,75 @@ def test_plan_folder_on_the_bad_drive_reports_a_clear_error(tmp_path, monkeypatc
                               search_root=None, folder=str(bad / 'FFNY Online'), dump=None, hd_textures=False)
     assert engine.wizard_question(args) == 4
     assert '1450' in json.loads(out.read_text())['error']
+
+
+def test_build_tools_to_complete_prefers_unfinished_build_tools_2022():
+    listing = json.dumps([
+        {'installationPath': 'C:/VS/Community', 'installationVersion': '17.12.1', 'isComplete': True,
+         'productId': 'Microsoft.VisualStudio.Product.Community'},
+        {'installationPath': 'C:/VS/BuildTools', 'installationVersion': '17.14.0', 'isComplete': False,
+         'isLaunchable': False, 'productId': 'Microsoft.VisualStudio.Product.BuildTools'},
+        {'installationPath': 'C:/VS/2019', 'installationVersion': '16.11.5', 'isComplete': False,
+         'productId': 'Microsoft.VisualStudio.Product.BuildTools'}])
+    assert engine.build_tools_to_complete(listing) == (Path('C:/VS/BuildTools'), False)
+
+
+@pytest.mark.parametrize('listing', ['', '[]', 'not json', '{}', json.dumps([
+    {'installationPath': 'C:/VS/2019', 'installationVersion': '16.11.5',
+     'productId': 'Microsoft.VisualStudio.Product.BuildTools'},
+    {'installationPath': 'C:/VS/2026', 'installationVersion': '18.0.1',
+     'productId': 'Microsoft.VisualStudio.Product.BuildTools'}])])
+def test_build_tools_to_complete_falls_back_to_a_fresh_install(listing):
+    assert engine.build_tools_to_complete(listing) is None
+
+
+def test_build_tools_to_complete_takes_a_finished_community_without_cpp():
+    listing = json.dumps([{'installationPath': 'C:/VS/Community', 'installationVersion': '17.12.1',
+                           'isComplete': True, 'isLaunchable': True,
+                           'productId': 'Microsoft.VisualStudio.Product.Community'}])
+    assert engine.build_tools_to_complete(listing) == (Path('C:/VS/Community'), True)
+
+
+@pytest.mark.skipif(not engine.IS_WINDOWS, reason='Visual Studio toolchain path is Windows only')
+def test_toolchain_completes_an_existing_installation_instead_of_a_fresh_install(tmp_path, monkeypatch):
+    setup = installer(tmp_path)
+    setup.args.install_prerequisites = True
+    program_files = tmp_path / 'pf86'
+    vswhere = program_files / 'Microsoft Visual Studio/Installer/vswhere.exe'
+    vswhere.parent.mkdir(parents=True)
+    vswhere.write_bytes(b'')
+    monkeypatch.setenv('ProgramFiles(x86)', str(program_files))
+    listing = json.dumps([{'installationPath': 'C:/VS/BuildTools', 'installationVersion': '17.14.0',
+                           'isComplete': False, 'productId': 'Microsoft.VisualStudio.Product.BuildTools'}])
+
+    def run(argv, **kwargs):
+        argv = [str(a) for a in argv]
+        return listing if '-all' in argv else ''
+    monkeypatch.setattr(setup, 'run', run)
+    seen = []
+
+    def install(modify=None, complete=None):
+        seen.append(complete)
+        raise engine.SetupError('stop here', 3)
+    monkeypatch.setattr(setup, 'install_prerequisites', install)
+    with pytest.raises(engine.SetupError, match='stop here'):
+        setup.toolchain()
+    assert seen == [(Path('C:/VS/BuildTools'), False)]
+
+
+@pytest.mark.skipif(not engine.IS_WINDOWS, reason='Visual Studio toolchain path is Windows only')
+def test_install_prerequisites_completion_sets_repair_and_full_and_clears_them_after(tmp_path, monkeypatch):
+    setup = installer(tmp_path)
+    monkeypatch.setattr(setup, 'run', lambda argv, **kwargs: 'Build Tools installer exit code: 0')
+    setup.install_prerequisites(complete=(Path('C:/VS/BuildTools'), False))
+    assert setup.env['DEFJAM_SETUP_VS_MODIFY'] == str(Path('C:/VS/BuildTools'))
+    assert setup.env['DEFJAM_SETUP_VS_FULL'] == '1' and setup.env['DEFJAM_SETUP_VS_REPAIR'] == '1'
+    setup.install_prerequisites(modify=Path('C:/VS/Other'))
+    assert 'DEFJAM_SETUP_VS_FULL' not in setup.env and 'DEFJAM_SETUP_VS_REPAIR' not in setup.env
+
+
+def test_prerequisites_script_writes_the_installer_errors_after_a_failure():
+    script = (ROOT / 'setup/install-prerequisites.ps1').read_text(encoding='utf-8')
+    failure = script.index('ERROR: Build Tools installation failed: $(Explain-Exit $code)')
+    assert 'Write-InstallerErrors $started' in script[failure:failure + 200]
+    assert "repair --installPath $path" in script and 'Windows11SDK.22621' in script

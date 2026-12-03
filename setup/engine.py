@@ -63,6 +63,31 @@ def cmake_version(text):
     return (int(match.group(1)), int(match.group(2))) if match else None
 
 
+def build_tools_to_complete(listing):
+    """(installationPath, finished) of the Visual Studio 2022 installation to add the C++ tools to, from
+    `vswhere -all -format json` output, or None for a fresh Build Tools install. Build Tools first, unfinished
+    ones first among them (the leftover of an earlier attempt). Only version 17: the component names setup
+    adds are those of Visual Studio 2022, and another version gets Build Tools 2022 next to it as before."""
+    try:
+        instances = json.loads(listing or '[]')
+    except ValueError:
+        return None
+    found = []
+    for item in instances if isinstance(instances, list) else []:
+        if not isinstance(item, dict):
+            continue
+        path, version = item.get('installationPath'), str(item.get('installationVersion', ''))
+        if not path or not version.startswith('17.'):
+            continue
+        finished = item.get('isComplete', True) is not False and item.get('isLaunchable', True) is not False
+        build_tools = item.get('productId') == 'Microsoft.VisualStudio.Product.BuildTools'
+        found.append((not build_tools, finished, path))
+    if not found:
+        return None
+    _, finished, path = min(found)
+    return Path(path), finished
+
+
 # The game builds its C as C11 (CMAKE_C_STANDARD 11: cl /std:c11), and Microsoft names Windows SDK 10.0.20348.0
 # (version 2104) as the first whose headers support MSVC's C11 (its conformant preprocessor); with 10.0.19041.0
 # winbase.h already warns (C5105), older ones are not fit for it. A player's setup took SDK 10.0.16299.0 (2017),
@@ -961,7 +986,13 @@ class Engine:
         installation = self.run(query, capture=True).strip().splitlines()
         if not installation:
             if self.args.install_prerequisites and not provisioned:
-                self.install_prerequisites()
+                # A Visual Studio 2022 install without the C++ tools, often Build Tools left unfinished by an
+                # earlier attempt (vswhere hides those without -all): a fresh Build Tools install on top of it
+                # stopped with the installer's bare code 1 on a player's PC. Complete that one instead.
+                listing = self.run([vswhere, '-all', '-prerelease', '-products', '*', '-format', 'json'],
+                                   capture=True)
+                existing = build_tools_to_complete(listing)
+                self.install_prerequisites(complete=existing)
                 return self.toolchain(provisioned=True)
             raise SetupError('C++ Build Tools workload missing', 3)
         vs = Path(installation[0])
@@ -1042,13 +1073,25 @@ class Engine:
                              '"Desktop development with C++"), then run setup again.', 3)
         self.run(['ninja', '--version'])
 
-    def install_prerequisites(self, modify=None):
-        if modify:
+    def install_prerequisites(self, modify=None, complete=None):
+        """modify: add CMake and Ninja to a working installation. complete: (path, finished) of a Visual Studio
+        2022 installation without the C++ tools; they are added to it (after a repair when unfinished)."""
+        for name in ('DEFJAM_SETUP_VS_MODIFY', 'DEFJAM_SETUP_VS_FULL', 'DEFJAM_SETUP_VS_REPAIR'):
+            self.env.pop(name, None)
+        if complete:
+            path, finished = complete
+            self.event('Adding the C++ tools to the Visual Studio installation at ' + str(path) +
+                       ('' if finished else ' (an unfinished one: repaired first)') +
+                       '; Windows may request administrator consent')
+            self.env['DEFJAM_SETUP_VS_MODIFY'] = str(path)
+            self.env['DEFJAM_SETUP_VS_FULL'] = '1'
+            if not finished:
+                self.env['DEFJAM_SETUP_VS_REPAIR'] = '1'
+        elif modify:
             self.event('Adding CMake and Ninja to your Visual Studio Build Tools; Windows may request administrator consent')
             self.env['DEFJAM_SETUP_VS_MODIFY'] = str(modify)
         else:
             self.event('Installing Microsoft Build Tools; Windows may request administrator consent')
-            self.env.pop('DEFJAM_SETUP_VS_MODIFY', None)
             cache = self.install / 'downloads'
             cache.mkdir(exist_ok=True)
             bootstrapper = cache / 'vs_buildtools.exe'
