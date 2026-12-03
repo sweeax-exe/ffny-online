@@ -22,6 +22,8 @@ ROOT = Path(__file__).resolve().parents[2]
 #   d                                           print the detections: det|step|rule|a|v|move|count
 #   j                                           print the report's JSON
 #   x                                           print the state's hash
+#   e / c                                       stage 2: the match is enforced / the fight was decided another way
+#   v                                           print the void (void|step|rule|a|v|attackers) and its JSON
 DRIVER = r'''
 #include <stdio.h>
 #include <stdlib.h>
@@ -60,7 +62,11 @@ int main(void)
         } else if (!strcmp(cmd, "s")) {
             g = 1;
             sscanf(line + 1, "%u", &g);
-            while (g--) it_step(&S, O);
+            while (g--) {           /* as illegal_tech_step: the step, then the void when enforced */
+                uint32_t total = S.det_total;
+                it_step(&S, O);
+                it_void_mark(&S, total);
+            }
         } else if (!strcmp(cmd, "save")) {
             saved = S;
         } else if (!strcmp(cmd, "load")) {
@@ -77,6 +83,17 @@ int main(void)
             printf("json|%s\n", json);
         } else if (!strcmp(cmd, "x")) {
             printf("hash|%08X\n", it_hash(&S));
+        } else if (!strcmp(cmd, "e")) {
+            S.enforce = 1;
+        } else if (!strcmp(cmd, "c")) {
+            S.closed = 1;
+        } else if (!strcmp(cmd, "v")) {
+            char json[512] = "{\"x\":1";
+            int len = it_void_json(&S, json, (int)sizeof(json) - 1, (int)strlen(json));
+            json[len] = '}'; json[len + 1] = 0;
+            printf("void|%u|%s|%d|%d|%u\n", S.void_at, it_rule_id(S.void_rule), (int)S.void_attacker, (int)S.void_victim,
+                   S.void_attackers);
+            printf("vjson|%s\n", json);
         }
     }
     (void)d; (void)e; (void)f;
@@ -262,6 +279,75 @@ def test_report_json(run):
     assert d['r'] == 'infinite' and d['a'] == 0 and d['v'] == 1 and d['af'] == 55 and d['vf'] == 22 and d['c'] == 2
     empty = json.loads([r for r in run('j\n') if r[0] == 'json'][0][1])
     assert empty['it'] == {'v': 1, 'n': 0, 'd': []}
+
+
+def voided(rows):
+    v = [r for r in rows if r[0] == 'void'][-1]
+    return int(v[1]), v[2], int(v[3]), int(v[4]), int(v[5])
+
+
+INFINITE = strike() + block_cancel() + strike() + block_cancel() + strike()      # detected at its last hit's step
+
+
+def test_enforced_the_first_detection_voids_the_fight_and_nothing_counts_after_it(run):
+    """Stage 2: the detection's step is the void's; the detector lists nothing more (not the later combos, not the
+    other player's), so the account service sees exactly what ended the fight."""
+    later = free(1) + INFINITE + free(0) + strike(a=1, v=0) + block_cancel(a=1) + strike(a=1, v=0) + block_cancel(a=1) + \
+        strike(a=1, v=0)
+    rows = run('e\n' + INFINITE + 'v\n' + later + 'd\nv\n')
+    first = voided(rows)
+    found = dets(rows)
+    assert first[0] > 0 and first[1:] == ('infinite', 0, 1, 1)
+    assert ['total', '1'] in rows and len(found) == 1 and found[0][0] == first[0]
+    doc = json.loads([r for r in rows if r[0] == 'vjson'][-1][1])
+    assert doc['it_void'] == {'s': first[0], 'r': 'infinite', 'a': 0, 'v': 1, 'am': 1}
+
+
+def test_not_enforced_nothing_changes(run):
+    """Stage 1 as before: no void, every detection listed, no it_void in the JSON."""
+    later = free(1) + free(0) + strike(a=1, v=0) + block_cancel(a=1) + strike(a=1, v=0) + block_cancel(a=1) + strike(a=1, v=0)
+    rows = run(INFINITE + later + 'd\nv\n')
+    assert voided(rows)[0] == 0 and rules(rows) == ['infinite', 'infinite']
+    assert 'it_void' not in json.loads([r for r in rows if r[0] == 'vjson'][-1][1])
+
+
+def test_enforced_after_another_decision_nothing_is_listed(run):
+    """A fight already decided (a knockout as the detection's step begins): no detection, no void."""
+    rows = run('e\n' + strike() + block_cancel() + strike() + block_cancel() + 'c\n' + strike() + 'd\nv\n')
+    assert dets(rows) == [] and voided(rows)[0] == 0
+
+
+def test_a_rollback_that_removes_the_detection_undoes_the_void(run):
+    """The void is part of the detector's state (the rollback save, the checksum): a wrong prediction that voided the
+    fight and the load before it leave no void; the right input voids it at the same step with the same hash."""
+    head = 'e\n' + strike() + block_cancel() + strike() + 'save\n'
+    cancel = block_cancel() + strike() + 'v\nx\n'
+    no_cancel = strike() + strike() + 'v\nx\n'
+    straight = run(head + cancel)
+    want = (voided(straight), [r for r in straight if r[0] == 'hash'][-1])
+    assert want[0][0] > 0
+    undone = run(head + cancel + 'load\n' + no_cancel)
+    assert voided(undone)[0] == 0 and dets(undone) == []
+    again = run(head + no_cancel + 'load\n' + cancel)
+    assert (voided(again), [r for r in again if r[0] == 'hash'][-1]) == want
+
+
+def test_wiring_stage2():
+    """The START trailer, the CAPS extension bit, the void's RESULT and report, the end in the step."""
+    net = (ROOT / 'src/hooks/netplay.c').read_text(encoding='utf-8')
+    assert '#define EXT_IT_ENFORCE 4u' in net and '#define IT_TRAILER    0x49' in net and '#define WINNER_VOID   0xFEu' in net
+    assert 'if (trailer == IT_TRAILER) {' in net and 'if (trailer == TOWER_TRAILER) {' in net
+    assert 'N.it_enforce = (it_flags & IT_FLAG_ENFORCE) && !N.koth_match && !N.tower_match && !N.rot_match;' in net
+    assert '(getenv("RECOMP_TEST_NO_IT_ENFORCE") ? 0u : EXT_IT_ENFORCE)' in net
+    assert 'rb[n++] = IT_RESULT;' in net and 'N.koth_winner = (int)WINNER_VOID;' in net
+    assert 'if (N.set_match && N.it_enforce && illegal_tech_voided(NULL, NULL, NULL, NULL)) {' in net
+    assert 'int netplay_illegal_tech_enforced(void) { return N.lobby && N.match_live && N.it_enforce; }' in net
+    it = (ROOT / 'src/hooks/illegal_tech.c').read_text(encoding='utf-8')
+    assert 'S.enforce = illegal_tech_enforce_test() || netplay_illegal_tech_enforced();' in it
+    assert 'if (it_void_mark(&S, total)) {\n        void_end();' in it
+    assert 'return it_void_json(&S, json, size, n);' in it
+    # the void's draw record is the game's own: no winner, every fighter of the match out, then the match-over flag
+    assert 'sub_001A6A80();\n    MEM32(G_FLAGS) |= 8u;' in it and 'MEM32(G_PHASE) = 2u;' in it
 
 
 def test_wiring():

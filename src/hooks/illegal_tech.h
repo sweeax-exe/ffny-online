@@ -1,6 +1,7 @@
 /* SPDX-License-Identifier: GPL-3.0-or-later
  * Copyright (c) 2026 sweeax-exe (FFNY Online) */
-/* Illegal-tech detection in the fight (stage 1: silent; docs/research/illegal-tech.md). The rules are in
+/* Illegal-tech detection in the fight (stage 1: silent; stage 2: enforced where the relay says so;
+ * docs/research/illegal-tech.md). The rules are in
  * illegal_tech_rules.c; this reads the fighter records for them at the combo log's three hooks (combo_log.h)
  * and keeps their state where rollback and the lockstep checksum see it. It runs in every fight and changes
  * no game memory; its detections go out only with the match reports of ranked and tournament set games
@@ -41,6 +42,20 @@ int illegal_tech_test_switch(void);
 int illegal_tech_json(char *json, int size, int n);
 /* Detections so far in this match (tests, the log) */
 unsigned illegal_tech_count(void);
+
+/* Stage 2 (enforcement). netplay.c says at each match's set-up whether it is enforced: a ranked or tournament set
+ * game whose START carried the relay's switch on (netplay_illegal_tech_enforced). RECOMP_ILLEGAL_TECH_ENFORCE=test
+ * (tests, every PC of the match: it changes the fight) enforces every fight, offline ones too. With enforcement the
+ * first detection ends the fight at its step with no winner (the game's own draw record, "everybody out", and its
+ * match-over flag and the decided phase), on every PC alike, and nothing is listed after it. */
+int netplay_illegal_tech_enforced(void);
+int illegal_tech_enforce_test(void);
+int illegal_tech_enforced(void);
+/* The step the fight was voided at (0: not voided), with the first detection's rule, attacker and victim slots and
+ * the mask of every attacker of that step (any pointer may be NULL). */
+unsigned illegal_tech_voided(int *rule, int *attacker, int *victim, unsigned *attackers);
+/* A rule's words for the players' notice ("wall redaze", ...) */
+const char *illegal_tech_rule_title(int rule);
 
 #ifdef __cplusplus
 }

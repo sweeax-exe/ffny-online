@@ -170,6 +170,7 @@ int it_step(ItState *s, const ItObs obs[IT_SLOTS])
 {
     int i, found = 0;
     s->step++;
+    if (s->void_at || s->closed) return 0;     /* stage 2: the fight is over (voided, or decided): nothing more counts */
     for (i = 0; i < IT_SLOTS; i++)
         if (obs[i].present) found += flush(s, i, obs);
     for (i = 0; i < IT_SLOTS; i++) {
@@ -256,6 +257,40 @@ int it_step(ItState *s, const ItObs obs[IT_SLOTS])
         f->state = st; f->phase = o->phase; f->stun = o->stun;
     }
     return found;
+}
+
+int it_void_mark(ItState *s, uint32_t total_before)
+{
+    uint32_t i;
+    int first = 1;
+    if (!s->enforce || s->void_at || s->closed || s->det_total <= total_before) return 0;
+    s->void_at = s->step;
+    s->void_rule = 0;
+    s->void_attacker = s->void_victim = 0xFFFFFFFFu;
+    s->void_attackers = 0;
+    for (i = 0; i < s->det_n; i++) {
+        const ItDet *d = &s->det[i];
+        if (d->step != s->step) continue;
+        if (first) {
+            s->void_rule = d->rule;
+            s->void_attacker = d->attacker;
+            s->void_victim = d->victim;
+            first = 0;
+        }
+        if (d->attacker < IT_SLOTS) s->void_attackers |= 1u << d->attacker;
+    }
+    return 1;
+}
+
+int it_void_json(const ItState *s, char *json, int size, int n)
+{
+    int m;
+    if (n < 0 || n >= size || !s->void_at) return n;
+    m = snprintf(json + n, (size_t)(size - n), ",\"it_void\":{\"s\":%u,\"r\":\"%s\",\"a\":%d,\"v\":%d,\"am\":%u}", s->void_at,
+                 it_rule_id(s->void_rule), s->void_attacker < IT_SLOTS ? (int)s->void_attacker : -1,
+                 s->void_victim < IT_SLOTS ? (int)s->void_victim : -1, s->void_attackers);
+    if (m < 0 || n + m >= size) return n;
+    return n + m;
 }
 
 uint32_t it_hash(const ItState *s)

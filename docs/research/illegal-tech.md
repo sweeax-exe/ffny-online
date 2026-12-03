@@ -1,4 +1,4 @@
-# Illegal-tech detection (build 112, stage 1)
+# Illegal-tech detection (build 112, stage 1; stage 2 built for 113)
 
 The community's tournament rules (the mods morrowbound, hoodiebatman and Froukle, 2026-11-07; the clips are in
 `#illegal-tech`) apply to ranked and tournament games; casual stays free. The game detects them in the fight from
@@ -30,6 +30,7 @@ listed at most once per combo.
 | `src/hooks/netplay.c` | the state in every rollback save (`N.snap[].it`), the checksum (`illegal_tech_hash`, every online fight), `illegal_tech_set_reported` at a START (ranked and tournament set games), `"it"` in the result and left reports |
 | `tests/unit/test_illegal_tech_native.py` | each rule's legal and illegal sequence, the exceptions, a load in the middle of a combo, the JSON |
 | server `relay/accounts/illegaltech.go` | the `"it"` list: kept, merged between the two games, `<store>.illegaltech.jsonl`, a flag of kind `illegal_tech` |
+| server `relay/illegaltech.go`, `relay/accounts/illegaltech_enforce.go` | stage 2: the START trailer and void RESULTs in the relay, offences, voids and forfeits in the account service |
 
 ## Determinism
 
@@ -47,6 +48,8 @@ checksum. Whether a match's detections are reported does not change what the det
 - `RECOMP_ILLEGAL_TECH=sensitive` (every PC of the match: it changes the detector's state): as `test`, and the
   first block cancel, any wall stick and any stun already count, so bot fights produce detections to compare.
 - `RECOMP_ILLEGAL_TECH=off`: report nothing.
+- `RECOMP_ILLEGAL_TECH_ENFORCE=test` (every PC of the match): stage 2 in every fight, offline too: the first detection
+  voids it. `RECOMP_TEST_NO_IT_ENFORCE=1`: the game does not announce stage 2 to the relay (an older game).
 - `RECOMP_ILLEGAL_TECH_TRACE=1`: `[ITRACE]` lines, every hit and every change of a fighter's state, phase or stun
   flag, with the fields the rules read. `[ILLEGAL-TECH]` lines name each detection (first runs of a step).
 
@@ -91,20 +94,94 @@ per step through the control port, `RECOMP_CONTROL_PORT`, `inject 0 <rel> <steps
   detector does not count that one (the victim must still reel standing when the attacker blocks).
 - A knocked-down human slot without input stays down (0x15) until a face button is pressed.
 
-## Stage 2 (enforcement, not built yet)
+## Stage 2 (enforcement, build 113, switched off)
 
-Behind a switch file on the relay and the account service (`illegal-tech-enforce`, default off), ranked and
-tournament sets only, once the mods have checked stage 1's false-positive rate:
+Built 2026-12-01 (game branch `feat/illegal-tech-enforce`, server branch `feat/illegal-tech-enforce`). Ranked and
+tournament sets only (sets exist only there; casual stays without enforcement, whatever the rules say). Two switch
+files, both off by default (no file = off):
 
-1. Relay: the switch's state goes to both games with the set game's START (one value for both PCs; never
-   from a later message), and a RESULT "void" (no winner) neither counts nor advances the set's in-room score:
-   the same game is played again.
-2. Game: with enforcement on for the match, the first detection ends the fight at the step it is found (both
-   PCs find it at the same step), with no winner, and the result report says why (`"it_void"`).
-3. Account service (`illegaltech.go`): a detection both games listed (or the offender's own game listed)
-   counts as an offence of the attacker's account in that set: the first voids the game (no stats, no set
-   game), a second offence in the set, or a leave after an offence, forfeits the set (`forfeitSet`). A
-   detection only the victim's game listed pauses the set for the team (a patched game could hide its own).
+| Where | Switch |
+|---|---|
+| each relay | `<updates-dir>/illegal-tech-enforce` (relay `-updates-dir`; on ffny-online `/srv/ffny-updates/illegal-tech-enforce`) |
+| account service | `-illegal-tech-enforce-switch <file>` (a new flag; e.g. the same `/srv/ffny-updates/illegal-tech-enforce`) |
+
+Deploy order: bot, account service, relays, then the game (build 113); the switches stay off until the mods are
+happy with stage 1's false-positive rate.
+
+**The gate.** Every CAPS bit is taken, so the game announces stage 2 in the CAPS extension word (build 110's word,
+`EXT_RESUME` is bit 0): `EXT_IT_ENFORCE`, bit 2 (relay `ExtITEnforce`; bit 1 is the Team rooms CPU fill). The relay echoes it whether the switch is on
+or off. `RECOMP_TEST_NO_IT_ENFORCE=1` (tests) plays a game without it.
+
+**The START.** While the relay's switch is on, a ranked or tournament set game's START carries a trailer after the
+numbers trailer (where a tower floor's would be; every trailer before it is then there, counts maybe 0): `u8 0x49,
+u8 flags` (bit 0 enforce), only when both fighters' games announced the bit, and as one body for every recipient
+(players and spectators alike, as a tower room's START), so both PCs of a match enforce or neither does. A START
+without it (switch off, an older game in the room, any other room) is not enforced. A resent START is the same body;
+nothing after the START changes it. Build 112 games skip the unknown trailer byte (they test only for the tower tag).
+
+**The game.** `netplay.c` keeps the trailer's flag (`N.it_enforce`, not in hill, FFA rotation or tower matches) and
+`illegal_tech_match_start` copies it into the detector's state (`ItState.enforce`), so it is in every rollback save and
+in the checksum's hash. In the step hook, after `it_step`, `it_void_mark` voids the fight when the step added a
+detection: `void_at` is that step, with the first detection's rule, attacker, victim and the mask of every attacker of
+the step. The same run of the step ends the fight the game's own way: the result recorder `sub_001A6A80` with no
+winner, every fighter of the match a loser and code `0x1105` ("everybody out", a decisive draw, as a venue taking
+both fighters out records it), then the match-over flag `0x3B9054 |= 8`. Once voided, or once the fight was decided
+some other way (`ItState.closed`: the decided phases or the match-over flag as a step begins), an enforced detector
+lists nothing more, so a set game never carries a detection after its decision.
+
+Rollback: the void and the recorder's writes are part of the step. Each rollback save holds the detector's state and
+the game memory as the step began, so a load before the void undoes both, a run of the step after a correct input
+voids again at the same step, and a prediction that a rollback corrects leaves nothing behind (unit test
+`test_a_rollback_that_removes_the_detection_undoes_the_void`). Everything that leaves the game reads the void only
+from final steps, as every decision is read: `decision_check` / `netplay_on_result` (the report) and
+`koth_check_result` (the RESULT) run only on steps that are final (or once the decision's step is), so the players'
+notice and the reports never come from a prediction.
+
+- Notice (the fight's toast, 10 s): `Illegal tech: <rule> by <name>. The game is played again.` (rules: infinite,
+  wall redaze, grab off the wall, chain stun reuse, two wall resticks).
+- Report: `"event":"result"`, no winners, `"draw":true`, the `"it"` list and `"it_void":{"s":step,"r":rule,"a":slot,
+  "v":slot,"am":attacker mask}`. No room streak changes.
+- RESULT: winner `0xFE` (`WINNER_VOID`), then `0x49` and the offenders' room slots (bit per slot).
+
+`RECOMP_ILLEGAL_TECH_ENFORCE=test` (tests, every PC of the match) enforces every fight, offline too.
+
+**The relay** (`relay/illegaltech.go`). Two void RESULTs that agree (winner and offender slots) neither count nor
+move the set on: a ranked set replays the game on the same venue (a Draft set replays the same picks, as it does
+after any game that did not count), a tournament set under the same conditions (as after a draw, not counted). Each
+agreed void is an offence of the slots it names; a slot's second offence in the set ends it (ranked: RANKINFO shows
+the other slot as the winner and no further game starts; tournament: the set's report carries the forfeit "illegal
+tech: a second offence in the set"). In a tournament set a player who leaves after an offence forfeits the set at once
+(the relay owns tournament sets; the account service does not see their offences). A void RESULT whose START did not
+enforce is refused (ERROR 8); RESULTs that disagree count for nothing, as before.
+
+**The account service** (`relay/accounts/illegaltech_enforce.go`), ranked sets. A settled game with a detection both
+games listed, or that the attacker's own game listed, is an offence of the attacker's account in the set
+(`RankedSet.Offences`): the first voids the game (no stats, no set game; set event `it_void` with a note); a second
+offence in the set, or a leave in the same game after one, forfeits the set (`forfeitSet`, "illegal tech: a second
+offence in the set" / "left after an offence"); a leave the relay did not see, after an earlier offence, forfeits
+instead of pausing (`rankedLeft`). Both players' second offence in one game, a detection only the victim's game listed
+(a patched game could hide its own), and a void reported without a detection pause the set for the team
+(`/ranked-resolve`). A game whose reports carry `it_void` is handled this way even while the service's switch is off
+(the relay enforced it and the room did not count it).
+
+**The bot.** `#cheat-flags`: the flag's `tech_outcome` (void, forfeit, paused) gives its title ("Illegal tech: game
+voided (replayed)", "set forfeited", "set paused for the team") and story, facts only; without one it stays stage
+1's "facts only, no penalty". `#match-log`: the match line says "illegal tech: game void (...)" / "set forfeited by
+... (...)" / "set paused (...)" instead of "dropped: ...", marked ⛔, and the set event `it_void` prints as "game void
+(illegal tech)".
+
+### Stage 2 checks (2026-12-01)
+
+| Check | Result |
+|---|---|
+| `tests/unit/test_illegal_tech_native.py` | 19 passed (the 14 of stage 1, and: an enforced fight voided at the detection's step with nothing listed after it; not enforced, nothing changes; nothing listed once decided another way; a rollback that removes the detection undoes the void, the right input voids again at the same step with the same hash; the wiring) |
+| offline, cage, bot, `RECOMP_ILLEGAL_TECH=sensitive` + `RECOMP_ILLEGAL_TECH_ENFORCE=test` (`logs/dj/20261201-171728-offline`) | void at step 1792 (restick); the game recorded the draw with no winner (code 0x1105) and ran its summary and rewards |
+| online ranked set, rollback on, 40 ms lag, sensitive, local relay and account service from the server branch with both switches on (`20261201-171949-online`) | game 1 void at step 2561 (infinite) on both copies, RESULT 0xFE from both, the relay replayed it on the same venue, the account service kept the offence (set event `it_void`). Game 2 showed a bug: the void left the match phase at 1, and copy 0 read the stale draw record as the next match's result between its START and set-up; fixed (the void sets the decided phase, as a time-up draw does) |
+| the same after the fix (`20261201-172449-online`) | void (slot 0, restick), replay, void (slot 1), replay, void (slot 0 again): the relay ended the set ("slot 0's second illegal-tech offence") and the account service forfeited it ("forfeit: illegal tech: a second offence in the set", rated 0-2); the notices, reports and #match-log lines as described; no desync |
+| server | `go test ./...` in `relay/` (relay and accounts) and the bot's pytest pass |
+
+Not done: casual matches (no sets there); a tournament offence is not kept by the account service (the relay's set
+report says the forfeit; the host confirms it as any result).
 
 ## Stage 1 checks (2026-11-25)
 
