@@ -64,16 +64,22 @@ typedef struct PcContentPack {
                                setup/content_compose.py not_in_game); the Content page says "Not in game: <it>" */
 } PcContentPack;
 
-/* Build 85, skins: a new-fighter pack the team accepted as an extra outfit of a stock fighter (same gameplay, new
- * look; no place, no Character row). The launcher composed its model files and lists it in content-files/files.ini
+/* Build 85, skins: a new-fighter pack the team accepted as an extra outfit of a stock fighter (a new look; no place,
+ * no Character row). The launcher composed its model files and lists it in content-files/files.ini
  * ("skin=<pack id>|<template feID>|<model>|<name>"), in catalogue order: the skins of one template are numbered
- * from 1 in that order (0 is the template's own look), the same on every PC with the same content print. */
+ * from 1 in that order (0 is the template's own look), the same on every PC with the same content print.
+ * Build 113: a skin the maker gave its own gameplay has a "skin-gameplay=<pack id>|<word 3>|<word 11>|<styles>" line
+ * too (hex; the two Character-row words of fighter_gameplay.h, setup/content_compose.py skin_gameplay), folded into
+ * the content print, so every PC of a match applies the same values (new_fighters.c). */
 #define PC_SKIN_MAX 2048
 typedef struct PcContentSkin {
     char id[96];            /* the pack id */
     int template_fe_id;
     char model[16];         /* V2IP_7xxA */
     char name[48];          /* the name in the game */
+    int has_gameplay;       /* build 113: 1 when files.ini gives it its own gameplay (the two words below) */
+    uint32_t gp_word3, gp_word11;
+    char styles[4];         /* its style letters for the skin window (B K S W M; "" the template's moves) */
 } PcContentSkin;
 int pc_content_skins(PcContentSkin *out, int max);
 

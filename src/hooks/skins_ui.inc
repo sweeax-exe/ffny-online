@@ -24,6 +24,19 @@ void skin_picture(ImDrawList *dl, const Frame &f, int fe, const FighterSkin *ski
         text(dl, f, g_title, 18, x + w / 2, y + h / 2 - 10, with_alpha(CREAM, 0.6f), online_fighter_name(fe), CENTER, 1.2f, w - 6);
 }
 
+// Build 113: the line about a skin with its own gameplay (fighter_skins.h): its styles, or the template's moves with
+// its own stats. Tournament rooms play every skin as its template, so the line says so.
+void skin_gameplay_line(const FighterSkin &s, char *out, size_t n)
+{
+    static const struct { char c; const char *name; } names[] = {
+        {'B', "STREET FIGHTING"}, {'K', "KICKBOXING"}, {'S', "SUBMISSIONS"}, {'W', "WRESTLING"}, {'M', "MARTIAL ARTS"}};
+    std::string st;
+    for (const char *c = s.styles; *c; c++)
+        for (const auto &x : names)
+            if (x.c == *c) { if (!st.empty()) st += ", "; st += x.name; }
+    snprintf(out, n, "OWN GAMEPLAY: %s (NOT IN TOURNAMENTS)", st.empty() ? "OWN STATS" : (st + " + OWN STATS").c_str());
+}
+
 // RECOMP_TEST_SKIN_KEYS=<left|right|a|b>,... (tests): the open window takes these presses, one every 700 ms, as if
 // from a pad (the test copies' virtual pads do not reach the overlay's ImGui). Each window takes the list anew.
 // Build 94: the window's own state for many skins (the grid): the name search.
@@ -63,7 +76,7 @@ int skin_window_row(ImDrawList *dl, const Frame &f, const Pad &pad, int fe, int 
     if (pad.right) *sel = (*sel + 1) % options;
     rect(dl, f, -400, -400, 1440, 1280, IM_COL32(0, 0, 0, 150));
     const int shown = std::min(options, 5);
-    const float cw = 100, ch = 190, gap = 12, pw = shown * cw + (shown - 1) * gap + 60, ph = 300;
+    const float cw = 100, ch = 190, gap = 12, pw = shown * cw + (shown - 1) * gap + 60, ph = 318;
     const float px = 320 - pw / 2, py = 84;
     glass(dl, f, px, py, pw, ph, 14, IM_COL32(10, 10, 13, 255), 0.9f);
     text(dl, f, g_title, 22, 320, py + 12, CREAM, "CHOOSE A LOOK", CENTER, 1.6f);
@@ -83,12 +96,20 @@ int skin_window_row(ImDrawList *dl, const Frame &f, const Pad &pad, int fe, int 
         const char *name = i == 0 ? "DEFAULT" : have ? skin.name : "?";
         float size = fit_size(f, g_title, 13, name, cw - 8);
         text(dl, f, g_title, size, x + cw / 2, y + ch - 32, lit ? WHITE : GREY, name, CENTER, 0.8f);
-        text(dl, f, g_body, 9, x + cw / 2, y + ch - 14, with_alpha(lit ? ORANGE : GREY, 0.9f), i == 0 ? "ITS OWN LOOK" : "SKIN",
-             CENTER, 0.6f);
+        text(dl, f, g_body, 9, x + cw / 2, y + ch - 14, with_alpha(lit ? ORANGE : GREY, 0.9f),
+             i == 0 ? "ITS OWN LOOK" : have && skin.has_gameplay ? "OWN GAMEPLAY" : "SKIN", CENTER, 0.6f);
         if (lit) selector(dl, f, x, y, cw, ch);
     }
     if (first > 0) text(dl, f, g_title, 26, px + 12, py + 150, ORANGE, "<", CENTER, 1.0f);
     if (first + shown < options) text(dl, f, g_title, 26, px + pw - 12, py + 150, ORANGE, ">", CENTER, 1.0f);
+    {   // build 113: what the chosen skin's own gameplay is
+        FighterSkin cur;
+        if (*sel > 0 && fighter_skin_get(fe, *sel, &cur) && cur.has_gameplay) {
+            char line[160];
+            skin_gameplay_line(cur, line, sizeof line);
+            text(dl, f, g_body, fit_size(f, g_body, 11, line, pw - 24), 320, py + 262, ORANGE, line, CENTER, 0.7f);
+        }
+    }
     char count[32];
     snprintf(count, sizeof(count), "%d / %d", *sel + 1, options);
     text(dl, f, g_title, 11, px + pw - 18, py + 16, GREY, count, RIGHT, 0.8f);
@@ -164,7 +185,7 @@ int skin_window_grid(ImDrawList *dl, const Frame &f, Pad pad, int fe, int *sel, 
         float size = fit_size(f, g_title, 12, name, cw - 6);
         text(dl, f, g_title, size, x + cw / 2, y + ch - 27, lit ? WHITE : GREY, name, CENTER, 0.8f);
         char no[16];
-        snprintf(no, sizeof(no), i == 0 ? "OWN LOOK" : "SKIN %d", i);
+        snprintf(no, sizeof(no), i == 0 ? "OWN LOOK" : have && skin.has_gameplay ? "SKIN %d *" : "SKIN %d", i);
         text(dl, f, g_body, 9, x + cw / 2, y + ch - 13, with_alpha(lit ? ORANGE : GREY, 0.9f), no, CENTER, 0.6f);
         if (lit) selector(dl, f, x, y, cw, ch);
     }
@@ -174,6 +195,16 @@ int skin_window_grid(ImDrawList *dl, const Frame &f, Pad pad, int fe, int *sel, 
     text(dl, f, g_title, 11, px + pw - 18, py + 14, GREY, info, RIGHT, 0.8f);
     snprintf(info, sizeof(info), "%d SKINS", n);
     text(dl, f, g_title, 11, px + 18, py + 14, GREY, info, LEFT, 0.8f);
+    {   // build 113: the lit skin's own gameplay (marked * in its cell)
+        FighterSkin cur;
+        int lit = vis[std::max(0, std::min(cnt - 1, pos))];
+        if (lit > 0 && fighter_skin_get(fe, lit, &cur) && cur.has_gameplay) {
+            char line[160];
+            skin_gameplay_line(cur, line, sizeof line);
+            std::string l = std::string("* ") + line;
+            text(dl, f, g_body, fit_size(f, g_body, 11, l.c_str(), pw - 40), 320, py + 38, ORANGE, l.c_str(), CENTER, 0.7f);
+        }
+    }
     float fy = py + ph - 26;
     float hx = px + 20;
     hx += hint(dl, f, hx, fy, "a", "SELECT");

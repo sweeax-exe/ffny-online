@@ -5,8 +5,10 @@
  * for new fighters) and no Character row; the launcher composes its model files, camera banks and IntroExtro entry
  * as for a new fighter (setup/content_compose.py apply_skin) and lists it in content-files/files.ini
  * (pc_content_skins). A player who picks the template and one of its skins plays the template with the skin's
- * model: the slot's model is swapped at match start (fighter_skins_start_game_done), so every gameplay value stays
- * the template's.
+ * model: the slot's model is swapped at match start (fighter_skins_start_game_done). Build 113: a skin the maker
+ * gave its own gameplay (stats, styles, Blazins: the same block a new fighter has) plays with it, applied at the
+ * same three set-up points as a new fighter's (new_fighters.c), except in a tournament room, where every skin
+ * plays as its template. Any other skin keeps every gameplay value of the template.
  *
  * The skins of one template are numbered from 1 in catalogue order (0 is the template's own look, "Default"). Two
  * PCs with the same content print have the same skins in the same order, so online the number travels in READY and
@@ -35,6 +37,9 @@ typedef struct FighterSkin {
     char model[16];                 /* V2IP_7xxA */
     char name[48];                  /* the name in the game */
     char picture[1024];             /* <data>/online-art/skins/<id>.png ("" when the pack has no body art) */
+    int has_gameplay;               /* build 113: the maker gave it its own gameplay (pc_content.h, new_fighters.c) */
+    uint32_t gp_word3, gp_word11;   /* ... as the two Character-row words of fighter_gameplay.h */
+    char styles[4];                 /* ... its style letters for the skin window ("" the template's moves) */
 } FighterSkin;
 
 /* Read the composed skins again (cheap; content-files/files.ini and content.ini). */
@@ -52,6 +57,8 @@ void fighter_skins_remember(int fe_id, int index);
 void fighter_skins_set_slot(int slot, int fe_id, int skin);
 void fighter_skins_clear_slots(void);
 int fighter_skins_slot(int slot);
+/* Build 113: 1 and the two gameplay words when set-up slot `slot` plays a skin of fe_id with its own gameplay. */
+int fighter_skins_slot_gameplay(int slot, int fe_id, uint32_t *word3, uint32_t *word11);
 
 /* After Game.StartGame (src/patches/dev_unlock.c): the model of every slot with a skin. gd: the game data. */
 void fighter_skins_start_game_done(uint32_t gd);
