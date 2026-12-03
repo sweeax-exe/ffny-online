@@ -195,6 +195,7 @@ int netplay_maintenance(char *t, int n) { if (t && n > 0) t[0] = 0; return -1; }
 int netplay_room_rollback(int s) { (void)s; return -1; }
 int netplay_room_rollback_mandatory(void) { return 0; }
 int netplay_lobby_caps(void) { return 0; }
+int netplay_team_cpu(void) { return 0; }
 uint32_t netplay_client_caps(void) { return 0; }
 int netplay_online_twice(void) { return 0; }
 int netplay_room_chat(NetChatLine *o, int m, unsigned *s) { (void)o; (void)m; if (s) *s = 0; return 0; }
@@ -463,6 +464,7 @@ uint32_t netplay_client_caps(void)
  * word (server relay/resume.go). An older relay drops that longer CAPS as malformed: the first CAPS_EXT_TRIES go
  * with it, the rest without, so an older relay still answers within the tries. */
 #define EXT_RESUME    1u        /* the fight resume, both ways */
+#define EXT_TEAM_CPU  2u        /* build 113: Team rooms for two or three players with CPU partners (relay team_cpu.go) */
 #define CAPS_EXT_TRIES 2
 #define WINNER_DRAW   0xFFu
 #define SET_MENU_MS   4000u     /* a ranked set's game: the results' Rematch menu goes back to the room by itself */
@@ -3691,7 +3693,10 @@ static int put_settings(uint8_t *b, const NetRoomSettings *s)
     else { b[n++] = (uint8_t)len; memcpy(b + n, s->name, (size_t)len); n += len; }
     b[n++] = s->is_public ? 1 : 0;
     b[n++] = (uint8_t)s->mode;
-    b[n++] = (uint8_t)(s->max < 2 ? 2 : s->max > most ? most : s->max);
+    int max = s->max < 2 ? 2 : s->max > most ? most : s->max;
+    /* build 113: a Team room for fewer than four (CPU partners) only on a relay that takes it */
+    if (s->mode == ONLINE_MODE_TEAM && !(N.relay_ext & EXT_TEAM_CPU)) max = NETPLAY_TEAM_PLAYERS;
+    b[n++] = (uint8_t)max;
     b[n++] = (uint8_t)s->rounds;
     if (pool < 1) pool = 0;
     if (pool > 32) pool = 32;
@@ -3699,7 +3704,7 @@ static int put_settings(uint8_t *b, const NetRoomSettings *s)
     memcpy(b + n, s->pool, (size_t)pool); n += pool;
     /* build 67: the CPU level, only to a relay that takes it (an older one refuses a longer request) */
     if (relay_has(CAPS_CPULEVEL) || relay_has(CAPS_ROOMRULES))
-        b[n++] = (uint8_t)(NETPLAY_CPU_FILL(s->mode) && s->cpu_level > 0 && s->cpu_level <= NETPLAY_CPU_EASY ? s->cpu_level : 0);
+        b[n++] = (uint8_t)(NETPLAY_CPU_FILL_ROOM(s->mode, max) && s->cpu_level > 0 && s->cpu_level <= NETPLAY_CPU_EASY ? s->cpu_level : 0);
     /* build 68: FIGHTER RULES and MAX PING (u16 ms, 0 off), after the CPU level, to a relay that takes them */
     if (relay_has(CAPS_ROOMRULES)) {
         int mp = s->max_ping < 50 ? 0 : s->max_ping > 1000 ? 1000 : s->max_ping;
@@ -5206,8 +5211,8 @@ static void on_packet(const uint8_t *b, int len)
             {   /* build 110: the extension word after the rollback ping limit (only to a CAPS that carried one) */
                 int ext = (get32(b + 6) & CAPS_RB_MODES) && (get32(b + 6) & CAPS_RB_PING) && len >= 22 ? (int)get32(b + 18) : 0;
                 if (ext != N.relay_ext)
-                    fprintf(stderr, "[NETPLAY] the relay's extension word: %08X%s\n", (unsigned)ext,
-                            ext & EXT_RESUME ? " (the fight resume)" : "");
+                    fprintf(stderr, "[NETPLAY] the relay's extension word: %08X%s%s\n", (unsigned)ext,
+                            ext & EXT_RESUME ? " (the fight resume)" : "", ext & EXT_TEAM_CPU ? " (Team rooms with CPUs)" : "");
                 N.relay_ext = ext;
             }
             if (had != N.relay_caps)
@@ -5678,8 +5683,14 @@ static DWORD WINAPI net_thread(LPVOID unused)
                               CAPS_CREW | CAPS_RB_MODES | CAPS_RB_PING | CAPS_RB_FRAMES | CAPS_SPEC_LATE | CAPS_CPULEVEL | CAPS_ROOMRULES | CAPS_UNLIMITED_OPT |
                               CAPS_PINGSUM | CAPS_DIRECT | CAPS_RELAYS | CAPS_TSET | CAPS_FFAROT | CAPS_RANDOM_VENUE | CAPS_HILL_WATCH | CAPS_HILL_READYUP |
                               CAPS_SKINS | CAPS_SKINSWIDE_OPT | CAPS_RTS_POINTS | CAPS_QUICKCAP | CAPS_XPLAY_OPT | CAPS_HILL_CREATED); n += 4;
-                /* build 110: the extension word (the fight resume), in the first tries only (an older relay drops it) */
-                if (N.caps_tries <= CAPS_EXT_TRIES && !getenv("RECOMP_TEST_NO_RESUME")) { put32(cb + n, EXT_RESUME); n += 4; }
+                /* build 110: the extension word (the fight resume; build 113: Team rooms with CPU partners), in the first
+                 * tries only (an older relay drops it). RECOMP_TEST_NO_RESUME / RECOMP_TEST_NO_TEAM_CPU (tests): without
+                 * that bit, as an older game */
+                if (N.caps_tries <= CAPS_EXT_TRIES) {
+                    uint32_t ext = (getenv("RECOMP_TEST_NO_RESUME") ? 0u : EXT_RESUME) |
+                                   (getenv("RECOMP_TEST_NO_TEAM_CPU") ? 0u : EXT_TEAM_CPU);
+                    if (ext) { put32(cb + n, ext); n += 4; }
+                }
                 send_raw(cb, n);
             } else {
                 N.relay_caps = 0;
@@ -6249,6 +6260,7 @@ int netplay_room_results_wait(unsigned *slots)
 }
 
 int netplay_lobby_caps(void) { return N.lobby ? N.relay_caps : 0; }
+int netplay_team_cpu(void) { return N.lobby && N.relay_caps > 0 && (N.relay_ext & EXT_TEAM_CPU) != 0; }
 
 /* ---- room chat (the Social Update, stage 2b) ------------------------------------------------------
  *
@@ -8545,7 +8557,8 @@ static DWORD WINAPI autostart_thread(LPVOID unused)
                 int want_level = !tc || !*tc ? -1 : !strcmp(tc, "easy") ? NETPLAY_CPU_EASY
                                : !strcmp(tc, "normal") ? NETPLAY_CPU_NORMAL : NETPLAY_CPU_HARD;
                 if (want_level >= 0 && r.in_room && r.phase == 0 && r.you == r.host && !N.match_live &&
-                    NETPLAY_CPU_FILL(r.settings.mode) && relay_has(CAPS_CPULEVEL) && r.settings.cpu_level != want_level) {
+                    NETPLAY_CPU_FILL_ROOM(r.settings.mode, r.settings.max) && relay_has(CAPS_CPULEVEL) &&
+                    r.settings.cpu_level != want_level) {
                     static ULONGLONG asked;
                     if (GetTickCount64() - asked > 1000) {
                         NetRoomSettings want = r.settings;
@@ -9087,6 +9100,9 @@ static void cpus_only_end(uint32_t s, int offline)
         uint32_t rec = ACTORS + (uint32_t)i * STRIDE;
         int held = MEM32(rec + F_STATE_WORD) != STATE_FREE || cpu_end_mode() == 2;
         if (i == winner || fighter_out(rec) || (held && !late)) continue;
+        /* build 113: a Team match (Team rooms with CPU partners, a Team Tower floor): the winner's partner stays up,
+         * only the other side goes down */
+        if (N.report_m.type == ONLINE_MODE_TEAM && N.fighters == 4 && (i >> 1) == (winner >> 1)) continue;
         MEMF(rec + F_HEALTH_NOW) = 0.0f;
         MEMF(rec + F_HEALTH_SHARE) = 0.0f;
         MEM8(rec + F_KO_FALL) = 1;      /* the plain knockout fall */
