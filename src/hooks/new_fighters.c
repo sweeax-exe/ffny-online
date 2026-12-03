@@ -30,6 +30,7 @@
 #include "fighter_banks.h"
 #include "guest_window.h"
 #include "unlock_list.h"
+#include "netplay.h"
 
 unsigned int defjam_fe_call(const char *command);                   /* recomp_manual.c */
 FILE *netplay_open_fight_file(const char *name, int *overridden);   /* netplay.c: as the print reads it */
@@ -51,6 +52,7 @@ static int g_gp_ok[NEW_FIGHTER_MAX];
 static int g_new_count = -1;
 static unsigned char g_new_row[256];                   /* Character rows (the id's low bits) of new fighters */
 static int g_style_bits[256];                           /* build 90: per feID its row's style bits, -1 none */
+static int g_stock_core[256];                           /* build 113: per feID its own row's coreID, -1 none (skins) */
 
 static uint32_t rd32(const uint8_t *p) { return (uint32_t)p[0] | (uint32_t)p[1] << 8 | (uint32_t)p[2] << 16 | (uint32_t)p[3] << 24; }
 
@@ -77,7 +79,7 @@ static void load(void)
     int overridden = 0;
     g_new_count = 0;
     memset(g_new_row, 0, sizeof(g_new_row));
-    for (i = 0; i < 256; i++) g_style_bits[i] = -1;
+    for (i = 0; i < 256; i++) g_style_bits[i] = g_stock_core[i] = -1;
     f = netplay_open_fight_file("assets\\djv2.sod", &overridden);
     if (!f) return;
     fseek(f, 0, SEEK_END);
@@ -108,8 +110,10 @@ static void load(void)
                 fe = rd32(d + row + 4 * W_FE_ID);
                 core = rd32(d + row + 4 * W_CORE_ID);
                 /* the fighter's own cell (word 13 = 1) wins over an outfit row with the same feID */
-                if (fe < 256 && (g_style_bits[fe] < 0 || rd32(d + row + 4 * W_MAIN) == 1))
+                if (fe < 256 && (g_style_bits[fe] < 0 || rd32(d + row + 4 * W_MAIN) == 1)) {
                     g_style_bits[fe] = (int)(rd32(d + row + 4 * W_STYLE_BITS) & 0x1Fu);
+                    g_stock_core[fe] = (int)core;
+                }
                 if (new_fighter_is_place((int)fe) && fighter_banks_index((int)fe) >= 0 &&
                     !strncmp(sod_string(d, size, rd32(d + row)), "FFNYBank", 8)) {
                     if (r < sizeof(g_new_row)) g_new_row[r] = 1;  /* not a stock fighter: out of the Unlock shop too */
@@ -213,15 +217,24 @@ static int new_fighter_core(int fe_id)
 static uint32_t game_data(void) { return MEM32(MANAGERS + GAMEDATA_SLOT * 4); }
 
 /* The gameplay of slot s's new fighter (NULL for any other fighter, or one without its own). A bank (124..127,
- * fighter_banks.h) has the gameplay of the fighter bound to it. */
+ * fighter_banks.h) has the gameplay of the fighter bound to it. Build 113: a stock fighter played with a skin that
+ * has its own gameplay (fighter_skins.h) has the skin's, except in a tournament room (g_skins_as_template, taken at
+ * the match's start: the room is the same on every PC of the match). */
 static FighterGameplay g_bank_gp[FB_BANKS];
+static FighterGameplay g_skin_gp[4];
+static int g_skins_as_template;
 static const FighterGameplay *slot_gameplay(uint32_t gd, int s, int *fe_out)
 {
     int fe, b;
     if (gd < 0x10000u) return NULL;
     fe = (int)MEM8(gd + GD_FIGHTER + 5u * (uint32_t)s);
     if (fe_out) *fe_out = fe;
-    if (!new_fighter_is_place(fe)) return NULL;
+    if (!new_fighter_is_place(fe)) {
+        uint32_t w3, w11;
+        if (g_skins_as_template || !fighter_skins_slot_gameplay(s, fe, &w3, &w11)) return NULL;
+        if (!fighter_gameplay_decode(w3, w11, &g_skin_gp[s])) return NULL;
+        return &g_skin_gp[s];
+    }
     if ((b = fighter_banks_index(fe)) >= 0 && fighter_banks_ready()) {
         const FighterBanksEntry *e = fighter_banks_bound(b);
         if (!e || !fighter_gameplay_decode(e->words[W_BLAZINS], e->words[W_GAMEPLAY], &g_bank_gp[b])) return NULL;
@@ -230,10 +243,15 @@ static const FighterGameplay *slot_gameplay(uint32_t gd, int s, int *fe_out)
     return new_fighter_gameplay(fe);
 }
 
-/* The coreID a new fighter's row gives the slot (a bank's: its bound fighter's), -1 if none. */
+/* The coreID a new fighter's row gives the slot (a bank's: its bound fighter's; a stock fighter's, for a skin: its
+ * own row's), -1 if none. */
 static int slot_fighter_core(int fe)
 {
     int b = fighter_banks_index(fe);
+    if (!new_fighter_is_place(fe)) {
+        if (g_new_count < 0) load();
+        return fe >= 0 && fe < 256 ? g_stock_core[fe] : -1;
+    }
     if (b >= 0 && fighter_banks_ready()) {
         const FighterBanksEntry *e = fighter_banks_bound(b);
         return e ? e->core_id : -1;
@@ -245,9 +263,13 @@ void new_fighters_start_game_done(uint32_t gd)
 {
     static const uint32_t key_at[FGP_BLAZINS] = { 0xE0u, 0xD8u, 0xE4u, 0xDCu };
     int s, k, fe;
+    NetTSet tset;
+    g_skins_as_template = netplay_lobby_tset(&tset);    /* a tournament room: every skin plays as its template */
     for (s = 0; s < 4; s++) {
         const FighterGameplay *g = slot_gameplay(gd, s, &fe);
         uint32_t core;
+        if (g_skins_as_template && !new_fighter_is_place(fe) && fighter_skins_slot(s))
+            fprintf(stderr, "[NEWFIGHTER] slot %d feID %d: a skin in a tournament room plays as its template\n", s, fe);
         if (!g) continue;
         core = MEM32(gd + GD_CORE + 4u * (uint32_t)s);
         if ((int)core != slot_fighter_core(fe)) {
@@ -263,8 +285,8 @@ void new_fighters_start_game_done(uint32_t gd)
             MEM32(gd + key_at[k] + 16u * (uint32_t)s) = (uint32_t)g->blazins[k];
             MEM32(gd + key_at[k] + GD_BLAZIN_COPY + 16u * (uint32_t)s) = (uint32_t)g->blazins[k];
         }
-        fprintf(stderr, "[NEWFIGHTER] slot %d feID %d: own stats and Blazins set (moves: %s)\n", s, fe,
-                g->moveset ? "a style combination" : "the template's");
+        fprintf(stderr, "[NEWFIGHTER] slot %d feID %d: %s stats and Blazins set (moves: %s)\n", s, fe,
+                new_fighter_is_place(fe) ? "own" : "the skin's", g->moveset ? "a style combination" : "the template's");
     }
 }
 

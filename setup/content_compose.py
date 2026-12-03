@@ -52,7 +52,7 @@ from ffnycontent import clothing, cpparts, delta, fighterart, loc, newfighter, n
 from ffnycontent import sod as sodmod
 
 SCHEMA = 1
-COMPOSER = 11                   # bump when the output for the same inputs changes (10: build 86 = banks, official maps, fighter_light; 11: own voices of fighters beyond the places)
+COMPOSER = 12                   # bump when the output for the same inputs changes (10: build 86 = banks, official maps, fighter_light; 11: own voices of fighters beyond the places; 12: build 113 = a skin's own gameplay in files.ini)
 NEW_DAYS = 14                   # a new fighter's select thumbs carry NEW for this long after its review
 HUB_ART = ('online-art', 'fighters')    # <data>/online-art/fighters/<feID>.png: the online hub's portraits
 SKIN_ART = ('online-art', 'skins')      # <data>/online-art/skins/<pack id>.png: a skin's picture in the skin window
@@ -477,12 +477,13 @@ def is_skin(p):
 
 
 def apply_skin(work, op, skin_of=None):
-    """A skin: a new-fighter pack the team accepted as an extra outfit of its template (same gameplay, new look).
+    """A skin: a new-fighter pack the team accepted as an extra outfit of its template (a new look).
     It gets the model's own files (the pack's add entries), its entity, IntroExtro entry, camera banks and
-    animation tags, as a new fighter does, but no Character row, no place and no menu pictures, and none of the
-    op's gameplay or voice: the game swaps the template's model for this one at match start for a player who
-    picked the skin (src/hooks/fighter_skins.c). ``skin_of``: the template the catalogue names (it must be the
-    op's). Returns (template feID, model, name)."""
+    animation tags, as a new fighter does, but no Character row, no place, no menu pictures and no voice: the game
+    swaps the template's model for this one at match start for a player who picked the skin
+    (src/hooks/fighter_skins.c). Build 113: the op's gameplay (stats, styles, Blazins) is not written here but as
+    the skin's ``skin-gameplay=`` line of files.ini (``skin_gameplay``), which the game applies to the slot.
+    ``skin_of``: the template the catalogue names (it must be the op's). Returns (template feID, model, name)."""
     problems = newfighter.op_problems(op, allow_fe_id=True)
     if problems:
         raise newfighter.FighterError(problems[0])
@@ -679,12 +680,41 @@ def skins_of(packs):
     return out
 
 
+def skin_gameplay(packs):
+    """Build 113: the applied skins' own gameplay in catalogue order: [(pack id, word 3, word 11, style letters)],
+    the two Character-row words a new fighter's gameplay would get (``newfighter.gameplay_words``, decoded by the
+    game's src/hooks/fighter_gameplay.c), and the styles as the skin window shows them ("" for the template's
+    moves). A skin without stats (none, or a voice only) or with a block the checks refuse plays as its template."""
+    out = []
+    for p in packs:
+        if not is_skin(p):
+            continue
+        try:
+            ops = [op for op in read_install(p['folder']).get('ops', []) if op['op'] == 'new-fighter']
+        except PACK_ERRORS:
+            continue
+        g = ops[0].get('gameplay') if ops else None
+        if not isinstance(g, dict) or newfighter.voice_only(g) or 'stats' not in g:
+            continue
+        try:
+            words = newfighter.gameplay_words(g)
+        except newfighter.FighterError:
+            continue
+        if newfighter.W_GAMEPLAY not in words:
+            continue
+        out.append((p['id'], words[newfighter.W_BLAZINS], words[newfighter.W_GAMEPLAY],
+                    ''.join(g.get('styles') or [])))
+    return out
+
+
 def write_files_ini(new, applied, skipped, off, files, lang_files, lang_skipped):
     lines = ['[content-files]', 'schema=%d' % SCHEMA, 'set=' + set_hash(applied, off),
              'applied=' + ','.join(p['id'] for p in applied),
              'skipped=' + '; '.join('%s: %s' % (i, clean(r)) for i, r in skipped)]
     # skins (pc_content.c, fighter_skins.c): skin=<pack id>|<template feID>|<model>|<name in the game>
     lines += ['skin=%s|%d|%s|%s' % (i, t, m, clean(n).replace('|', ' ')) for i, t, m, n in skins_of(applied)]
+    # build 113, a skin's own gameplay (pc_content.c, new_fighters.c): skin-gameplay=<pack id>|<w3>|<w11>|<styles>
+    lines += ['skin-gameplay=%s|%08x|%08x|%s' % g for g in skin_gameplay(applied)]
     lines += ['file=' + rel for rel in sorted(files, key=str.lower)]
     lines += ['lang=%s|%s' % (pack_id, rel) for pack_id, rel in sorted(lang_files, key=lambda x: (x[0], x[1].lower()))]
     if lang_skipped:

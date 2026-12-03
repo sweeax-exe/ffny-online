@@ -596,6 +596,20 @@ uint32_t pc_content_print(void)
     }
     free(packs);
     if (!any) return 0;
+    {   /* build 113: the skins' own gameplay as this PC's files.ini gives it, so two PCs whose launchers composed the
+         * same packs differently (one not yet recomposed) never meet in a room with different values */
+        PcContentSkin *sk = (PcContentSkin *)malloc(sizeof *sk * PC_SKIN_MAX);
+        int ns = sk ? pc_content_skins(sk, PC_SKIN_MAX) : 0;
+        for (i = 0; i < ns; i++) {
+            char buf[160];
+            const char *c;
+            if (!sk[i].has_gameplay) continue;
+            snprintf(buf, sizeof buf, "skin-gameplay\n%s\n%08x%08x\n", sk[i].id, (unsigned)sk[i].gp_word3,
+                     (unsigned)sk[i].gp_word11);
+            for (c = buf; *c; c++) h = (h ^ (uint8_t)*c) * 16777619u;
+        }
+        free(sk);
+    }
     return h ? h : 1;
 }
 
@@ -614,11 +628,26 @@ int pc_content_skins(PcContentSkin *out, int max)
     np = pc_content_list(packs, PC_CONTENT_MAX);
     snprintf(path, sizeof path, "%s" HOST_SEP "%s" HOST_SEP "files.ini", root, composed_dir());
     if (!(f = fopen(path, "rb"))) { free(packs); return 0; }
-    while (n < max && read_long_line(f, &line, &cap)) {
+    while (read_long_line(f, &line, &cap)) {
         char *s = trim(line), *fields[4], *q;
         int k, i, ok = 0;
         if (*s == '[') { in_section = !strcmp(s, "[content-files]"); continue; }
-        if (!in_section || strncmp(s, "skin=", 5)) continue;
+        if (in_section && !strncmp(s, "skin-gameplay=", 14)) {
+            /* build 113: a listed skin's own gameplay (the launcher writes these after every skin= line) */
+            char id[96], w3[16], w11[16], st[16];
+            st[0] = 0;
+            if (sscanf(s + 14, "%95[^|]|%15[0-9a-fA-F]|%15[0-9a-fA-F]|%15[A-Z]", id, w3, w11, st) < 3) continue;
+            if (strlen(st) > 3 || strspn(st, "BKSWM") != strlen(st)) st[0] = 0;
+            for (i = 0; i < n; i++)
+                if (!strcmp(out[i].id, id)) {
+                    out[i].has_gameplay = 1;
+                    out[i].gp_word3 = (uint32_t)strtoul(w3, NULL, 16);
+                    out[i].gp_word11 = (uint32_t)strtoul(w11, NULL, 16);
+                    snprintf(out[i].styles, sizeof out[i].styles, "%s", st);
+                }
+            continue;
+        }
+        if (n >= max || !in_section || strncmp(s, "skin=", 5)) continue;
         q = s + 5;
         for (k = 0; k < 4; k++) {
             fields[k] = q;

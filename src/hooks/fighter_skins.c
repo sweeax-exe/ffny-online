@@ -62,6 +62,10 @@ void fighter_skins_refresh(void)
         got[k].index = index;
         snprintf(got[k].model, sizeof got[k].model, "%s", raw[i].model);
         snprintf(got[k].name, sizeof got[k].name, "%s", raw[i].name);
+        got[k].has_gameplay = raw[i].has_gameplay;
+        got[k].gp_word3 = raw[i].gp_word3;
+        got[k].gp_word11 = raw[i].gp_word11;
+        snprintf(got[k].styles, sizeof got[k].styles, "%s", raw[i].styles);
         if (root) {
             snprintf(got[k].picture, sizeof got[k].picture, "%s" SKIN_SEP "online-art" SKIN_SEP "skins" SKIN_SEP "%s.png",
                      root, raw[i].id);
@@ -73,8 +77,9 @@ void fighter_skins_refresh(void)
     AcquireSRWLockExclusive(&g_lock);
     if (g_count != k || !g_skins || memcmp(g_skins, got, sizeof(got[0]) * (size_t)k)) {
         for (i = 0; i < k && i < 64; i++)    /* the log lists the first 64; the rest is counted */
-            fprintf(stderr, "[SKINS] skin %d of feID %d: %s \"%s\" (%s)%s\n", got[i].index, got[i].template_fe_id,
-                    got[i].model, got[i].name, got[i].id, got[i].picture[0] ? "" : ", no picture");
+            fprintf(stderr, "[SKINS] skin %d of feID %d: %s \"%s\" (%s)%s%s%s%s\n", got[i].index, got[i].template_fe_id,
+                    got[i].model, got[i].name, got[i].id, got[i].picture[0] ? "" : ", no picture",
+                    got[i].has_gameplay ? ", own gameplay" : "", got[i].styles[0] ? " " : "", got[i].styles);
         fprintf(stderr, "[SKINS] %d skin(s) in all\n", k);
         if (over) fprintf(stderr, "[SKINS] %d skin(s) beyond %d for one fighter are left out\n", over, FIGHTER_SKINS_PER);
     }
@@ -200,6 +205,16 @@ void fighter_skins_clear_slots(void)
 }
 
 int fighter_skins_slot(int slot) { return slot >= 0 && slot < 4 ? g_slot_skin[slot] : 0; }
+
+int fighter_skins_slot_gameplay(int slot, int fe_id, uint32_t *word3, uint32_t *word11)
+{
+    FighterSkin skin;
+    if (slot < 0 || slot >= 4 || !g_slot_skin[slot] || g_slot_fe[slot] != fe_id) return 0;
+    if (!fighter_skin_get(fe_id, g_slot_skin[slot], &skin) || !skin.has_gameplay) return 0;
+    *word3 = skin.gp_word3;
+    *word11 = skin.gp_word11;
+    return 1;
+}
 
 /* Game.StartGame copies each slot's Character record into the match set-up (sub_00020270, the copies at
  * GS+0x168 + 4 * slot onwards): the model name (row word 14, field 0xC38D6E96) as a string pointer at
