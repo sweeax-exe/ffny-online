@@ -5247,7 +5247,7 @@ static void on_packet(const uint8_t *b, int len)
             {   /* build 110: the extension word after the rollback ping limit (only to a CAPS that carried one) */
                 int ext = (get32(b + 6) & CAPS_RB_MODES) && (get32(b + 6) & CAPS_RB_PING) && len >= 22 ? (int)get32(b + 18) : 0;
                 if (ext != N.relay_ext)
-                    fprintf(stderr, "[NETPLAY] the relay's extension word: %08X%s%s\n", (unsigned)ext,
+                    fprintf(stderr, "[NETPLAY] the relay's extension word: %08X%s%s%s\n", (unsigned)ext,
                             ext & EXT_RESUME ? " (the fight resume)" : "", ext & EXT_TEAM_CPU ? " (Team rooms with CPUs)" : "",
                             ext & EXT_IT_ENFORCE ? " (illegal-tech enforcement)" : "");
                 N.relay_ext = ext;
