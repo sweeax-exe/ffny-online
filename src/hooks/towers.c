@@ -32,6 +32,7 @@
 #define F_HEALTH_NOW    0x350u
 #define F_HEALTH_TOP    0x354u
 #define F_HEALTH_SHARE  0x35Cu
+#define F_DEFEAT_WORD   0x932u          /* bit 0x200: this fighter is out of the fight (netplay.c report_missed_result) */
 #define F_STUN          0x374u          /* the stun meter (dizzy.md); builds 97-107 wrote the start "momentum" here */
 #define MOMENTUM_FULL   100.0f          /* the momentum meter's top (+0x364: floor 20, 98/99 the Blazin' snap) */
 #define G_SLOT_LEVEL    0x003B90A8u     /* each fighter slot's difficulty word (netplay.c cpu_level_apply) */
@@ -1227,6 +1228,28 @@ int towers_resume(int tower)
     return ok;
 }
 
+/* Build 114: a ring out (The Dragon House, result code 0x801) decides the fight without the decided phases (2, 3) and
+ * without the match-over flag (docs/research/team-and-special-match-types.md 10): the record's decisive bit alone. The
+ * side still standing (no fighter of it marked out, F_DEFEAT_WORD bit 0x200) won, as netplay.c report_missed_result
+ * reads it: a side of slots 0 and 1 against 2 and 3 in a team fight, else the one fighter of 0 and 1. -1 when the
+ * record is not decisive or no single side stands. Builds before 114 read nothing there: the online floor went void
+ * ("saw the floor desync" on the relay, fought again) and an offline climb ended as left during the fight. */
+static int ring_out_side(uint32_t code, int team)
+{
+    uint32_t standing = 0;
+    int slot;
+    if (!(code & 1u) || (code & 4u)) return -1;
+    for (slot = 0; slot < (team ? 4 : 2); slot++)
+        if (MEM32(ACTORS + (uint32_t)slot * STRIDE + F_SLOT) != 0xFFFFFFFFu &&
+            !(MEM16(ACTORS + (uint32_t)slot * STRIDE + F_DEFEAT_WORD) & 0x200u))
+            standing |= 1u << slot;
+    if (team) {
+        int a = (standing & 3u) != 0, b = (standing & 0xCu) != 0;
+        return a == b ? -1 : a ? 0 : 1;
+    }
+    return standing == 1u ? 0 : standing == 2u ? 1 : -1;
+}
+
 /* The fight is decided: who won, from the phase and result words (as netplay.c reads them). 1 when known. */
 static int read_decision(int *winner, int *draw)
 {
@@ -1237,7 +1260,10 @@ static int read_decision(int *winner, int *draw)
     if ((code & 1u) && (code & 4u)) { *draw = 1; *winner = -1; return 1; }
     if (phase == 3u) w = MEM32(G_WINNER);
     else if (phase == 2u || ((code & 1u) && (MEM32(G_MATCH_FLAGS) & 8u))) w = MEM32(G_WINNER_FIRST);
-    else return 0;
+    else if ((w = (uint32_t)ring_out_side(code, team)) <= 1u) {
+        *winner = (int)w;       /* a ring out: the side standing */
+        return 1;
+    } else return 0;
     if (w > (team ? 3u : 1u)) { *draw = 1; *winner = -1; return 1; }
     *winner = team ? (int)(w >> 1) : (int)w;    /* build 106, 2 vs 2: the side (0 the players, slots 0 and 1) */
     return 1;
@@ -1356,7 +1382,10 @@ static int net_decision(int *side, int *draw)
     if ((code & 1u) && (code & 4u)) { *draw = 1; *side = -1; return 1; }
     if (phase == 3u) w = MEM32(G_WINNER);
     else if (phase == 2u || ((code & 1u) && (MEM32(G_MATCH_FLAGS) & 8u))) w = MEM32(G_WINNER_FIRST);
-    else return 0;
+    else if ((w = (uint32_t)ring_out_side(code, 1)) <= 1u) {
+        *side = (int)w;         /* build 114: a ring out, the side standing */
+        return 1;
+    } else return 0;
     if (w > 3u) { *draw = 1; *side = -1; return 1; }
     *side = (int)(w >> 1);
     return 1;
@@ -1479,6 +1508,20 @@ int towers_online_result(int *side, int *health, int *cpu_health, unsigned *step
         *health = g_net.end_health;
         *cpu_health = g_net.cpu_health;
         *steps = g_net.decided_step;
+    } else if (g_net.on && g_net.begun) {
+        /* build 114: an ending that stops the fight steps in its own step (a ring out) may come after net_step's
+         * last reading: read it now (netplay.c asks only once the steps are final). g_net stays as the steps left
+         * it (the lockstep checksum and the save states hold it). */
+        int w, d;
+        if (net_decision(&w, &d)) {
+            got = 1;
+            *side = d ? -1 : w;
+            *health = side_health(ACTORS, 2);
+            *cpu_health = side_health(ACTORS + 2u * STRIDE, 2);
+            *steps = g_net.step;
+            fprintf(stderr, "[TOWERS] online floor %d decided after its last step: %s\n", g_net.floor,
+                    d ? "a draw" : w == 0 ? "the team won" : "the CPUs won");
+        }
     }
     unlock();
     return got;
