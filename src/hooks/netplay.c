@@ -5149,6 +5149,23 @@ static void spec_late_tick(void)
     automatch_request(&N.spec_late_m);
 }
 
+/* Build 114: does this PC have the packs most players online have? From the relays' STATUS Same (players with exactly
+ * this PC's print, itself included) over every relay that answered: 1 at least half do, 0 under a quarter with at
+ * least four online, -1 not known (no such relay, or too few players to say). */
+static int content_common_here(void)
+{
+    NetServerInfo sv[NETSERVER_COUNT];
+    int n = netservers_get(sv, NETSERVER_COUNT), i, online = 0, same = 0, known = 0;
+    for (i = 0; i < n; i++) {
+        if (sv[i].state != NETSERVER_UP || !(sv[i].flags & NETSERVER_SAME) || sv[i].same < 0) continue;
+        online += sv[i].online;
+        same += sv[i].same;
+        known = 1;
+    }
+    if (!known || online < 4) return -1;
+    return same * 2 >= online ? 1 : same * 4 < online ? 0 : -1;
+}
+
 static void on_packet(const uint8_t *b, int len)
 {
     if (len < 6 || memcmp(b, "DJNP", 4) || b[4] != PROTO) return;
@@ -5411,9 +5428,18 @@ static void on_packet(const uint8_t *b, int len)
             }
             if (code == 15) {   /* build 82: the room has other community packs; most often new ones are out */
                 char problem[512];      /* build 83: the last sync failed (the hub line says why; error[] is short) */
-                text = pc_content_problem(problem, sizeof(problem)) ? "Your community content is not up to date: start the game from the launcher again."
+                static char missing[96];    /* build 114: a pack whose folder is gone on this PC, by name */
+                int gone = pc_content_missing(missing, sizeof(missing)), common = content_common_here();
+                /* build 114: who has the odd packs, from the relays' counts (a pack every PC leaves out also fails
+                 * the sync, so "not up to date" came first for the common side too) */
+                text = gone > 0 ? missing
                      : pc_content_news(NULL, 0) > 0 ? NETPLAY_CONTENT_NEWS_LINE "."
+                     : common == 1 ? "Your packs match most players': the other player needs to start the game from the launcher."
+                     : pc_content_problem(problem, sizeof(problem)) ? "Your community content is not up to date: start the game from the launcher again."
+                     : common == 0 ? "Your community packs differ from most players': start the game from the launcher again."
                      : "That room has other community packs than yours: both need the same ones.";
+                fprintf(stderr, "[NETPLAY] room refused for other community packs: this PC's print %08X, %d pack(s) gone, common %d\n",
+                        (unsigned)pc_content_print(), gone, common);
                 if (N.lobby) pc_mods_check_start();     /* look again: the hub shows the news once it is known */
                 if (pc_content_news(NULL, 0) > 0) content_update_note_refusal();    /* build 86: UPDATE NOW offered */
             }

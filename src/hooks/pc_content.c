@@ -469,7 +469,8 @@ int pc_content_pack_file(const char *id, const char *name, char *out, int size)
     return (int)len;
 }
 
-static int list_all(PcContentPack *out, int max)
+/* keep_missing (build 114): also the synced packs whose folder is gone (installed 0), for pc_content_missing */
+static int list_all(PcContentPack *out, int max, int keep_missing)
 {
     char path[1024], line[1200];
     const char *root = data_root();
@@ -538,7 +539,7 @@ static int list_all(PcContentPack *out, int max)
             out[i].off = out[i].local ? pc_content_own_is_off(out[i].id)
                                       : !strcmp(out[i].kind, "replacement") && pc_content_is_off(out[i].id);
             out[i].applied = out[i].composed && applied && in_list(applied, out[i].id);
-            if (out[i].installed) out[m++] = out[i];
+            if (out[i].installed || keep_missing) out[m++] = out[i];
         }
         n = m;
         free(applied);
@@ -549,7 +550,7 @@ static int list_all(PcContentPack *out, int max)
 
 int pc_content_list(PcContentPack *out, int max)
 {
-    int n = list_all(out, max), i, m = 0;
+    int n = list_all(out, max, 0), i, m = 0;
     if (!g_community_off) return n;
     /* Build 90: without the community content only the player's own packs and the language packs (the Game language
      * setting; they never clash with a player's own packs) remain: the rest is installed but not used in this run */
@@ -611,6 +612,72 @@ uint32_t pc_content_print(void)
         free(sk);
     }
     return h ? h : 1;
+}
+
+/* ---- build 114: the online packs this PC has synced but does not serve (the ERROR 15 line) ---- */
+
+/* The reason files.ini's skipped= line gives for a pack the composition left out ("" none). */
+static void skipped_reason(const char *id, char *out, size_t size)
+{
+    char path[1024];
+    char *line = NULL;
+    size_t cap = 0, k = strlen(id);
+    const char *root = data_root();
+    FILE *f;
+    int in_section = 0;
+    out[0] = 0;
+    if (!root) return;
+    snprintf(path, sizeof path, "%s" HOST_SEP "%s" HOST_SEP "files.ini", root, composed_dir());
+    if (!(f = content_fopen(path, "rb"))) return;
+    while (read_long_line(f, &line, &cap)) {
+        char *s = trim(line), *q;
+        if (*s == '[') { in_section = !strcmp(s, "[content-files]"); continue; }
+        if (!in_section || strncmp(s, "skipped=", 8)) continue;
+        for (q = s + 8; q && *q; q = strstr(q, "; ") ? strstr(q, "; ") + 2 : NULL)
+            if (!strncmp(q, id, k) && q[k] == ':' && q[k + 1] == ' ') {
+                const char *r = q + k + 2, *end = strstr(r, "; ");
+                size_t n = end ? (size_t)(end - r) : strlen(r);
+                if (n >= size) n = size - 1;
+                memcpy(out, r, n);
+                out[n] = 0;
+                break;
+            }
+    }
+    fclose(f);
+    free(line);
+}
+
+int pc_content_missing(char *line, int size)
+{
+    PcContentPack *packs;
+    char first[40] = "";
+    int n, i, gone = 0;
+    if (line && size > 0) line[0] = 0;
+    if (g_community_off || !(packs = packs_new())) return 0;
+    n = list_all(packs, PC_CONTENT_MAX, 1);
+    for (i = 0; i < n; i++) {
+        const PcContentPack *p = &packs[i];
+        char reason[200];
+        if (strcmp(p->kind, "content") || p->local) continue;
+        if (p->installed && !(p->composed && !p->applied)) continue;
+        if (p->installed) skipped_reason(p->id, reason, sizeof reason);
+        else snprintf(reason, sizeof reason, "its folder in mods is missing");
+        fprintf(stderr, "[CONTENT] not in this PC's game: %s (%s): %s\n", p->id, p->name[0] ? p->name : p->id,
+                reason[0] ? reason : "the launcher's composition left it out");
+        /* only a pack whose folder is gone is named: one the composition left out may be left out on every PC (a
+         * pack made for other game files), so the log has it for an F9 report but the line does not blame it */
+        if (!p->installed && !gone++) snprintf(first, sizeof first, "%s", p->name[0] ? p->name : p->id);
+    }
+    free(packs);
+    if (gone && line && size > 0) {
+        if (strlen(first) > 30) strcpy(first + 27, "...");
+        if (gone == 1)
+            snprintf(line, (size_t)size, "Your game lacks the pack %s: start it from the launcher again.", first);
+        else
+            snprintf(line, (size_t)size, "Your game lacks %d packs (%s...): start it from the launcher again.",
+                     gone, first);
+    }
+    return gone;
 }
 
 /* ---- build 85: skins ---- */
