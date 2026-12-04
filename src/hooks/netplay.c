@@ -9790,7 +9790,7 @@ static void tower_check_result(int final)
     int side = -2, health = -1, cpu_health = -1;
     unsigned steps = 0;
     int winner;
-    if (!towers_online_result(&side, &health, &cpu_health, &steps) && !final && !N.desync) return;
+    if (!towers_online_result(&side, &health, &cpu_health, &steps, final) && !final && !N.desync) return;
     winner = N.desync || side == -2 ? TOWERNET_WINNER_VOID : side < 0 ? (int)WINNER_DRAW : side;
     EnterCriticalSection(&g_cs);
     N.koth_done = 1;

@@ -1498,7 +1498,7 @@ uint32_t towers_online_hash(void)
     return h ? h : 1u;
 }
 
-int towers_online_result(int *side, int *health, int *cpu_health, unsigned *steps)
+int towers_online_result(int *side, int *health, int *cpu_health, unsigned *steps, int final)
 {
     int got;
     lock();
@@ -1508,7 +1508,7 @@ int towers_online_result(int *side, int *health, int *cpu_health, unsigned *step
         *health = g_net.end_health;
         *cpu_health = g_net.cpu_health;
         *steps = g_net.decided_step;
-    } else if (g_net.on && g_net.begun) {
+    } else if (final && g_net.on && g_net.begun) {
         /* build 114: an ending that stops the fight steps in its own step (a ring out) may come after net_step's
          * last reading: read it now (netplay.c asks only once the steps are final). g_net stays as the steps left
          * it (the lockstep checksum and the save states hold it). */
