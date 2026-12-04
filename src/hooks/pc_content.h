@@ -112,6 +112,10 @@ int pc_content_state_write(const char *name, const char *text);
  * pack counts only when the launcher's composition applied it (files.ini). Replacements and language
  * packs never count. RECOMP_TEST_CONTENT_PRINT=<hex> overrides it (tests). */
 uint32_t pc_content_print(void);
+/* Build 114, for the room's refusal (ERROR 15): logs every online community pack this PC has synced but leaves out of
+ * the print (folder gone, or the launcher's composition did not apply it, with files.ini's reason) and returns how
+ * many have no folder; line (under 96 characters) names the first of those. 0 and "" when none is gone. */
+int pc_content_missing(char *line, int size);
 
 /* Build 90, community content in offline play (settings.ini [content] community_offline, default on; the
  * launcher's Content page and Basics). Off, a run leaves FFNY Online's synced community packs out: pc_content_list
