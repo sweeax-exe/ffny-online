@@ -5155,7 +5155,9 @@ static void spec_late_tick(void)
 static int content_common_here(void)
 {
     NetServerInfo sv[NETSERVER_COUNT];
+    const char *test = getenv("RECOMP_TEST_CONTENT_COMMON");     /* tests: 1 common, 0 odd (the local relay is not probed) */
     int n = netservers_get(sv, NETSERVER_COUNT), i, online = 0, same = 0, known = 0;
+    if (test && *test) return atoi(test) ? 1 : 0;
     for (i = 0; i < n; i++) {
         if (sv[i].state != NETSERVER_UP || !(sv[i].flags & NETSERVER_SAME) || sv[i].same < 0) continue;
         online += sv[i].online;
