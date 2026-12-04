@@ -64,8 +64,9 @@ uint32_t towers_online_hash(void);
 void towers_online_state_save(uint8_t out[TOWERS_ONLINE_STATE_BYTES]);
 void towers_online_state_load(const uint8_t in[TOWERS_ONLINE_STATE_BYTES]);
 /* The floor's decision for RESULT: the side that won (0 the players, 1 the CPUs, -1 a draw), the sides' health %,
- * the step it was decided at. 0 while undecided. */
-int towers_online_result(int *side, int *health, int *cpu_health, unsigned *steps);
+ * the step it was decided at. 0 while undecided. final (build 114): the game has left the fight, so an ending that
+ * stopped the steps before the last reading (a ring out) is read from the game's records now. */
+int towers_online_result(int *side, int *health, int *cpu_health, unsigned *steps, int final);
 
 typedef struct TowersOnlineFloor {
     int on, tower, floor, floors, opp[2], fighting;
