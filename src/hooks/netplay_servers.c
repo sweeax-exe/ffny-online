@@ -14,6 +14,7 @@
 
 #include "netplay.h"
 #include "netplay_servers.h"
+#include "fighter_modes.h"
 #include "recomp_settings.h"
 #include "pc_settings.h"
 #include "rts.h"
@@ -1309,9 +1310,9 @@ int netservers_quick_move(int mode, int search_s, int alone_s, const char *code,
                           unsigned *scope_out)
 {
     NetServerInfo sv[NETSERVER_COUNT];
-    int cur = netservers_connected(), my_age = alone_s, best = -1, best_n = 0, o, k, std_room, sum_on = 0, by_sum = 0;
+    int cur = netservers_connected(), my_age = alone_s, best = -1, best_n = 0, o, k, sum_on = 0, by_sum = 0;
     int mine[NETSERVER_COUNT] = { 0 };
-    int original = netplay_original(mode);
+    int kind = netplay_quick_kind(mode);    /* build 115: STANDARD, COMMUNITY or all: each is a pool of its own */
     int listed = 0, caps = netplay_lobby_caps();
     unsigned up = 0, scope, soon;
     enum NetServerChoice c = netservers_choice();
@@ -1362,8 +1363,7 @@ int netservers_quick_move(int mode, int search_s, int alone_s, const char *code,
                 int any = 0;
                 if (x->mode != mode || x->phase != 0 || x->players != 1 || x->max < 2) continue;
                 if (strncmp(x->name, "Quick: ", 7)) continue;
-                std_room = x->rules >= 0 && (x->rules & NETPLAY_RULES_STANDARD) != 0;
-                if (std_room != (original != 0)) continue;      /* each fighter choice is its own pool */
+                if (fmode_of_rules(x->rules) != kind) continue;     /* each fighter choice is its own pool */
                 for (j = 0; j < NETSERVER_COUNT; j++) any |= R.pings[o][k][j] > 0;
                 if (!any) continue;                             /* a room without pings is not in the pool */
                 seats[n].relay = o;
@@ -1401,12 +1401,8 @@ int netservers_quick_move(int mode, int search_s, int alone_s, const char *code,
                 int age = R.age[o][k] + (int)((now - R.got[o]) / 1000);
                 if (x->mode != mode || x->phase != 0 || x->players < 1 || x->players >= x->max) continue;
                 if (strncmp(x->name, "Quick: ", 7)) continue;   /* the relay quick-joins only quick rooms */
-                /* build 86 (server relay/original.go): an original-only search meets original-only rooms alone; an
-                 * all-fighters one goes to an original-only room whatever its age, since that room's player never
-                 * moves to an all-fighters room (so the two never cross) */
-                std_room = x->rules >= 0 && (x->rules & NETPLAY_RULES_STANDARD) != 0;
-                if (original && !std_room) continue;
-                if (!original && std_room) { n += x->players; continue; }
+                /* build 115: the search's own kind alone, as the relay's QUICK would join it */
+                if (fmode_of_rules(x->rules) != kind) continue;
                 {   /* build 90: the smaller ping sum when both rooms list their player's pings; else the ages */
                     int sm = sum_on && x->players == 1 ? netservers_sum_move(cur, my_age, mine, o, age, R.pings[o][k]) : -1;
                     if (sm >= 0) {
@@ -1416,8 +1412,8 @@ int netservers_quick_move(int mode, int search_s, int alone_s, const char *code,
                     }
                 }
             }
-        } else if (sv[o].waiting > 0 && alone_s >= QUICK_LAST_S) {
-            n = sv[o].waiting;      /* a relay before build 31: its STATUS, a little later */
+        } else if (sv[o].waiting > 0 && alone_s >= QUICK_LAST_S && kind == FMODE_ALL) {
+            n = sv[o].waiting;      /* a relay before build 31: its STATUS, a little later (it knows no modes) */
         }
         /* the most players waiting; between equals the lower ping */
         if (n > best_n || (n && n == best_n && sv[o].ping_ms >= 0 && sv[o].ping_ms < sv[best].ping_ms)) { best = o; best_n = n; }
@@ -1430,6 +1426,56 @@ int netservers_quick_move(int mode, int search_s, int alone_s, const char *code,
                 "moving there%s\n", search_s, alone_s, my_age, sv[cur].name, best_n, sv[best].name, sv[best].ping_ms,
                 by_sum ? " (the smaller ping sum)" : "");
     }
+    return best;
+}
+
+int netservers_other_mode(int mode, int search_s, const char *code)
+{
+    static NetQuickSeat me, them;
+    NetServerInfo sv[NETSERVER_COUNT];
+    int cur = netservers_connected(), kind = netplay_quick_kind(mode), other, best = -1, best_ping = 0, o, k;
+    enum NetServerChoice c = netservers_choice();
+    unsigned up = 0;
+    ULONGLONG now;
+    if (c == NETCHOICE_CUSTOM || cur < 0 || NETPLAY_IS_HILL(mode) || kind == FMODE_ALL || !code || !*code) return -1;
+    other = kind == FMODE_COMMUNITY ? FMODE_STANDARD : FMODE_COMMUNITY;
+    if (other == FMODE_COMMUNITY && !netplay_community_ready()) return -1;
+    netservers_get(sv, NETSERVER_COUNT);
+    for (o = 0; o < NETSERVER_COUNT; o++) if (sv[o].state == NETSERVER_UP) up |= 1u << o;
+    fetch_rooms(up | (1u << cur));      /* every relay: the ping sum says whether the two could play */
+    now = GetTickCount64();
+    memset(&me, 0, sizeof(me));
+    me.relay = cur;
+    me.age = search_s;
+    EnterCriticalSection(&g_cs);
+    for (k = 0; R.got[cur] && now - R.got[cur] < ROOMLIST_FRESH && k < R.count[cur]; k++)
+        if (!strcmp(R.rooms[cur][k].code, code)) {
+            memcpy(me.pings, R.pings[cur][k], sizeof(me.pings));
+            me.max_ping = R.seat_max[cur][k];
+            me.flags = R.seat_flags[cur][k];
+            me.cap_ms = R.cap_ms[cur];
+        }
+    for (o = 0; o < NETSERVER_COUNT; o++) {
+        int ping = o == cur ? 0 : sv[o].ping_ms;        /* the relay this PC is on first */
+        if (!(up >> o & 1u) || !R.got[o] || now - R.got[o] >= MOVE_FRESH) continue;
+        for (k = 0; k < R.count[o]; k++) {
+            const NetRoomInfo *x = &R.rooms[o][k];
+            if (x->mode != mode || x->phase != 0 || x->players != 1 || x->max < 2 || strncmp(x->name, "Quick: ", 7) ||
+                fmode_of_rules(x->rules) != other)
+                continue;
+            memset(&them, 0, sizeof(them));
+            them.relay = o;
+            them.age = (R.seat_wait[o][k] >= 0 ? R.seat_wait[o][k] : R.age[o][k]) + (int)((now - R.got[o]) / 1000);
+            them.max_ping = R.seat_max[o][k];
+            them.flags = R.seat_flags[o][k];
+            them.cap_ms = R.cap_ms[o];
+            memcpy(them.pings, R.pings[o][k], sizeof(them.pings));
+            if (!netservers_offer_ok(&me, &them) || (best >= 0 && ping >= best_ping)) continue;
+            best = o;
+            best_ping = ping;
+        }
+    }
+    LeaveCriticalSection(&g_cs);
     return best;
 }
 
@@ -1665,6 +1711,7 @@ int netservers_quick_move(int mode, int search_s, int alone_s, const char *code,
     if (scope) *scope = 0;
     return -1;
 }
+int netservers_other_mode(int mode, int search_s, const char *code) { (void)mode; (void)search_s; (void)code; return -1; }
 int netservers_home(void) { return -1; }
 unsigned netservers_up(void) { return 0; }
 void netservers_fetch_rings(int every_ms) { (void)every_ms; }

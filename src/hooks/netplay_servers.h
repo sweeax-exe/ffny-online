@@ -181,6 +181,11 @@ int netservers_code_miss(const char *code);     /* 0 no search, 1 goes on, 2 no 
 int netservers_code_searching(void);
 void netservers_code_end(void);
 
+/* Build 115, the offer of the other mode: this PC alone in its quick room `code` of match type `mode` for `search_s`
+ * seconds: the relay where one player waits in a quick room of the other mode (STANDARD <-> COMMUNITY) that this PC
+ * could meet (netservers_offer_ok, by lists at most 6 s old), the nearest by ping, or -1. Called every frame while the
+ * offer may show. -1 for a custom address, King of the Hill and an all-fighters search. */
+int netservers_other_mode(int mode, int search_s, const char *code);
 /* The staged quick-match search (build 38), this PC alone in its quick room `code` of match type
  * `mode`, searching for `search_s` seconds (since it was first alone in a quick room of this QUICK
  * MATCH, kept across moves) and alone in this room for `alone_s`: the relay to move to, or -1.
@@ -191,7 +196,8 @@ void netservers_code_end(void);
  * rooms come from ROOMLIST answers at most 6 s old, asked every 3 s while this is called; a relay
  * without ROOMLIST counts by its STATUS (players waiting) from QUICK_LAST_S on. *waiting: players in
  * the rooms there; *ping: this PC's ping to it; *scope (may be NULL): the relays searched now, for the
- * screen's notice. -1 (scope 0) for a custom address and King of the Hill. */
+ * screen's notice. -1 (scope 0) for a custom address and King of the Hill.
+ * Build 115: only rooms of this search's kind (netplay_quick_kind: STANDARD, COMMUNITY or all). */
 int netservers_quick_move(int mode, int search_s, int alone_s, const char *code, int *waiting, int *ping,
                           unsigned *scope);
 

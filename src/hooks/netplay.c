@@ -42,6 +42,7 @@
 #include "netplay.h"
 #include "netplay_delay_rules.h"
 #include "netplay_lineup_rules.h"
+#include "fighter_modes.h"
 #include "recomp_settings.h"
 #include "pc_settings.h"
 #include "updater.h"
@@ -81,7 +82,7 @@
 #define RESULTS_MAX    ((G_RESULT_COUNT - G_RESULTS) / 0x10u)
 #define G_CROWD_RECORDS 0x003494E0u     /* count of the crowd's "audience public" records */
 
-/* Build 86: "Original fighters only" or "All fighters (community too)", remembered per match type (netplay.h):
+/* Build 86: "Original fighters only", remembered per match type (netplay.h; since build 115 Ranked alone uses it):
  * one bit of [online] original_fighters per type (0..23 as they are, King of the Hill 24 and 25, FFA rotation 26,
  * Ranked 28). */
 static int original_bit(int mode)
@@ -106,6 +107,63 @@ void netplay_set_original(int mode, int on)
     if (bit < 0) return;
     v = on ? v | 1u << bit : v & ~(1u << bit);
     if (recomp_settings_set("online", "original_fighters", (int)v) > 0) pc_settings_save();
+}
+
+/* Build 115: STANDARD or COMMUNITY, one choice for every Quick Match type (netplay.h). */
+static int g_fighter_mode_set;      /* chosen in this run: beats the test variable too */
+
+int netplay_fighter_mode(void)
+{
+    const char *t = g_fighter_mode_set ? NULL : getenv("RECOMP_TEST_QUICK_MODE");
+    if (t && !strcmp(t, "community")) return FMODE_COMMUNITY;
+    if (t && !strcmp(t, "standard")) return FMODE_STANDARD;
+    return recomp_settings_get("online", "fighter_mode", 0) == 1 ? FMODE_COMMUNITY : FMODE_STANDARD;
+}
+
+void netplay_set_fighter_mode(int kind)
+{
+    g_fighter_mode_set = 1;
+    if (recomp_settings_set("online", "fighter_mode", kind == FMODE_COMMUNITY ? 1 : 0) > 0) pc_settings_save();
+}
+
+/* 1 when this PC still has the community pick (a skin of the game's own fighter, or the fighter itself). */
+static int pick_have(int fighter, int skin)
+{
+    if (fighter >= FB_FIRST_LOGICAL && !netplay_lobby_unlimited()) return 0;     /* a relay without fighter numbers */
+    if (fighter < 98 && skin > 0 && !new_fighter_is_place(fighter)) return fighter_skin_get(fighter, skin, NULL);
+    return netplay_fighter_loadable(fighter);
+}
+
+static void picks_read(FighterPicks *p)
+{
+    p->fighter = online_fighter_id(recomp_settings_get("online", "fighter", 55));
+    p->skin = recomp_settings_get("online", "fighter_skin", 0);
+    p->standard = recomp_settings_get("online", "standard_fighter", -1);
+    p->community = recomp_settings_get("online", "community_fighter", -1);
+    p->community_skin = recomp_settings_get("online", "community_skin", 0);
+}
+
+int netplay_pick_for(int kind, int *fighter, int *skin)
+{
+    FighterPicks p;
+    int how, f, s;
+    picks_read(&p);
+    how = fmode_pick(&p, kind, pick_have, &f, &s);
+    if (fighter) *fighter = f;
+    if (skin) *skin = s;
+    return how;
+}
+
+void netplay_remember_pick(int kind, int fighter, int skin)
+{
+    FighterPicks p;
+    picks_read(&p);
+    fmode_remember(&p, kind, fighter, skin);
+    recomp_settings_set("online", "fighter", p.fighter);
+    recomp_settings_set("online", "fighter_skin", p.skin);      /* build 85: READY's skin */
+    recomp_settings_set("online", "standard_fighter", p.standard);
+    recomp_settings_set("online", "community_fighter", p.community);
+    recomp_settings_set("online", "community_skin", p.community_skin);
 }
 
 #if !defined(_WIN32)
@@ -196,6 +254,9 @@ int netplay_room_rollback(int s) { (void)s; return -1; }
 int netplay_room_rollback_mandatory(void) { return 0; }
 int netplay_lobby_caps(void) { return 0; }
 int netplay_team_cpu(void) { return 0; }
+int netplay_modes(void) { return 0; }
+int netplay_community_ready(void) { return 0; }
+int netplay_quick_kind(int mode) { return NETPLAY_IS_RTS(mode) ? FMODE_ALL : FMODE_STANDARD; }
 uint32_t netplay_client_caps(void) { return 0; }
 int netplay_online_twice(void) { return 0; }
 int netplay_room_chat(NetChatLine *o, int m, unsigned *s) { (void)o; (void)m; if (s) *s = 0; return 0; }
@@ -478,6 +539,7 @@ uint32_t netplay_client_caps(void)
 #define EXT_TEAM_CPU  2u        /* build 113: Team rooms for two or three players with CPU partners (relay team_cpu.go) */
 #define EXT_IT_ENFORCE 4u       /* illegal tech, stage 2 (build 113), both ways: this game reads START's IT_TRAILER and
                                  * sends a voided game's RESULT as WINNER_VOID with IT_RESULT */
+#define EXT_MODES     8u        /* build 115: COMMUNITY rooms and searches, both ways (relay fighter_modes.go) */
 #define CAPS_EXT_TRIES 2
 #define WINNER_DRAW   0xFFu
 #define SET_MENU_MS   4000u     /* a ranked set's game: the results' Rematch menu goes back to the room by itself */
@@ -850,6 +912,11 @@ static struct {
     int start_template[MAXP];
     unsigned lineup_mine;
     unsigned peer_lineup[MAXP];
+    /* build 115, the CPU fighters of this START (fighter_modes.h): both draws by position, this PC's community print and
+     * whether its ROOM says COMMUNITY, what each player said in P_RTT, and the decision (-1 open; the sync point's) */
+    int cpu_stock[MAXP], cpu_com[MAXP], cpu_wanted, cpu_use;
+    unsigned cpu_print, cpu_said[MAXP];
+    unsigned char cpu_heard[MAXP];
     /* the per-match fallback for a PC that cannot keep up (rb_budget_tick): this PC stops predicting and
      * rolls back no more until the next START; the window's start, the ms of rollback work in it, and
      * how many windows in a row went over */
@@ -3274,8 +3341,8 @@ void netplay_data_print_start(void)
 /* Hub: this PC's ping for the current START, so every PC derives the same input delay. */
 static void send_rtt(void)
 {
-    uint8_t p[19];
-    int rtt;
+    uint8_t p[23];
+    int rtt, n = 19;
     if (N.pos < 0 || N.watching) return;    /* a spectator: nothing of the lockstep goes out */
     data_print_ready();     /* again after a reset at game start (netplay_data_print_reset) */
     rtt = N.peer_rtt[N.pos] < 0 ? 0 : N.peer_rtt[N.pos];
@@ -3301,7 +3368,10 @@ static void send_rtt(void)
     /* builds before 95 send 18: the positions whose fighter this PC has no row for (netplay_lineup_rules.h); every PC
      * plays their template or Doc (netplay_lineup_agree) */
     p[18] = (uint8_t)N.lineup_mine;
-    send_data(p, 19);
+    /* build 115, in a COMMUNITY room with CPU fighters only: the print of this PC's community draw; every player must say
+     * the same, or all play the game's own fighters (netplay_lineup_agree) */
+    if (N.cpu_wanted && N.cpu_print) { put32(p + 19, N.cpu_print); n = 23; }
+    send_data(p, n);
     N.last_rtt_sent = GetTickCount64();
 }
 
@@ -3531,6 +3601,8 @@ static void on_data(int from, const uint8_t *p, int len)
             if (len >= 19 && N.peer_lineup[from] != p[18])                  /* build 95: the fighters it lacks */
                 fprintf(stderr, "[BANKS] player %d lacks the fighters of positions mask %02X\n", from + 1, p[18]);
             N.peer_lineup[from] = len >= 19 ? p[18] : 0;
+            N.cpu_said[from] = len >= 23 ? get32(p + 19) : 0;               /* build 115: its community CPU draw */
+            N.cpu_heard[from] = 1;
             if (len >= 12 && g_data_print && get32(p + 8) && get32(p + 8) != g_data_print) {
                 static uint32_t warned_seed[MAXP];
                 if (warned_seed[from] != N.start_seed) {
@@ -4193,6 +4265,7 @@ static void on_room(const uint8_t *b, int len)
     }
 }
 
+static char g_community_pool_room[6];   /* build 115: the COMMUNITY quick room whose venues this PC has set */
 static int g_test_hill_pick;   /* tests: the fighter picked on the room screen (RECOMP_TEST_HILL_ROOM / _PICK) */
 static ULONGLONG g_hill_room_quit_at;   /* the last try to take the game off its results for the room screen */
 static int g_hill_left_deferred;        /* left the room with a next fight set: it is ended back in the menus */
@@ -4421,6 +4494,46 @@ static void hill_pick_tick(ULONGLONG now)
     fprintf(stderr, "[NETPLAY] hill: this PC's pick, fighter %d, to the room again (it has %d): from the next fight\n",
             pick, have);
     netplay_lobby_ready(ready, pick);
+}
+
+/* Build 115, on the network thread: the relay opens a COMMUNITY quick room with the game's own venues; its host, still
+ * alone there, adds this PC's community venues once (where the venue presets allow them: one-on-one modes and King of
+ * the Hill, not a mode with more fighters). Once per room, and never with a second player in it: SETTINGS clears
+ * every READY. */
+static void community_pool_tick(void)
+{
+    NetRoomSettings want;
+    const OnlineMode *om;
+    const OnlineVenue *v;
+    int ids[64], n = 0, count, i, k, added = 0;
+    EnterCriticalSection(&g_cs);
+    if (!N.lobby || !N.roomv.in_room || N.roomv.you != N.roomv.host || N.roomv.phase != 0 || N.roomv.player_count != 1 ||
+        N.pend_len || !(N.roomv.settings.fighter_rules & NETPLAY_RULES_COMMUNITY) ||
+        strncmp(N.roomv.settings.name, "Quick: ", 7) || NETPLAY_IS_FFAROT(N.roomv.settings.mode) ||
+        !memcmp(g_community_pool_room, N.roomv.code, 6)) {
+        LeaveCriticalSection(&g_cs);
+        return;
+    }
+    memcpy(g_community_pool_room, N.roomv.code, 6);
+    want = N.roomv.settings;
+    LeaveCriticalSection(&g_cs);
+    om = online_mode(want.mode);
+    if (om && (om->venue || om->fighters > 2)) return;
+    count = online_venues(&v);
+    for (i = 0; i < count && n < 64; i++) {
+        for (k = 0; k < want.pool_count && want.pool[k] != v[i].fe_id; k++) {}
+        if (ONLINE_NEW_VENUE(v[i].fe_id) && k == want.pool_count) ids[n++] = v[i].fe_id;
+    }
+    while (n > 0 && want.pool_count < 32) {     /* more than fit: which ones is drawn anew for each room */
+        k = online_random_below(n);
+        want.pool[want.pool_count++] = (unsigned char)ids[k];
+        ids[k] = ids[--n];
+        added++;
+    }
+    if (!added) return;
+    fprintf(stderr, "[NETPLAY] COMMUNITY room %.6s: %d community venue%s added to its vote (%d in all)\n",
+            g_community_pool_room, added, added == 1 ? "" : "s", want.pool_count);
+    netplay_lobby_settings(&want);
 }
 
 /* Build 70: whether this PC runs the hill fight of this WATCH (docs/research/king-of-the-hill.md 9.2): the
@@ -4678,6 +4791,8 @@ static void on_start_as(const uint8_t *b, int len, int watching)
     int count, i, j, slots[MAXP], fighters[MAXP], pos = -1, deferred, late = watching == 2, cpu = NETPLAY_CPU_HARD;
     int hill_watch = watching == 3, leaving = 0, ring_type = RING_NONE;
     int skin_of_slot[ROOMSLOTS], templ[MAXP], fixed = 0;
+    int cpu_stock[MAXP] = { 0 }, cpu_com[MAXP] = { 0 }, cpu_wanted = 0;
+    unsigned cpu_print = 0;
     int tower_floor = 0, tower_floors = 0, tower_rules = 0, tower_tower = 0, tower_opp[2] = { 55, 55 };
     int it_flags = 0;
     unsigned lineup = 0;
@@ -4815,14 +4930,27 @@ static void on_start_as(const uint8_t *b, int len, int watching)
     m.count = count;
     {   /* the mode's free places go to CPU fighters, the same on every PC */
         const OnlineMode *mode = online_mode(m.type);
-        const OnlineFighter *roster;
-        int roster_count = online_fighters(&roster);
+        const OnlineFighter *roster, *added;
+        int roster_count = online_fighters(&roster), added_count = online_new_fighters(&added), ids[NEW_FIGHTER_MAX], k, com;
+        for (k = com = 0; k < added_count && com < NEW_FIGHTER_MAX; k++)     /* those whose row is here: part of the print */
+            if (netplay_fighter_loadable(added[k].id)) ids[com++] = added[k].id;
+        com = fmode_cpu_roster(ids, com, ids, NEW_FIGHTER_MAX);
+        cpu_wanted = !tower_floor && fmode_of_rules(N.roomv.settings.fighter_rules) == FMODE_COMMUNITY;
         for (i = count; mode && i < mode->fighters && i < MAXP; i++) {
+            uint32_t draw = mix32(seed ^ (0xC0FFEEu + (uint32_t)i));
             m.pad[i] = -1;
-            m.fighter[i] = roster_count ? roster[mix32(seed ^ (0xC0FFEEu + (uint32_t)i)) % (uint32_t)roster_count].id : 55;
-            if (tower_floor && i >= 2 && i <= 3) m.fighter[i] = tower_opp[i - 2];   /* Team Tower Online: the floor's CPUs */
+            cpu_stock[i] = roster_count ? roster[draw % (uint32_t)roster_count].id : 55;
+            if (tower_floor && i >= 2 && i <= 3) cpu_stock[i] = tower_opp[i - 2];   /* Team Tower Online: the floor's CPUs */
+            /* build 115: a COMMUNITY room's are community fighters at places, the same draw from that list. Which list
+             * plays is agreed at the sync point (netplay_lineup_agree); until then this PC shows what it expects */
+            cpu_com[i] = com ? ids[draw % (uint32_t)com] : cpu_stock[i];
+            m.fighter[i] = cpu_wanted ? cpu_com[i] : cpu_stock[i];
             m.count = i + 1;
         }
+        if (m.count > count && !tower_floor) cpu_print = fmode_cpu_print(seed, pc_content_print(), ids, com);
+        if (cpu_print && cpu_wanted)
+            fprintf(stderr, "[NETPLAY] START: a COMMUNITY room: its CPU fighters come from %d community fighters (print %08X)\n",
+                    com, cpu_print);
     }
     {   /* F0: a fight in a ring room carries its type in the report (the relay's RINGS named the room); asked before
          * g_cs is taken (netplay_servers.c has a lock of its own) */
@@ -4868,6 +4996,13 @@ static void on_start_as(const uint8_t *b, int len, int watching)
     for (i = 0; i < MAXP; i++) N.peer_rb_off[i] = 0;
     for (i = 0; i < MAXP; i++) N.peer_lineup[i] = 0, N.start_template[i] = i < count ? templ[i] : 55;
     N.lineup_mine = lineup;
+    memcpy(N.cpu_stock, cpu_stock, sizeof(N.cpu_stock));
+    memcpy(N.cpu_com, cpu_com, sizeof(N.cpu_com));
+    N.cpu_wanted = cpu_wanted;
+    N.cpu_print = cpu_print;
+    N.cpu_use = -1;
+    memset(N.cpu_said, 0, sizeof(N.cpu_said));
+    memset(N.cpu_heard, 0, sizeof(N.cpu_heard));
     if (pos >= 0 && pos < MAXP) N.peer_rb_max[pos] = own_rb_limit();   /* the relay's answer came before START */
     if (pos >= 0 && pos < MAXP) N.peer_rb_r0[pos] = own_rb_r0();        /* build 78 */
     N.rb_slow_off = 0;              /* the per-match fallback for a slow PC holds until the next START */
@@ -5266,9 +5401,10 @@ static void on_packet(const uint8_t *b, int len)
             {   /* build 110: the extension word after the rollback ping limit (only to a CAPS that carried one) */
                 int ext = (get32(b + 6) & CAPS_RB_MODES) && (get32(b + 6) & CAPS_RB_PING) && len >= 22 ? (int)get32(b + 18) : 0;
                 if (ext != N.relay_ext)
-                    fprintf(stderr, "[NETPLAY] the relay's extension word: %08X%s%s%s\n", (unsigned)ext,
+                    fprintf(stderr, "[NETPLAY] the relay's extension word: %08X%s%s%s%s\n", (unsigned)ext,
                             ext & EXT_RESUME ? " (the fight resume)" : "", ext & EXT_TEAM_CPU ? " (Team rooms with CPUs)" : "",
-                            ext & EXT_IT_ENFORCE ? " (illegal-tech enforcement)" : "");
+                            ext & EXT_IT_ENFORCE ? " (illegal-tech enforcement)" : "",
+                            ext & EXT_MODES ? " (STANDARD and COMMUNITY)" : "");
                 N.relay_ext = ext;
             }
             if (had != N.relay_caps)
@@ -5666,6 +5802,7 @@ static DWORD WINAPI net_thread(LPVOID unused)
         }
         hill_autoready_tick(now);   /* build 73: the call on this PC's results; its pick in a hill room */
         hill_pick_tick(now);
+        community_pool_tick();
         /* King of the Hill: the next opponent waits, loaded, while this player stays on the last
          * fight's results (13, 14 and 61 s in build 33, pressing Rematch): say so until they leave */
         if (N.start_deferred && !N.watching && !N.hill_leave && now - N.deferred_toast >= 6000) {   /* not after a watched fight */
@@ -5749,12 +5886,13 @@ static DWORD WINAPI net_thread(LPVOID unused)
                               CAPS_PINGSUM | CAPS_DIRECT | CAPS_RELAYS | CAPS_TSET | CAPS_FFAROT | CAPS_RANDOM_VENUE | CAPS_HILL_WATCH | CAPS_HILL_READYUP |
                               CAPS_SKINS | CAPS_SKINSWIDE_OPT | CAPS_RTS_POINTS | CAPS_QUICKCAP | CAPS_XPLAY_OPT | CAPS_HILL_CREATED); n += 4;
                 /* build 110: the extension word (the fight resume; build 113: Team rooms with CPU partners and illegal tech's stage 2), in the first
-                 * tries only (an older relay drops it). RECOMP_TEST_NO_RESUME / _NO_TEAM_CPU / _NO_IT_ENFORCE (tests): without
+                 * tries only (an older relay drops it). RECOMP_TEST_NO_RESUME / _NO_TEAM_CPU / _NO_IT_ENFORCE / _NO_MODES (tests): without
                  * that bit, as an older game */
                 if (N.caps_tries <= CAPS_EXT_TRIES) {
                     uint32_t ext = (getenv("RECOMP_TEST_NO_RESUME") ? 0u : EXT_RESUME) |
                                    (getenv("RECOMP_TEST_NO_TEAM_CPU") ? 0u : EXT_TEAM_CPU) |
-                                   (getenv("RECOMP_TEST_NO_IT_ENFORCE") ? 0u : EXT_IT_ENFORCE);
+                                   (getenv("RECOMP_TEST_NO_IT_ENFORCE") ? 0u : EXT_IT_ENFORCE) |
+                                   (getenv("RECOMP_TEST_NO_MODES") ? 0u : EXT_MODES);
                     if (ext) { put32(cb + n, ext); n += 4; }
                 }
                 send_raw(cb, n);
@@ -6331,6 +6469,17 @@ int netplay_room_results_wait(unsigned *slots)
 
 int netplay_lobby_caps(void) { return N.lobby ? N.relay_caps : 0; }
 int netplay_team_cpu(void) { return N.lobby && N.relay_caps > 0 && (N.relay_ext & EXT_TEAM_CPU) != 0; }
+int netplay_modes(void) { return N.lobby && N.relay_caps > 0 && (N.relay_ext & EXT_MODES) != 0; }
+int netplay_community_ready(void) { return netplay_modes() && pc_content_print() != 0; }
+
+int netplay_quick_kind(int mode)
+{
+    const char *t = getenv("RECOMP_TEST_QUICK_ORIGINAL");       /* tests: 0 an all-fighters search, as builds before 115 */
+    if (NETPLAY_IS_RTS(mode)) return FMODE_ALL;
+    if (t && t[0] == '0' && !t[1]) return FMODE_ALL;
+    if (t && t[0] == '1' && !t[1]) return FMODE_STANDARD;
+    return netplay_fighter_mode() == FMODE_COMMUNITY && netplay_community_ready() ? FMODE_COMMUNITY : FMODE_STANDARD;
+}
 
 /* ---- room chat (the Social Update, stage 2b) ------------------------------------------------------
  *
@@ -6791,14 +6940,14 @@ int netplay_spectating(void)
 
 void netplay_lobby_quick(int mode, int max)
 {
-    int most = room_max(mode), n, original = netplay_original(mode), i;
+    int most = room_max(mode), n, kind = netplay_quick_kind(mode), i;
     if (!L97.search_since) L97.search_since = GetTickCount64();     /* build 97: kept across moves between relays */
     send_active(GetTickCount64());      /* build 97: the max ping and the search time before the QUICK */
     uint8_t b[11 + 1 + 2 * (NETSERVER_MAX - NETSERVER_LEGACY)] = { (uint8_t)mode, (uint8_t)(max < 2 ? 2 : max > most ? most : max) };
     n = 2 + put_ping(b + 2);
     if (relay_has(CAPS_ORIGINAL)) {     /* build 86: the search's choice after the ping (unknown: 0xFFFF) */
         if (n == 2) { b[2] = b[3] = 0xFF; n = 4; }
-        b[n++] = (uint8_t)(original ? 1 : 0);
+        b[n++] = (uint8_t)kind;         /* 0 all fighters, 1 STANDARD, 2 COMMUNITY (build 115) */
         if (relay_has(CAPS_PINGSUM)) {  /* build 90: the pings to the three relays (0 unknown), listed with the room */
             NetServerInfo sv[NETSERVER_COUNT];
             int got = netservers_get(sv, NETSERVER_COUNT), pings[NETSERVER_COUNT];
@@ -6826,7 +6975,8 @@ void netplay_lobby_quick(int mode, int max)
                     relay_has(CAPS_RELAYS) ? "" : " (the relay takes the first three)");
         }
     }
-    fprintf(stderr, "[NETPLAY] quick match: mode %d, %s%s\n", mode, original ? "original fighters only" : "all fighters",
+    fprintf(stderr, "[NETPLAY] quick match: mode %d, %s%s\n", mode,
+            kind == FMODE_COMMUNITY ? "COMMUNITY" : kind == FMODE_STANDARD ? "STANDARD" : "all fighters",
             relay_has(CAPS_ORIGINAL) ? "" : " (the relay takes no choice)");
     request(T_QUICK, b, n);
 }
@@ -7065,7 +7215,18 @@ void netplay_lobby_ready(int ready, int fighter)
     int skin = 0;
     if (fighter >= 0 && fighter < 98) {
         if (test && *test) skin = atoi(test);
-        else if (recomp_settings_get("online", "fighter", -1) == fighter) skin = recomp_settings_get("online", "fighter_skin", 0);
+        else {
+            /* build 115: the look of this room's mode: COMMUNITY's own pick first, none in a STANDARD room */
+            FighterPicks p;
+            int kind;
+            InitOnceExecuteOnce(&g_once, init_once, NULL, NULL);
+            EnterCriticalSection(&g_cs);
+            kind = N.roomv.in_room ? fmode_of_rules(N.roomv.settings.fighter_rules) : FMODE_ALL;
+            LeaveCriticalSection(&g_cs);
+            picks_read(&p);
+            if (kind == FMODE_COMMUNITY && p.community == fighter && p.community_skin > 0) skin = p.community_skin;
+            else if (kind != FMODE_STANDARD && p.fighter == fighter) skin = p.skin;
+        }
         if (skin && !fighter_skin_get(fighter, skin, NULL)) skin = 0;
     }
     netplay_lobby_ready_skin(ready, fighter, skin);
@@ -7127,7 +7288,8 @@ void netplay_lobby_ready_skin(int ready, int fighter, int skin)
         if (relay_has(CAPS_SKINS)) len = wide ? 4 : 3;
         fighter = b[1];     /* a relay without the bit: the template, as the room will show it */
     }
-    if (N.roomv.in_room && NETPLAY_IS_HILL(N.roomv.settings.mode) && ((fighter >= 0 && fighter < 0xFF) || is_number(fighter))) {
+    if (N.roomv.in_room && NETPLAY_IS_HILL(N.roomv.settings.mode) && ((fighter >= 0 && fighter < 0xFF) || is_number(fighter)) &&
+        (!(N.roomv.settings.fighter_rules & NETPLAY_RULES_COMMUNITY) || fmode_is_community(fighter, skin))) {
         /* build 73: kept until the room has it (hill_pick_tick), and the fighter of this PC's next ready */
         if (N.koth_pick != fighter) N.koth_pick_tries = 0;
         N.koth_pick = fighter;
@@ -7760,15 +7922,32 @@ void netplay_sync_point(void)
 void netplay_lineup_agree(AutoMatch *m)
 {
     unsigned missing;
-    int i, n, before[MAXP];
+    int i, n, before[MAXP], cpu_said = 0;
     if (!m || !N.lobby || !N.match_live) return;
     EnterCriticalSection(&g_cs);
     missing = N.lineup_mine;
     for (i = 0; i < N.players && i < MAXP; i++) missing |= N.peer_lineup[i];
     for (i = 0; i < MAXP; i++) before[i] = m->fighter[i];
     n = netlineup_agree(m->fighter, N.start_template, m->count < N.players ? m->count : N.players, missing, lineup_stock);
+    /* Build 115: the CPU fighters of a COMMUNITY room. Every player's P_RTT carries the print of its community draw (0: the
+     * game's own fighters); that draw plays only when all said the same. Decided once for a START (its rematches keep
+     * it). A spectator sends nothing and follows the players. */
+    if (m->count > N.players && N.cpu_print && N.cpu_use < 0) {
+        int agreed = fmode_cpu_agree(N.cpu_print, N.cpu_wanted, N.cpu_said, N.cpu_heard, N.players < MAXP ? N.players : MAXP,
+                                     N.watching ? -1 : N.pos);
+        N.cpu_use = agreed != 0;
+        if (N.cpu_use || N.cpu_wanted) cpu_said = agreed > 0 ? 1 : agreed < 0 ? 2 : 3;
+    }
+    for (i = N.players; N.cpu_use >= 0 && i < m->count && i < MAXP; i++) {
+        m->fighter[i] = N.cpu_use ? N.cpu_com[i] : N.cpu_stock[i];
+        if (i < N.report_m.count) N.report_m.fighter[i] = m->fighter[i];
+    }
     LeaveCriticalSection(&g_cs);
-    for (i = 0; n && i < m->count && i < MAXP; i++)
+    if (cpu_said)
+        fprintf(stderr, "[NETPLAY] CPU fighters: %s\n", cpu_said == 1 ? "community fighters, the same on every PC"
+                : cpu_said == 2 ? "community fighters, but the players' community content differs from this PC's"
+                                : "the game's own (the players' games do not agree on a community draw)");
+    for (i = 0; n && i < m->count && i < N.players && i < MAXP; i++)
         if (before[i] != m->fighter[i]) {
             fprintf(stderr, "[BANKS] lineup: position %d plays %d instead of %d (a player has no row for it)\n", i + 1,
                     m->fighter[i], before[i]);
@@ -8716,13 +8895,15 @@ static DWORD WINAPI autostart_thread(LPVOID unused)
                     }
                 }
             }
-            {   /* RECOMP_TEST_FIGHTER_RULES=all|nobanned|nocreated|stock[+standard]|standard and RECOMP_TEST_MAX_PING=MS
-                 * (tests, build 68; "standard": STANDARD ONLY, build 82): the host sets its room's rules */
+            {   /* RECOMP_TEST_FIGHTER_RULES=all|nobanned|nocreated|stock[+standard]|standard|community and
+                 * RECOMP_TEST_MAX_PING=MS (tests, build 68; "standard": STANDARD ONLY, build 82; "community": COMMUNITY
+                 * ONLY, build 115): the host sets its room's rules */
                 const char *tr = getenv("RECOMP_TEST_FIGHTER_RULES"), *tp = getenv("RECOMP_TEST_MAX_PING");
                 int want_rules = !tr || !*tr ? -1 : !strncmp(tr, "nobanned", 8) ? NETPLAY_RULES_NO_BANNED
                                : !strncmp(tr, "nocreated", 9) ? NETPLAY_RULES_NO_CREATED : !strncmp(tr, "stock", 5) ? NETPLAY_RULES_STOCK
                                : NETPLAY_RULES_ALL;
                 if (want_rules >= 0 && strstr(tr, "standard")) want_rules |= NETPLAY_RULES_STANDARD;
+                if (want_rules >= 0 && strstr(tr, "community")) want_rules = NETPLAY_RULES_COMMUNITY;
                 int want_ping = tp && *tp ? atoi(tp) : -1;
                 if ((want_rules >= 0 || want_ping >= 0) && r.in_room && r.phase == 0 && r.you == r.host && !N.match_live &&
                     relay_has(CAPS_ROOMRULES) &&

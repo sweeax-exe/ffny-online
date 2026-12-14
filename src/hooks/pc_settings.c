@@ -116,6 +116,16 @@ static RecompSetting g_display_settings[] = {
     { "online", "fighter_skin", RECOMP_SETTING_INT, 0, 0, 255, NULL, NULL, 0,
       "The community skin of that fighter you play online (0 its own look, 1.. its skins in the catalogue's order; "
       "build 85); chosen in the room's CHOOSE A LOOK window." },
+    { "online", "fighter_mode", RECOMP_SETTING_INT, 0, 0, 1, NULL, NULL, 0,
+      "What a Quick Match searches (build 115): 0 STANDARD, the game's fighters and your created ones; 1 COMMUNITY, "
+      "community fighters and skins only. You meet players who chose the same. Switch it with LB on QUICK MATCH." },
+    { "online", "standard_fighter", RECOMP_SETTING_INT, -1, -1, 255, NULL, NULL, 0,
+      "Kept by the game: the last fighter you picked that fits STANDARD, so switching modes does not lose it "
+      "(build 115). -1: none." },
+    { "online", "community_fighter", RECOMP_SETTING_INT, -1, -1, 2147483647, NULL, NULL, 0,
+      "Kept by the game: the last fighter you picked that fits COMMUNITY (build 115). -1: none." },
+    { "online", "community_skin", RECOMP_SETTING_INT, 0, 0, 255, NULL, NULL, 0,
+      "Kept by the game: the skin of that COMMUNITY pick (0 none; build 115)." },
     { "online", "fighter_tab", RECOMP_SETTING_INT, 0, 0, 2, NULL, NULL, 0,
       "The tab CHOOSE FIGHTER opens on: 0 FFNY (the game's fighters), 1 Community, 2 Created (your Story-mode "
       "fighters); the last one you chose (build 90). LT/RT switch tabs." },
@@ -182,10 +192,8 @@ static RecompSetting g_display_settings[] = {
       "game then gets your IP address (and you theirs), which someone could use to attack your connection (DDoS). "
       "Off by default. If the direct path fails, the fight goes on through the server. Applies from the next match." },
     { "online", "original_fighters", RECOMP_SETTING_INT, 0, 0, 536870911, NULL, NULL, 0,
-      "Kept by the game: where you chose \"Original fighters only\" instead of \"All fighters (community too)\" "
-      "when you start a search (Quick Match per match type, King of the Hill, FFA rotation, Ranked), so the same "
-      "choice is ready next time. One bit per match type (0..23; King of the Hill 24 and 25, FFA rotation 26; "
-      "Ranked 28). 0: all fighters everywhere." },
+      "Kept by the game: one bit per match type where you chose \"Original fighters only\". Since build 115 only "
+      "Ranked's counts (bit 28: ranked matches without skins); Quick Match uses fighter_mode." },
     { "online", "rollback_choice", RECOMP_SETTING_ENUM, 0, 0, 0, k_rollback_choice, NULL, 0,
       "Rollback in online fights: on (the default) or off. Off: always use input delay: steadier, a bit slower to "
       "respond. A fight plays with input delay when either player has it off, in every mode (ranked, Faction War and "

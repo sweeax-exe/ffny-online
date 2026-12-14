@@ -136,8 +136,8 @@ int netservers_sum_move(int my_relay, int my_age, const int *mine, int their_rel
  * QuickPingStages) uses the same stages for two players on one relay; tests/unit/test_lobby97.py keeps them alike.
  * The pairs are taken greedily, best first (sum, worse ping, then the two room codes), so every game that reads
  * the same lists works out the same pairs. Both players then go to the pair's relay (the one already there
- * stays), where the relay's QUICK puts them in one room. Players of another fighter choice (original fighters
- * only) are a separate pool. */
+ * stays), where the relay's QUICK puts them in one room. Players of another fighter choice (STANDARD,
+ * COMMUNITY, or a search before build 115 for all fighters) are a separate pool. */
 #define QUICK_POOL_MAX 64
 
 /* Build 97: the staged widening, the one place on the game side (the relay's QuickPingStages has the same) */
@@ -162,6 +162,12 @@ typedef struct NetQuickSeat {
     int cap_ms;                     /* build 109: the ceiling its relay listed (0: none, or an older relay) */
 } NetQuickSeat;
 
+/* Build 115 (fighter_modes.h FMODE_*, server relay/fighter_modes.go): STANDARD, COMMUNITY and all-fighters searches are
+ * three pools; a listed room's kind comes from its rules byte alone, so both players' games see the same pool. Seat
+ * `them`, waiting in the other mode on its relay: 1 when the two could play there, its ping sum within the limit of the
+ * longer wait, both players' own limits and the ceiling (the offer to switch modes). A seat without any ping listed
+ * (its relay's switch is off) is no hindrance: the relay decides then. */
+int netservers_offer_ok(const NetQuickSeat *me, const NetQuickSeat *them);
 /* The pair-ping limit after waiting `age_s` seconds; 0 = any ping. */
 int netservers_pool_limit(int age_s);
 /* Build 97: the relay seats a and b would play on (the smallest sum of their pings; a tie: the lower worse ping, then

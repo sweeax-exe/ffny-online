@@ -96,7 +96,11 @@ typedef struct NetRoomSettings {
  * (their places, new_fighter_places.h, named in NetRoom.blocked) and new venues (ONLINE_NEW_VENUE feIDs, left out of the pool) cannot
  * be picked; clothing packs stay (they only change looks). The relay enforces it. */
 #define NETPLAY_RULES_STANDARD   4
-#define NETPLAY_RULES_MASK       7      /* every FIGHTER RULES bit a build-82 relay takes */
+/* build 115: COMMUNITY ONLY (server relay/fighter_modes.go): community fighters (places and numbers) and skins of the
+ * game's own fighters alone, every venue, no FIGHTER RULES. Never with STANDARD. Only on a relay that answers the CAPS
+ * extension bit (netplay_modes). A pick that does not fit counts there as still choosing. */
+#define NETPLAY_RULES_COMMUNITY  8
+#define NETPLAY_RULES_MASK       15     /* every FIGHTER RULES bit a relay takes */
 #define NETPLAY_RULES_FIGHTERS(r) ((r) & NETPLAY_RULES_STOCK)   /* the FIGHTER RULES choice without STANDARD */
 #define NETPLAY_MAX_BLOCKED      128
 /* Build 82: what the game says when new community content is out (the hub, and a join the relay refused for other
@@ -356,15 +360,26 @@ int netplay_lobby_players(NetPlayer *out, int max, int *online, int *rooms);
 void netplay_lobby_create(const NetRoomSettings *settings);
 void netplay_lobby_join(const char *code);
 void netplay_lobby_quick(int mode, int max);
-/* Build 86, "Original fighters only" or "All fighters (community too)": the player's choice where a search
- * starts, remembered per match type (a bit per type of the setting [online] original_fighters; ranked too),
- * default all fighters (what every search was before). QUICK sends the type's choice and RANKED its flag to relays
- * answering NETPLAY_CAP_ORIGINAL: original-only searches meet original-only (STANDARD ONLY) rooms, and an
- * all-fighters one joins such a room when no other is open (server relay/original.go). RECOMP_TEST_QUICK_ORIGINAL
- * (tests: 1 or 0) beats the setting. */
+/* Build 86, "Original fighters only" for a search, a bit per type of the setting [online] original_fighters. Since
+ * build 115 only Ranked uses it (its SKINS switch, RANKED's flag to relays answering NETPLAY_CAP_ORIGINAL); a Quick
+ * Match goes by STANDARD or COMMUNITY (netplay_quick_kind). RECOMP_TEST_QUICK_ORIGINAL (tests: 1 or 0) beats both. */
 int netplay_original(int mode);         /* 1 original fighters only; mode NETPLAY_ORIGINAL_RANKED: ranked */
 void netplay_set_original(int mode, int on);
 #define NETPLAY_ORIGINAL_RANKED (-1)
+/* Build 115, STANDARD and COMMUNITY (fighter_modes.h, server relay/fighter_modes.go): the player's one choice for every
+ * Quick Match type, King of the Hill and FFA rotation too ([online] fighter_mode, default STANDARD). A search meets
+ * players of the same mode only. RECOMP_TEST_QUICK_MODE=standard|community (tests) beats the setting. */
+int netplay_modes(void);                /* the relay takes COMMUNITY rooms and searches (CAPS extension bit 3) */
+int netplay_community_ready(void);      /* ... and this PC has community content to play there */
+int netplay_fighter_mode(void);         /* the choice: FMODE_STANDARD or FMODE_COMMUNITY */
+void netplay_set_fighter_mode(int kind);
+/* What a QUICK of this match type asks for (its choice byte, FMODE_*): the choice, STANDARD where COMMUNITY cannot be
+ * had; Run the Streets FMODE_ALL. */
+int netplay_quick_kind(int mode);
+/* The remembered picks, one for each mode (fighter_modes.h): the one that plays in a room or search of `kind`
+ * (FMODE_PICK_*; *fighter -1 with FMODE_PICK_CHOOSE), and a new pick made there. */
+int netplay_pick_for(int kind, int *fighter, int *skin);
+void netplay_remember_pick(int kind, int fighter, int skin);
 /* Spectator mode (docs/research/spectator-mode.md): watch the room with this code; the room's
  * NetRoom.you is then NETPLAY_SLOT_SPECTATOR and every match that starts in it is run here from the
  * players' inputs, with no local player. Only when netplay_lobby_caps() has NETPLAY_CAP_SPECTATE. */

@@ -269,6 +269,20 @@ int netservers_pair_relay(const NetQuickSeat *a, const NetQuickSeat *b, int limi
     return best;
 }
 
+int netservers_offer_ok(const NetQuickSeat *me, const NetQuickSeat *them)
+{
+    NetQuickSeat a = *me, b = *them;
+    int r, any_a = 0, any_b = 0;
+    if (them->relay < 0 || them->relay >= NETSERVER_COUNT) return 0;
+    for (r = 0; r < NETSERVER_COUNT; r++) {
+        any_a |= a.pings[r] > 0;
+        any_b |= b.pings[r] > 0;
+        if (r != them->relay) a.pings[r] = b.pings[r] = 0;      /* they stay where they wait */
+    }
+    if (!any_a || !any_b) return 1;
+    return netservers_pair_relay(&a, &b, netservers_pool_limit(a.age > b.age ? a.age : b.age), NULL, NULL) >= 0;
+}
+
 /* the pair key's codes, the smaller first */
 static void pair_codes(const NetQuickSeat *a, const NetQuickSeat *b, const char **lo, const char **hi)
 {
