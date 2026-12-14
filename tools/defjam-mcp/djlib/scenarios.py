@@ -3442,7 +3442,7 @@ def mode_offer(timeout=420, relay_port=27900, lock_timeout=None, log=None, keep_
         os.makedirs(shots, exist_ok=True)
         ini = os.path.join(s.dir, "copy1-settings.ini")
         with open(ini, "w", encoding="utf-8") as f:
-            f.write("[online]\nfighter = 22\ncommunity_fighter = 55\ncommunity_skin = 1\nfighter_mode = 0\n")
+            f.write("[launcher]\nskip = 1\n[online]\nfighter = 22\ncommunity_fighter = 55\ncommunity_skin = 1\nfighter_mode = 0\n")
         for i in range(2):
             env = dict(VIRTUAL_PAD_ENV)
             env.update({"RECOMP_INPUT_VIRTUAL_PADS": "1", "RECOMP_NETPLAY_SERVER": "eu",

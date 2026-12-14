@@ -113,7 +113,7 @@ int skin_window_row(ImDrawList *dl, const Frame &f, const Pad &pad, int fe, int 
     }
     char count[32];
     snprintf(count, sizeof(count), "%d / %d", *sel - lo + 1, options);
-    text(dl, f, g_title, 11, px + pw - 18, py + 16, GREY, count, RIGHT, 0.8f);
+    if (options > 1) text(dl, f, g_title, 11, px + pw - 18, py + 16, GREY, count, RIGHT, 0.8f);     // one look: the window is too narrow for it
     float hx = px + 30;
     hx += hint(dl, f, hx, py + ph - 28, "a", "SELECT");
     hint(dl, f, hx, py + ph - 28, "b", "BACK");
