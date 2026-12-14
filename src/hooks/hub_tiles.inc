@@ -187,7 +187,7 @@ static const char *hub_desc(int id, const char *const *descs)
                            : descs[id];
 }
 
-// QUICK MATCH's tile: the art, two fighters, the mode with its arrows and the fighters choice. Returns true when a
+// QUICK MATCH's tile: the art, two fighters, the mode with its arrows and STANDARD | COMMUNITY. Returns true when a
 // click landed on one of its own controls (it is then not a QUICK MATCH press).
 static bool hub_quick_tile(ImDrawList *dl, const Frame &f, const HubRect &r, bool sel, const std::vector<int> &modes,
                            const char *sub, int fighting, int in_rooms)
@@ -232,13 +232,8 @@ static bool hub_quick_tile(ImDrawList *dl, const Frame &f, const HubRect &r, boo
     text(dl, f, g_title, 9, x + w - 16, my + 25, with_alpha(CREAM, sel ? 0.8f : 0.4f), ps ? "R2" : "RT", CENTER, 0.6f);
     if (mouse_click(f, x + 4, my - 4, 26, 36)) { if (can_l) S.quick_mode--; used = true; }
     if (mouse_click(f, x + w - 30, my - 4, 26, 36)) { if (can_r) S.quick_mode++; used = true; }
-    // the fighters this search meets (LB or a click switches)
-    bool orig = search_original(type);
-    const char *words = original_words(orig);
-    float tw = text_width(f, g_title, 11, words), bx = cx - tw / 2 - 10, by = y + h - 30;
-    rect(dl, f, bx, by, tw + 20, 18, orig ? IM_COL32(40, 70, 120, 220) : IM_COL32(120, 12, 26, 200), 5);
-    text(dl, f, g_title, 11, cx, by + 2, WHITE, words, CENTER, 0.8f);
-    if (mouse_click(f, bx, by, tw + 20, 18)) { search_original_toggle(type); used = true; }
+    // build 115: STANDARD | COMMUNITY, who this search meets (LB, or a click on a part)
+    if (mode_switch(dl, f, cx, y + h - 30, sel)) used = true;
     return used;
 }
 

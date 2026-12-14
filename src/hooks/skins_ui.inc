@@ -68,12 +68,13 @@ void skin_test_keys(Pad &pad, bool opened_now)
 }
 
 // The window over whatever page or screen is below: 0 open, 1 a look taken (*sel: 0 Default, 1.. a skin), 2 back.
-int skin_window_row(ImDrawList *dl, const Frame &f, const Pad &pad, int fe, int *sel, int n)
+// Build 115: lo 1: without Default (a COMMUNITY pick has to be a skin).
+int skin_window_row(ImDrawList *dl, const Frame &f, const Pad &pad, int fe, int *sel, int n, int lo)
 {
-    int options = n + 1;
-    if (*sel < 0 || *sel >= options) *sel = 0;
-    if (pad.left) *sel = (*sel + options - 1) % options;
-    if (pad.right) *sel = (*sel + 1) % options;
+    int options = n + 1 - lo;
+    if (*sel < lo || *sel > n) *sel = lo;
+    if (pad.left) *sel = lo + (*sel - lo + options - 1) % options;
+    if (pad.right) *sel = lo + (*sel - lo + 1) % options;
     rect(dl, f, -400, -400, 1440, 1280, IM_COL32(0, 0, 0, 150));
     const int shown = std::min(options, 5);
     const float cw = 100, ch = 190, gap = 12, pw = shown * cw + (shown - 1) * gap + 60, ph = 318;
@@ -81,10 +82,10 @@ int skin_window_row(ImDrawList *dl, const Frame &f, const Pad &pad, int fe, int 
     glass(dl, f, px, py, pw, ph, 14, IM_COL32(10, 10, 13, 255), 0.9f);
     text(dl, f, g_title, 22, 320, py + 12, CREAM, "CHOOSE A LOOK", CENTER, 1.6f);
     text(dl, f, g_hand, 15, 320, py + 40, ORANGE, online_fighter_name(fe), CENTER, 1.0f);
-    int first = std::max(0, std::min(*sel - shown / 2, options - shown));
+    int first = std::max(0, std::min(*sel - lo - shown / 2, options - shown));
     int choose = -1;
     for (int k = 0; k < shown; k++) {
-        int i = first + k;
+        int i = lo + first + k;
         FighterSkin skin;
         bool have = i > 0 && fighter_skin_get(fe, i, &skin);
         float x = px + 30 + k * (cw + gap), y = py + 66;
@@ -111,7 +112,7 @@ int skin_window_row(ImDrawList *dl, const Frame &f, const Pad &pad, int fe, int 
         }
     }
     char count[32];
-    snprintf(count, sizeof(count), "%d / %d", *sel + 1, options);
+    snprintf(count, sizeof(count), "%d / %d", *sel - lo + 1, options);
     text(dl, f, g_title, 11, px + pw - 18, py + 16, GREY, count, RIGHT, 0.8f);
     float hx = px + 30;
     hx += hint(dl, f, hx, py + ph - 28, "a", "SELECT");
@@ -127,7 +128,7 @@ int skin_window_row(ImDrawList *dl, const Frame &f, const Pad &pad, int fe, int 
 // closes the search). Keyboard: TAB or Ctrl+F opens the search, typed letters filter the names, BACKSPACE takes one
 // off. Mouse: hover picks, click takes, the wheel turns pages, the page buttons at the foot. "Default" is always the
 // first cell. The look taken is the skin's number among the fighter's skins (not its place in the filtered list).
-int skin_window_grid(ImDrawList *dl, const Frame &f, Pad pad, int fe, int *sel, int n)
+int skin_window_grid(ImDrawList *dl, const Frame &f, Pad pad, int fe, int *sel, int n, int lo)
 {
     const int cols = 6, rows = 3, per = cols * rows;
     ImGuiIO &io = ImGui::GetIO();
@@ -147,15 +148,17 @@ int skin_window_grid(ImDrawList *dl, const Frame &f, Pad pad, int fe, int *sel, 
     g_skin_search_on = w.search;
     // the cells: Default, then the skins whose name has the search in it
     std::vector<int> vis;
-    vis.push_back(0);
+    if (!lo) vis.push_back(0);
     for (int i = 1; i <= n; i++) {
         FighterSkin s;
         if (fighter_skin_get(fe, i, &s) && (w.q.empty() || fighter_name_matches(s.name, w.q.c_str()))) vis.push_back(i);
     }
+    const bool nothing = (int)vis.size() <= (lo ? 0 : 1);
+    if (vis.empty()) vis.push_back(*sel);       // build 115, without Default: no match, the look chosen stays
     int cnt = (int)vis.size(), pos = 0;
     for (int i = 0; i < cnt; i++) if (vis[i] == *sel) pos = i;
     if (!w.q.empty() && *sel != vis[pos]) pos = 0;
-    if (!w.q.empty() && pos == 0 && cnt > 1 && *sel != 0) pos = 1;      // typing: on the first match
+    if (!lo && !w.q.empty() && pos == 0 && cnt > 1 && *sel != 0) pos = 1;      // typing: on the first match
     auto move = [&](int d) { pos = std::max(0, std::min(cnt - 1, pos + d)); };
     if (pad.left) pos = (pos + cnt - 1) % cnt;
     if (pad.right) pos = (pos + 1) % cnt;
@@ -189,7 +192,7 @@ int skin_window_grid(ImDrawList *dl, const Frame &f, Pad pad, int fe, int *sel, 
         text(dl, f, g_body, 9, x + cw / 2, y + ch - 13, with_alpha(lit ? ORANGE : GREY, 0.9f), no, CENTER, 0.6f);
         if (lit) selector(dl, f, x, y, cw, ch);
     }
-    if (cnt == 1) text(dl, f, g_body, 14, 320, py + 150, GREY, "NO SKIN HAS THAT NAME", CENTER, 0.8f);
+    if (nothing) text(dl, f, g_body, 14, 320, py + 150, GREY, "NO SKIN HAS THAT NAME", CENTER, 0.8f);
     char info[48];
     snprintf(info, sizeof(info), "PAGE %d / %d", page + 1, pages);
     text(dl, f, g_title, 11, px + pw - 18, py + 14, GREY, info, RIGHT, 0.8f);
@@ -234,14 +237,16 @@ int skin_window_grid(ImDrawList *dl, const Frame &f, Pad pad, int fe, int *sel, 
 }
 
 // The window over whatever page or screen is below: 0 open, 1 a look taken (*sel: 0 Default, 1.. a skin), 2 back.
-int skin_window(ImDrawList *dl, const Frame &f, const Pad &pad_in, int fe, int *sel)
+// Build 115: own_look false leaves Default out (COMMUNITY: a skin has to be chosen).
+int skin_window(ImDrawList *dl, const Frame &f, const Pad &pad_in, int fe, int *sel, bool own_look = true)
 {
     Pad pad = pad_in;
     skin_test_keys(pad, false);
     int n = fighter_skins_count(fe);
     if (n <= 0) { g_skin_search_on = false; return 2; }       // the skins went away under it (a new sync): the fighter's own look
-    if (*sel < 0 || *sel > n) *sel = 0;
-    int r = n + 1 > 5 ? skin_window_grid(dl, f, pad, fe, sel, n) : skin_window_row(dl, f, pad, fe, sel, n);
+    const int lo = own_look ? 0 : 1;
+    if (*sel < lo || *sel > n) *sel = lo;
+    int r = n + 1 - lo > 5 ? skin_window_grid(dl, f, pad, fe, sel, n, lo) : skin_window_row(dl, f, pad, fe, sel, n, lo);
     if (r) { g_skin_search_on = false; g_skw.search = false; g_skw.q.clear(); }
     return r;
 }
