@@ -133,7 +133,7 @@ In the game (`src/hooks/fighter_skins.c`) picking the template opens the skin wi
 hub's CHOOSE FIGHTER and over the game's own select screens; the slot's model is swapped at match start, everything
 else is the template's. A template's skins are numbered from 1 in catalogue order; online the number travels as
 READY's third byte and in START's skins trailer (CAPS bit 22), so the opponent and spectators load the same model.
-CPU fighters and random picks play Default. The last skin per fighter is kept in `<data>/skin-choices.ini`.
+CPU fighters and random picks play Default (RANDOM on the SKINS tab of COMMUNITY draws a skin, build 115). The last skin per fighter is kept in `<data>/skin-choices.ini`.
 A skin shows exactly the pack's model files: its look is the maker's painted textures (the model's own `.xsh`) or
 an imported model. A pack that is its template's files with only the model code renamed looks like the template, as a
 skin and as its own character (FFNY Studio 0.2.0 built such packs while its view still showed another project's
@@ -256,9 +256,9 @@ game build.
   (`V2BG_<venue_code>`); `bigarena=1` says the pack folder `<data>/mods/<id>/bigarena.json` holds its layout
   (`{"version": 1, "mode": "bigarena", "size": [w, d], "spawns": [[x, z], ...]}`, Studio's `SPAWN_*` points; read
   it defensively). With several, the lowest `order` wins. None: Run the Streets has no map on this PC.
-- **Original fighters only / STANDARD ONLY.** An official map is a venue, never a fighter or a skin, so it never
-  makes a pick "community". Its venue is a new venue, which STANDARD ONLY rooms leave out of their vote, and that is
-  wanted: it is a Run the Streets map, loaded by that mode whatever the room's setting.
+- **STANDARD and COMMUNITY** (build 115, `docs/netplay-protocol.md`). An official map is a venue, never a fighter or a
+  skin, so it never makes a pick "community". Its venue is a new venue, which STANDARD rooms leave out of their vote
+  (COMMUNITY and ALL FIGHTERS rooms have it), and that is wanted: it is a Run the Streets map, loaded by that mode whatever the room's setting.
 
 ## Community content in offline play (build 90)
 

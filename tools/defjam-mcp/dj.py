@@ -144,6 +144,8 @@ def cmd_scenario(a):
         r = scenarios.lobby97(case=a.case, timeout=a.timeout, relay_port=a.relay_port, extra_env=env, **common)
     elif a.kind == "overlayroom":
         r = scenarios.overlay_room(timeout=a.timeout or 150, relay_port=a.relay_port, extra_env=env, **common)
+    elif a.kind == "modeoffer":
+        r = scenarios.mode_offer(timeout=a.timeout or 420, relay_port=a.relay_port, extra_env=env, **common)
     elif a.kind == "socialonline":
         r = scenarios.social_online(timeout=a.timeout or 200, relay_port=a.relay_port, extra_env=env, out_dir=a.out, **common)
     elif a.kind == "social":
@@ -282,7 +284,7 @@ def main(argv=None):
     sc.add_argument("kind", choices=["online", "offline", "boot", "gallery", "social", "roomchat",
                                               "crewbattle", "turf", "tset", "socialonline", "mute", "lobby97", "towers",
                                               "towerrewards", "towersteam", "factionwar", "towersweekly", "towersonline",
-                                              "towersteam-online", "overlayroom"])
+                                              "towersteam-online", "overlayroom", "modeoffer"])
     sc.add_argument("--variant", default="climb", choices=["climb", "leave", "desync", "soak", "quit"],
                     help="towersonline: climb (public room, list join, resume, loss, new climb), leave (away and back, "
                          "then the 3-minute save), desync (a forced void), soak (10 floors, unequal loads), quit (the partner leaves "
@@ -327,7 +329,7 @@ def main(argv=None):
     sc.add_argument("--ko-winner", help="slot, alt or humans (only the human fighters; default alt; koth 0)")
     sc.add_argument("--cpu-level", choices=["easy", "normal", "hard"],
                     help="online (3-Way, FFA): the host sets its room's CPU level (RECOMP_TEST_CPU_LEVEL)")
-    sc.add_argument("--fighter-rules", choices=["all", "nobanned", "nocreated", "stock", "standard", "stock+standard"],
+    sc.add_argument("--fighter-rules", choices=["all", "nobanned", "nocreated", "stock", "standard", "stock+standard", "community"],
                     help="online: the host sets its room's FIGHTER RULES (RECOMP_TEST_FIGHTER_RULES, build 68; "
                          "standard: STANDARD ONLY, community content off, build 82)")
     sc.add_argument("--max-ping", type=int, help="online: the host sets its room's MAX PING in ms (RECOMP_TEST_MAX_PING)")

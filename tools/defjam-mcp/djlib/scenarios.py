@@ -2748,8 +2748,10 @@ def rules_check(logs, fighter_rules, banned_tier, problems):
     bits = {"all": 0, "nobanned": 1, "nocreated": 2, "stock": 3}.get(rules.split("+")[0], 0)
     if "standard" in rules:
         bits |= 4       # build 82: STANDARD ONLY, community content off
+    if rules == "community":
+        bits = 8        # build 115: COMMUNITY ONLY (a stock fighter may be there in a skin)
     blocked = set(int(x) for x in (banned_tier or [])) if bits & 1 else set()
-    if bits & 2:
+    if bits & (2 | 8):
         blocked.add(99)
     if bits & 6:
         # new fighters' places (stock rooms and STANDARD ONLY rooms): 100..127 and the 20 low IDs
@@ -3416,6 +3418,110 @@ TOWERS_WATCH = ["[CRASH]", "[WATCHDOG]", "[TOWERS] window:", "decided at step", 
                 "test pad: r", "test pad: y", "test pad: x", "[TOWERS] board (week)", "page: the Weekly's card",
                 # build 108: the Team Tower's player 2 sign-in
                 "partner sign-in: code", "waiting for player 2's confirm", "player 2 confirmed"]
+
+
+# ---- build 115: STANDARD and COMMUNITY, the offer to switch modes ------------------------------------
+
+MODE_OFFER = "waits on EU: offering to switch"
+
+
+def mode_offer(timeout=420, relay_port=27900, lock_timeout=None, log=None, keep_roots=False, extra_env=None):
+    """One player searches COMMUNITY, another STANDARD (both with --content-root: community fighters and skins).
+    Copy 0 waits in its COMMUNITY quick room (fighter 100, the test session). Copy 1 is driven like a player through
+    the control channel: A on QUICK MATCH, then it waits in a STANDARD room of its own. Checks: they are in two rooms;
+    the offer comes no sooner than 20 s after copy 1's search and is there by 45 s; LB takes it; both are then in one
+    COMMUNITY room; copy 1's remembered COMMUNITY pick (settings: fighter 55 in its skin 1) is what A readies there; one
+    match ends without a desync. Overlay pictures of copy 1 every second in <session>/shots."""
+    t0 = time.time()
+    s = copies.Session("modeoffer", lock_timeout=lock_timeout, log=log, keep_roots=keep_roots).open()
+    result = {"scenario": "modeoffer", "ok": False}
+    try:
+        s.relay(relay_port, extra=["-ping-sum"])
+        relay_log = os.path.join(s.dir, "relay%d.err" % (len(s.relays) - 1))
+        shots = os.path.join(s.dir, "shots")
+        os.makedirs(shots, exist_ok=True)
+        ini = os.path.join(s.dir, "copy1-settings.ini")
+        with open(ini, "w", encoding="utf-8") as f:
+            f.write("[online]\nfighter = 22\ncommunity_fighter = 55\ncommunity_skin = 1\nfighter_mode = 0\n")
+        for i in range(2):
+            env = dict(VIRTUAL_PAD_ENV)
+            env.update({"RECOMP_INPUT_VIRTUAL_PADS": "1", "RECOMP_NETPLAY_SERVER": "eu",
+                        "RECOMP_NETPLAY_SERVER_EU": "127.0.0.1:%d" % relay_port, "RECOMP_NETPLAY_NAME": "Copy %d" % i,
+                        "RECOMP_ROLLBACK": "off", "RECOMP_TEST_KO_STEP": "600,0", "RECOMP_SCRIPT_ANCHOR": TITLE_ANCHOR})
+            if i == 0:
+                env.update({"RECOMP_NETPLAY": "quick", "RECOMP_NETPLAY_QUICK": "0,2", "RECOMP_TEST_QUICK_MODE": "community",
+                            "RECOMP_NETPLAY_FIGHTER": "100",
+                            "RECOMP_PAD_SCRIPT": harness().build_pad_script(["getscreeninfo(intmain/mainmenu=lt@0.5"],
+                                                                            online_tail(1, 2, False))})
+            else:
+                env.pop("RECOMP_PAD_SCRIPT_VIRTUAL", None)      # every press comes from the control channel (overlay_room)
+                env.update({"RECOMP_NETPLAY": "lobby", "RECOMP_SETTINGS": ini, "RECOMP_TEST_OPEN_ONLINE": "1",
+                            "RECOMP_OVERLAY_SHOT_DIR": shots, "RECOMP_OVERLAY_SHOT_MS": "1000"})
+            for k, v in (extra_env or {}).items():
+                name, _, only = k.partition("@")
+                if not only or (only.isdigit() and int(only) == i):
+                    env[name] = v
+            s.launch(i, env=env, watch=WATCH)
+            time.sleep(3)
+        text = lambda i: logparse.read_text(s.copies[i].log)
+        deadline = time.time() + timeout
+
+        def until(done, secs):
+            end = min(deadline, time.time() + secs)
+            while time.time() < end and all(c.alive() for c in s.copies.values()):
+                s.poll()
+                if done():
+                    return True
+                time.sleep(0.5)
+            return False
+
+        checks, steps = {}, {}
+        overlay = lambda: s.control(1, "state").get("overlay")
+        nav.to_menu(s.control, 1, timeout=120)
+        checks["hub_up"] = until(lambda: overlay() == "online", 60)
+        checks["copy0_searches_community"] = until(lambda: "COMMUNITY" in "".join(re.findall(r"quick match: mode .*", text(0))), 60)
+        time.sleep(3)
+        s.control(1, "press 0 a 150")
+        searched = time.time()
+        checks["copy1_searches_standard"] = until(lambda: "STANDARD" in "".join(re.findall(r"quick match: mode .*", text(1))), 20)
+        checks["offered"] = until(lambda: MODE_OFFER in text(1), 45)
+        steps["offer_after_s"] = round(time.time() - searched, 1)
+        checks["not_before_20_s"] = steps["offer_after_s"] >= 19.5
+        relay = logparse.read_text(relay_log)
+        checks["two_rooms"] = len(set(re.findall(r"quick: c=\S+ \([^)]*\) opened room (\S+)", relay))) >= 2
+        time.sleep(3)                                       # the pictures of the offer
+        s.control(1, "press 0 lb 150")
+        checks["switched"] = until(lambda: "quick: switching to COMMUNITY" in text(1), 15)
+        time.sleep(6)
+        for _ in range(3):                                  # READY with the remembered pick
+            if " starts in " in text(1) or "[NETPLAY] START" in text(1):
+                break
+            s.control(1, "press 0 a 150")
+            if until(lambda: " starts in " in text(1) or " starts in " in text(0), 45):
+                break
+        checks["match_started"] = " starts in " in text(0) and " starts in " in text(1)
+        over = lambda i: "Game.GetMatchSummary(" in text(i)
+        checks["match_over"] = until(lambda: over(0) and over(1), 240)
+        time.sleep(2)
+        s.poll()
+        texts = [text(0), text(1)]
+        checks["no_desync"] = not any("[NETPLAY] desync in" in t or "[NETPLAY] gave up" in t for t in texts)
+        checks["skin_played"] = "[SKINS] START: skins" in texts[1]
+        faults = [f for t in texts for f in _faults(t)]
+        steps["relay"] = re.findall(r"(quick: c=.*|room \S+ (?:joined|started|settings changed).*)", logparse.read_text(relay_log))[:20]
+        try:
+            from PIL import Image
+            for b in sorted(glob.glob(os.path.join(shots, "*.bmp"))):
+                Image.open(b).convert("RGB").save(b[:-4] + ".png")
+                os.remove(b)
+        except ImportError:
+            pass
+        result.update({"ok": all(checks.values()) and not faults, "checks": checks, "steps": steps, "faults": faults,
+                       "logs": [_relpath(s.copies[i].log) for i in range(2)], "relay_log": _relpath(relay_log),
+                       "shots": _relpath(shots)})
+    finally:
+        _finish(s, result, t0)
+    return result
 
 
 def _towers_overlay_pngs(folder, prefix, out_dir, shots, per_label=3):

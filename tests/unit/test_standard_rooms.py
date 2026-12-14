@@ -36,7 +36,7 @@ def go_const(text, name):
 
 
 def test_game_side_rules_bit_and_ranges():
-    assert c_define(NETPLAY_H, 'NETPLAY_RULES_STANDARD') == 4 and c_define(NETPLAY_H, 'NETPLAY_RULES_MASK') == 7
+    assert c_define(NETPLAY_H, 'NETPLAY_RULES_STANDARD') == 4 and c_define(NETPLAY_H, 'NETPLAY_RULES_MASK') == 15
     # the encoder and ROOM's decoder take every bit; ROOMS and ROOMLIST read the rules bytes after the list
     assert 's->fighter_rules <= NETPLAY_RULES_MASK ? s->fighter_rules : 0' in NETPLAY_C
     assert 'v.settings.fighter_rules > NETPLAY_RULES_MASK' in NETPLAY_C

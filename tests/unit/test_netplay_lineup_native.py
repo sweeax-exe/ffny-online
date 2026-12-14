@@ -128,7 +128,7 @@ def test_start_lineup_and_p_rtt_mask():
     assert start.index("netlineup_mask(fighters, count") < start.index("m.fighter[i] = fighters[i];")
     rtt = SRC[SRC.index("static void send_rtt(void)"):]
     rtt = rtt[:rtt.index("\n}\n")]
-    assert "p[18] = (uint8_t)N.lineup_mine;" in rtt and "send_data(p, 19);" in rtt
+    assert "p[18] = (uint8_t)N.lineup_mine;" in rtt and "int rtt, n = 19;" in rtt and "send_data(p, n);" in rtt
     assert "N.peer_lineup[from] = len >= 19 ? p[18] : 0;" in SRC
     seq = AUTOMATCH[AUTOMATCH.index("static void run_sequence(void)"):]
     assert seq.index("netplay_sync_point();") < seq.index("netplay_lineup_agree(&g_req);") < \

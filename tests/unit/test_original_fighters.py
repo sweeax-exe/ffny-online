@@ -1,4 +1,5 @@
-"""Build 86, "Original fighters only" or "All fighters (community too)" where a search starts: the game
+"""Build 86, "Original fighters only" where a search starts (since build 115 Ranked's choice alone; a Quick Match
+goes by STANDARD or COMMUNITY, test_fighter_modes.py): the game
 (src/hooks/netplay.h, netplay.c, netplay_ranked.h, netplay_servers.c, pc_settings.c, online_screen.cpp,
 ranked_ui.inc) and the relay (server/relay/original.go) agree on the CAPS bit, QUICK's choice byte after the ping and
 RANKED's flag; the choice is remembered per match type; a room for original fighters only shows no community
@@ -51,10 +52,10 @@ def test_caps_bit_is_new_and_announced():
 def test_quick_sends_the_choice_after_the_ping():
     body = NETPLAY_C[NETPLAY_C.index('void netplay_lobby_quick(int mode, int max)\n{'):]
     body = body[:body.index('\n}\n')]
-    assert 'netplay_original(mode)' in body
+    assert 'netplay_quick_kind(mode)' in body       # build 115: 0 all, 1 STANDARD, 2 COMMUNITY
     assert 'if (relay_has(CAPS_ORIGINAL))' in body
     # without the ping trailer the ping goes as "unknown" first, so the relay finds the byte where it looks
-    assert 'b[2] = b[3] = 0xFF; n = 4;' in body and 'b[n++] = (uint8_t)(original ? 1 : 0);' in body
+    assert 'b[2] = b[3] = 0xFF; n = 4;' in body and 'b[n++] = (uint8_t)kind;' in body
     # ranked: the flag, only to a relay that took the bit
     assert c_define(RANKED_H, 'NETRANK_FLAG_ORIGINAL') == 4
     assert 'relay_has(CAPS_ORIGINAL) && netplay_original(NETPLAY_ORIGINAL_RANKED)' in NETPLAY_C
@@ -70,12 +71,9 @@ def test_choice_is_remembered_per_type():
 
 
 def test_hub_and_ranked_offer_the_choice():
-    # QUICK MATCH: LB switches, the door says which, the hint bar names it; the gallery's two pages
+    # QUICK MATCH: LB switches the mode (build 115), the hint bar names the other one
     assert 'if (S.hub_sel == 0 && pad.lb && mode_count)' in SCREEN
-    assert '"ORIGINAL FIGHTERS ONLY" : "ALL FIGHTERS (COMMUNITY TOO)"' in SCREEN
-    assert 'hint(dl, f, hx, 424, "lb", "FIGHTERS")' in SCREEN
-    for page in ('hub-original', 'hub-koth-original'):
-        assert '"%s"' % page in SCREEN, page
+    assert 'hint(dl, f, hx, 424, "lb", search_kind() == FMODE_COMMUNITY ? "STANDARD" : "COMMUNITY")' in SCREEN
     # ranked: LB too, about the skins (ranked plays the original fighters)
     assert 'if (pad.lb) search_original_toggle(NETPLAY_ORIGINAL_RANKED);' in RANKED_UI
     assert 'hint(dl, f, hx, 410, "lb", "SKINS")' in RANKED_UI
@@ -86,16 +84,16 @@ def test_grid_hides_community_in_original_rooms():
     grid = grid[:grid.index('\n}\n')]
     hide = grid.index('standard_only(r.settings.fighter_rules)')
     assert 'ONLINE_NEW_FIGHTER(o.id)' in grid[hide:] and hide < grid.index('g_grid_cp.assign')
-    assert 'bool no_skins = (rules_room.in_room && standard_only(rules_room.settings.fighter_rules)) ||' in SCREEN
+    # build 115: STANDARD by the room's rules, the hub's mode or Ranked's switch
+    assert 'bool no_skins = (originals && !uptown) ||' in SCREEN and 'originals = kind == FMODE_STANDARD' in SCREEN
     assert '!no_skins && list[pick].id < 98 && fighter_skins_count' in SCREEN
 
 
 def test_other_servers_follow_the_choice():
     body = SERVERS_C[SERVERS_C.index('int netservers_quick_move('):]
     body = body[:body.index('\n}\n')]
-    assert 'int original = netplay_original(mode);' in body
-    assert 'if (original && !std_room) continue;' in body
-    assert 'if (!original && std_room) { n += x->players; continue; }' in body
+    assert 'int kind = netplay_quick_kind(mode);' in body
+    assert body.count('if (fmode_of_rules(x->rules) != kind) continue;') == 2
 
 
 @pytest.mark.skipif(RELAY_SRC is None, reason=SKIP)

@@ -64,6 +64,6 @@ def test_wide_skin_bit_29_on_the_wire():
 
 def test_skin_window_grid_for_many_skins():
     ui = (HOOKS / "skins_ui.inc").read_text(encoding="utf-8")
-    assert "int skin_window_grid(" in ui and "n + 1 > 5 ? skin_window_grid" in ui
+    assert "int skin_window_grid(" in ui and "n + 1 - lo > 5 ? skin_window_grid" in ui
     assert "fighter_name_matches(" in ui and "ImGuiKey_Tab" in ui      # the name search
     assert "pad.lb" in ui and "pad.rb" in ui and "MouseWheel" in ui    # pages: pad, keyboard, mouse

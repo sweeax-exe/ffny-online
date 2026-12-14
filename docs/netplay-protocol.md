@@ -381,7 +381,7 @@ by older relays.
 ### STANDARD ONLY (build 82)
 
 - `rules` bit 2 (`4`), on top of the FIGHTER RULES above: the host switched the room's **community
-  content** off (CREATE A ROOM's COMMUNITY CONTENT row, offered only on a PC with community packs). New
+  content** off (CREATE A ROOM's FIGHTERS row on STANDARD, offered only on a PC with community packs). New
   fighters (their places: front-end IDs 100..127 and, from build 85, 20 low IDs; `type new-fighter` packs) and new venues (feIDs 28..63, Studio's
   new-venue packs) cannot be picked; clothing packs stay (a clothing row has no number the fight reads:
   name, group, colours, price, display text, variants, order and shop type).
@@ -395,6 +395,42 @@ by older relays.
   (no answer), so the relay goes out before the game build.
 - `STANDARD ONLY` does not change who may join: the content print stays in the build fingerprint, so a
   room still takes only PCs with the same community packs (`ERROR 15` otherwise).
+
+### STANDARD and COMMUNITY (build 115)
+
+Two modes of online play. A room's kind is its `rules` byte; the pure helpers are `src/hooks/fighter_modes.c`
+(`fmode_*`), the relay's side is `relay/fighter_modes.go`.
+
+| Kind | `rules` | QUICK's choice byte | Fighters | Venues |
+|---|---|---|---|---|
+| ALL FIGHTERS | neither bit | 0 | everything; only rooms players make themselves | all |
+| STANDARD | bit 2 (`4`) | 1 | the game's own fighters and created ones, no skins | the game's own |
+| COMMUNITY | bit 3 (`8`) | 2 | community fighters (places, numbers) and the game's own fighters in a skin | all |
+
+- **Extension bit 3 (`8`, `EXT_MODES`)** in the CAPS extension word, both ways. Without the relay's bit the game offers
+  STANDARD only; a game without it is never let into a COMMUNITY room. `4` and `8` together are invalid, and a
+  COMMUNITY room has no FIGHTER RULES (bits 0 and 1 are cleared).
+- **Quick Match** (every type, King of the Hill and FFA rotation too) searches one kind, the player's choice on the
+  hub (`[online] fighter_mode`: 0 STANDARD, the default, 1 COMMUNITY). Run the Streets sends 0 as before. Rooms of
+  another kind are never joined, and the search across relays pairs and moves within the kind alone
+  (`netservers_quick_move`), a pure function of the rules byte ROOMLIST carries. Ranked, tournament sets, Faction War,
+  towers, crew battles and Fight Complex rings do not use it.
+- **The offer.** Alone in a quick room (not a hill) for 20 s while one player waits in a quick room of the other kind,
+  within the ping limits (`netservers_other_mode`): LB changes the mode, leaves and sends the same `QUICK` to that
+  player's relay. Nothing changes without the press.
+- **READY** in a COMMUNITY room with a pick that is none counts as still choosing (`ROOM` shows fighter `0xFF`, ready
+  0) and gets a system chat line. The game keeps one remembered pick per kind (`online.standard_fighter`,
+  `online.community_fighter`, `online.community_skin`) and opens CHOOSE FIGHTER instead of sending one that does not fit.
+- **Venues.** The relay opens quick rooms with the game's own venues. The host of a fresh COMMUNITY quick room, still
+  alone there, sends one `SETTINGS` that adds its community venues (32 at most; not in modes with more than two
+  fighters). Later `SETTINGS` of a quick room may not change its kind.
+- **CPU fighters** (3-Way, Free for All, Team with CPU partners) come from the community fighters at places, sorted by
+  ID, with the same draw from the `START` seed as the game's own. `P_RTT` bytes 19-22 (`u32`, sent only in such a
+  match) are a print of seed, content print and that list. The community draw plays only when every player sent the
+  same print; else all play the game's own fighters. A spectator follows the players. Decided once per `START`,
+  before the fight is set up (`netplay_lineup_agree`).
+- Tests: `RECOMP_TEST_QUICK_MODE=standard|community`, `RECOMP_TEST_FIGHTER_RULES=community`,
+  `RECOMP_TEST_NO_MODES=1` (the game without the extension bit).
 
 ## Spectator extension (watching a room's matches)
 
