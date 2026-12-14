@@ -3426,7 +3426,8 @@ MODE_OFFER = "waits on EU: offering to switch"
 
 
 def mode_offer(timeout=420, relay_port=27900, lock_timeout=None, log=None, keep_roots=False, extra_env=None):
-    """One player searches COMMUNITY, another STANDARD (both with --content-root: community fighters and skins).
+    """One player searches COMMUNITY, another STANDARD (both with --content-root: community fighters and skins, whose screens.viv was composed over <data>/override: the
+    menu starts the match by its Online.Tick()).
     Copy 0 waits in its COMMUNITY quick room (fighter 100, the test session). Copy 1 is driven like a player through
     the control channel: A on QUICK MATCH, then it waits in a STANDARD room of its own. Checks: they are in two rooms;
     the offer comes no sooner than 20 s after copy 1's search and is there by 45 s; LB takes it; both are then in one
@@ -3437,7 +3438,10 @@ def mode_offer(timeout=420, relay_port=27900, lock_timeout=None, log=None, keep_
     result = {"scenario": "modeoffer", "ok": False}
     try:
         s.relay(relay_port, extra=["-ping-sum"])
-        relay_log = os.path.join(s.dir, "relay%d.err" % (len(s.relays) - 1))
+        names = ["Copy 0", "Copy 1"]
+        acc_port = relay_port + 100         # QUICK MATCH on the hub asks for a signed-in player
+        tokens = s.accounts(acc_port, names)
+        relay_log = os.path.join(s.dir, "relay0.err")
         shots = os.path.join(s.dir, "shots")
         os.makedirs(shots, exist_ok=True)
         ini = os.path.join(s.dir, "copy1-settings.ini")
@@ -3447,6 +3451,7 @@ def mode_offer(timeout=420, relay_port=27900, lock_timeout=None, log=None, keep_
             env = dict(VIRTUAL_PAD_ENV)
             env.update({"RECOMP_INPUT_VIRTUAL_PADS": "1", "RECOMP_NETPLAY_SERVER": "eu",
                         "RECOMP_NETPLAY_SERVER_EU": "127.0.0.1:%d" % relay_port, "RECOMP_NETPLAY_NAME": "Copy %d" % i,
+                        "RECOMP_ACCOUNT_SERVER": "127.0.0.1:%d" % acc_port, "RECOMP_ACCOUNT_TEST_TOKEN": tokens[names[i]],
                         "RECOMP_ROLLBACK": "off", "RECOMP_TEST_KO_STEP": "600,0", "RECOMP_SCRIPT_ANCHOR": TITLE_ANCHOR})
             if i == 0:
                 env.update({"RECOMP_NETPLAY": "quick", "RECOMP_NETPLAY_QUICK": "0,2", "RECOMP_TEST_QUICK_MODE": "community",
@@ -3490,7 +3495,7 @@ def mode_offer(timeout=420, relay_port=27900, lock_timeout=None, log=None, keep_
         relay = logparse.read_text(relay_log)
         checks["two_rooms"] = len(set(re.findall(r"quick: c=\S+ \([^)]*\) opened room (\S+)", relay))) >= 2
         time.sleep(3)                                       # the pictures of the offer
-        s.control(1, "press 0 lb 150")
+        steps["lb"] = s.control(1, "press 0 black 150")     # LB is the pad's black button there
         checks["switched"] = until(lambda: "quick: switching to COMMUNITY" in text(1), 15)
         time.sleep(6)
         for _ in range(3):                                  # READY with the remembered pick
@@ -3499,7 +3504,7 @@ def mode_offer(timeout=420, relay_port=27900, lock_timeout=None, log=None, keep_
             s.control(1, "press 0 a 150")
             if until(lambda: " starts in " in text(1) or " starts in " in text(0), 45):
                 break
-        checks["match_started"] = " starts in " in text(0) and " starts in " in text(1)
+        checks["match_started"] = all("[NETPLAY] START: fighters" in text(i) for i in range(2))
         over = lambda i: "Game.GetMatchSummary(" in text(i)
         checks["match_over"] = until(lambda: over(0) and over(1), 240)
         time.sleep(2)

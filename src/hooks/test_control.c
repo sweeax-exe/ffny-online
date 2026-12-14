@@ -172,6 +172,10 @@ static void command(char *line, char *out, size_t size)
     int slot, n, i, ctl[8];
     sscanf(line, "%15s %127s %31s", verb, a1, a2);
     if (!strcmp(verb, "ping")) { snprintf(out, size, "{\"ok\":true}"); return; }
+    if (!strcmp(verb, "state") && !g_xbox_mem_offset) {     /* the launcher: no guest memory to read yet */
+        snprintf(out, size, "{\"ok\":false,\"error\":\"the game has not started\"}");
+        return;
+    }
     if (!strcmp(verb, "state")) { state(out, size); return; }
     if (!strcmp(verb, "overlay")) { pc_ui_test_overlay_key(); snprintf(out, size, "{\"ok\":true}"); return; }
     if (!strcmp(verb, "press") || !strcmp(verb, "hold") || !strcmp(verb, "release")) {
