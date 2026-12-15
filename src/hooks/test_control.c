@@ -11,6 +11,7 @@
  *                                          clock, type, fighters with health), the online status,
  *                                          what the overlay shows (pc_ui_overlay_describe)
  *   overlay                                the overlay key, as F1 (build 112)
+ *   set <section> <key> <value>            a setting, as the overlay changes it (build 116)
  *
  * Controls are the settings names (a, b, x, y, start, back, dpad_up, left_stick_left, ...). The
  * pads are the virtual ones (RECOMP_INPUT_VIRTUAL_PADS=n with RECOMP_INPUT_NO_PADS=1), pressed
@@ -32,6 +33,7 @@
 #include "input_host.h"
 #include "input_map.h"
 #include "pc_ui.h"
+#include "recomp_settings.h"
 #pragma comment(lib, "ws2_32.lib")
 
 #define ACTORS      0x003B92E0u
@@ -168,9 +170,9 @@ static void release_due(void)
 
 static void command(char *line, char *out, size_t size)
 {
-    char verb[16] = "", a1[128] = "", a2[32] = "";
+    char verb[16] = "", a1[128] = "", a2[32] = "", a3[64] = "";
     int slot, n, i, ctl[8];
-    sscanf(line, "%15s %127s %31s", verb, a1, a2);
+    sscanf(line, "%15s %127s %31s %63s", verb, a1, a2, a3);
     if (!strcmp(verb, "ping")) { snprintf(out, size, "{\"ok\":true}"); return; }
     if (!strcmp(verb, "state") && !g_xbox_mem_offset) {     /* the launcher: no guest memory to read yet */
         snprintf(out, size, "{\"ok\":false,\"error\":\"the game has not started\"}");
@@ -178,6 +180,11 @@ static void command(char *line, char *out, size_t size)
     }
     if (!strcmp(verb, "state")) { state(out, size); return; }
     if (!strcmp(verb, "overlay")) { pc_ui_test_overlay_key(); snprintf(out, size, "{\"ok\":true}"); return; }
+    if (!strcmp(verb, "set")) {            /* set ui button_icons playstation */
+        n = recomp_settings_set_text(a1, a2, a3);
+        snprintf(out, size, n < 0 ? "{\"ok\":false,\"error\":\"no such setting or value\"}" : "{\"ok\":true,\"changed\":%d}", n);
+        return;
+    }
     if (!strcmp(verb, "press") || !strcmp(verb, "hold") || !strcmp(verb, "release")) {
         char spec[128] = "";
         int ms = 120;

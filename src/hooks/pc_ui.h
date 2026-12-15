@@ -31,7 +31,7 @@ int pc_launcher_wanted(int skip_setting, int force_flag, int no_flag, int shift_
  * nothing happens and the game's frame is sent). */
 void pc_ui_report_shot(const char *path);
 
-/* ui.button_icons: which button symbols the online screens draw. */
+/* ui.button_icons: which button symbols the online screens and the game's own (button_glyphs.h) draw. */
 enum { PC_UI_ICONS_AUTO = 0, PC_UI_ICONS_XBOX = 1, PC_UI_ICONS_PLAYSTATION = 2 };
 
 /* Whether a pad's name (xbox_HostInputSlotInfo, from SDL) is a PlayStation pad's. */

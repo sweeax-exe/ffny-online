@@ -45,9 +45,9 @@ size_t pc_ui_settings(RecompSetting *out, size_t max)
         "The launcher told you once that an integrated or small graphics card runs better with HD textures "
         "off and render scale 1 (0 shows the notice again).");
     ADD("ui", "button_icons", RECOMP_SETTING_ENUM, 0, 0, 0, k_button_icons, "RECOMP_BUTTON_ICONS", 0,
-        "The button symbols on the online screens: auto shows PlayStation symbols (cross, circle, square, "
-        "triangle) when player 1 plays with a PlayStation controller and Xbox letters otherwise, also on "
-        "the keyboard. The game's own menus keep their Xbox letters.");
+        "The button symbols in the game's menus, shops, gym and tips and on the online screens: auto shows "
+        "PlayStation symbols (cross, circle, square, triangle, L2/R2) when player 1 plays with a PlayStation "
+        "controller and Xbox letters otherwise, also on the keyboard. Applies at once.");
     ADD("cloud", "saves", RECOMP_SETTING_BOOL, 1, 0, 0, NULL, "RECOMP_CLOUD_SAVES", 0,
         "Cloud saves (build 91): while you are signed in, the launcher keeps your saves on the FFNY Online "
         "server (the newest 5 copies) and offers them on a new PC. Off sends nothing; the launcher's Saves page "

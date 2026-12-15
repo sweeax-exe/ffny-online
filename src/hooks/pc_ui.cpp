@@ -83,6 +83,8 @@ extern "C" {
 #include "updater.h"
 #include "run_end.h"
 #include "next_song.h"
+#include "button_glyphs.h"
+extern "C" int texture_pack_active(void);      // xboxrecomp/src/nv2a/texture_pack.c
 
 #ifndef DEFJAM_VERSION
 #define DEFJAM_VERSION "dev"
@@ -1605,7 +1607,8 @@ void ui_home_devices()
         ImGui::TextDisabled("No controller connected / keyboard available");
 }
 
-// ui.button_icons, for the online screens: the setting, and for auto what drives player 1. The pad's
+// ui.button_icons, for the online screens and the game's own (button_glyphs.c): the setting, and for auto
+// what drives player 1. The pad's
 // name comes from the input host (SDL's name); SDL's own type of the pad by that name settles a
 // PlayStation-compatible pad with another name. Looked at twice a second; logged when it changes.
 extern "C" int pc_ui_button_icons(void)
@@ -1645,6 +1648,12 @@ extern "C" int pc_ui_button_icons(void)
         fprintf(stderr, "[UI] button icons: %s (player 1: %s)\n", pick == PC_UI_ICONS_PLAYSTATION ? "PlayStation" : "Xbox",
                 name[0] ? name : (what & 2) ? "keyboard" : "nothing");
     return pick;
+}
+
+// The game's own button pictures follow the same choice (button_glyphs.c); once a frame, before the overlay draws.
+static void button_glyphs_frame(unsigned height)
+{
+    button_glyphs_set(pc_ui_button_icons() == PC_UI_ICONS_PLAYSTATION, button_glyphs_size(height, texture_pack_active()));
 }
 
 static void draw_stick(const char *id, float x, float y, float radius)
@@ -4902,6 +4911,7 @@ extern "C" void pc_ui_overlay(void *device, void *context, void *window_rtv, uns
         configured = true;
         pc_ui_apply_settings();
     }
+    button_glyphs_frame(height);
     ui_lock();
     bool toggled = g_toggle.exchange(false);
     pad_mark_poll();
@@ -5358,6 +5368,7 @@ int overlay_active(void *)
         configured = true;
         pc_ui_apply_settings();
     }
+    button_glyphs_frame(height);
     ui_lock();
     bool toggled = g_toggle.exchange(false);
     pad_mark_poll();
