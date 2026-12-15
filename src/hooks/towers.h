@@ -61,7 +61,9 @@ typedef struct TowersView {
  * that tower is replaced. The first floor's fight is asked for at once. 0 when the tower cannot be built (no
  * fighters or venues read from the dump). Signed in it first asks the account service for the run (up to about 8 s:
  * call it off the overlay's thread); without an answer the run starts offline. */
-int towers_start(int tower, int fighter, int skin);
+/* cp (ticket #330): with fighter 99, which created fighter climbs (kept for the whole run, also in its file); NULL or
+ * an empty key: the player's pick now. */
+int towers_start(int tower, int fighter, int skin, const TowerCreated *cp);
 /* Build 108, The Weekly (tower 3, towers_start with TOWER_WEEKLY): the account service's tower of the week. The
  * definition (GET /api/towers/weekly, towers_rules.h TowerWeekly) is fetched in the background; this copies the
  * last one into *out (its now: the service's clock now) and returns 1 when there is a Weekly. 0 (hidden) while the
@@ -74,7 +76,7 @@ int towers_weekly_status(void);         /* the last fetch: 200, 404 (off), 0 (no
  * on pad 0 (slot 0), player 2 on pad 1 (slot 1), against two CPUs a floor (slots 2 and 3, both ramped). Otherwise as
  * towers_start (signed in, the host's account holds the run; RECOMP_TOWERS_PARTNER_TOKEN, a second account's session,
  * puts player 2's account on it too). */
-int towers_start_team(int tower, int fighter, int skin, int fighter2, int skin2);
+int towers_start_team(int tower, int fighter, int skin, int fighter2, int skin2, const TowerCreated *cp, const TowerCreated *cp2);
 /* Resume the saved run of `tower` on its floor. 0 when there is none, or (an online Five Boroughs run) when it meets
  * community fighters this PC lacks that are still live (towers_start_error says so). Blocks for the service then: call
  * it off the overlay's thread. */

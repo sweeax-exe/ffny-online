@@ -746,6 +746,32 @@ int cp_local_record(uint8_t rec[CP_REC_LEN])
     return i >= 0;
 }
 
+int cp_local_key(int index, char *key, int size, uint32_t *crc)
+{
+    int ok;
+    local_lock();
+    if (index < 0) index = local_pick();
+    ok = index >= 0 && index < g_local_count;
+    if (ok && key && size > 0) snprintf(key, (size_t)size, "%s", g_local[index].key);
+    if (ok && crc) *crc = cp_record_crc(g_local[index].rec);
+    LeaveCriticalSection(&g_local_cs);
+    return ok;
+}
+
+int cp_local_kept(const char *key, uint32_t crc, uint8_t rec[CP_REC_LEN], int *index)
+{
+    int i, found = -1;
+    local_lock();
+    for (i = 0; key && *key && i < g_local_count && found < 0; i++)
+        if (!strcmp(g_local[i].key, key)) found = i;
+    for (i = 0; crc && i < g_local_count && found < 0; i++)
+        if (cp_record_crc(g_local[i].rec) == crc) found = i;
+    if (found >= 0 && rec) memcpy(rec, g_local[found].rec, CP_REC_LEN);
+    LeaveCriticalSection(&g_local_cs);
+    if (index) *index = found;
+    return found >= 0;
+}
+
 int cp_local_find(uint32_t crc, uint8_t rec[CP_REC_LEN], int *index)
 {
     int i, found = -1;

@@ -43,6 +43,9 @@ the exit code is 1 on any failure.
            lost, a new climb on floor 1, the community Team Tower; build 108: player 2 signs in on the local
            service's /auth/pair page with the code off the screen, the start records them, the sign-in card's pictures;
            both boards with both names; FFNY_SERVER_DIR: a server checkout with pair.go)
+    python tools/defjam-mcp/dj.py scenario towerscreated --fixture DIR [--out DIR]   (ticket #330: two created fighters in
+           the community Team Tower, picked on the screens: each pad keeps its own through a refight, save and quit,
+           resume; a fighter gone, an old run file, both the same one, Five Boroughs; DIR: a save with two of them)
     python tools/defjam-mcp/dj.py scenario towersteam-online [--variant climb|leave|desync|soak] [--rollback on]
            [--start-floor 30] [--floors N]   (build 111: towersonline with rollback on a lagged path and a high start
            floor; checksums compared on every floor on both copies, the AI ramp's numbers agree)
@@ -155,6 +158,11 @@ def cmd_scenario(a):
         r = scenarios.towers(timeout=a.timeout, extra_env=env, **common)
     elif a.kind == "towersteam":
         r = scenarios.towers_team(timeout=a.timeout, extra_env=env, out_dir=a.out, **common)
+    elif a.kind == "towerscreated":
+        if not a.fixture:
+            sys.exit("towerscreated needs --fixture: a save folder with two created fighters")
+        r = scenarios.towers_created(os.path.abspath(a.fixture), timeout=a.timeout, relay_port=a.relay_port, extra_env=env,
+                                     out_dir=a.out, **common)
     elif a.kind in ("towersonline", "towersteam-online"):
         # towersteam-online (build 111): the same runs, with --rollback on (the floors roll back on a lagged path) and
         # --start-floor N (the service starts the climb on floor N: the AI ramp's writes), knockouts at step 900
@@ -283,7 +291,7 @@ def main(argv=None):
     sc = sub.add_parser("scenario")
     sc.add_argument("kind", choices=["online", "offline", "boot", "gallery", "social", "roomchat",
                                               "crewbattle", "turf", "tset", "socialonline", "mute", "lobby97", "towers",
-                                              "towerrewards", "towersteam", "factionwar", "towersweekly", "towersonline",
+                                              "towerrewards", "towersteam", "towerscreated", "factionwar", "towersweekly", "towersonline",
                                               "towersteam-online", "overlayroom", "modeoffer"])
     sc.add_argument("--variant", default="climb", choices=["climb", "leave", "desync", "soak", "quit"],
                     help="towersonline: climb (public room, list join, resume, loss, new climb), leave (away and back, "

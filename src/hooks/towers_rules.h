@@ -47,6 +47,15 @@ extern "C" {
  * refill (percentage points of the full bar). Per tower, from [towers] health<N> / refill<N> in the settings. */
 enum { TOWER_HEALTH_FULL = 0, TOWER_HEALTH_CARRY = 1, TOWER_HEALTH_REFILL = 2 };
 
+/* Ticket #330: which created fighter (fighter 99) a climber is: the save it was made in (created_fighter.h's key
+ * "<folder>/<file>") and its record's CRC. key "" : not said (a run file from before this field): the player's one
+ * pick, whichever it is when the fight is set up. */
+#define TOWER_CP_KEY_SIZE   260
+typedef struct TowerCreated {
+    char key[TOWER_CP_KEY_SIZE];
+    uint32_t crc;
+} TowerCreated;
+
 /* One run. The order of opponents is fixed at the start (seed + roster), so a run resumed after the game closed
  * meets the same fighters on the same floors; the roster and venue lists are kept in the run for that, so packs
  * added or removed later do not change a run under way. */
@@ -80,6 +89,7 @@ typedef struct TowerRun {
     int twist;
     char week[12];
     long long week_end;
+    TowerCreated cp[2];         /* player 1's and player 2's created fighter (read only where their fighter is 99) */
 } TowerRun;
 
 /* What one floor's fight is set to (section 2.3 of the design): the CPU's game level and our own knobs past Hard. */

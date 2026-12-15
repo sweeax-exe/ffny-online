@@ -483,3 +483,18 @@ it off. No protocol or relay change.
 | `20261102-063909-online` | the same, no fast knockout (`--fast-ko 0 --bot 60`), long fights | **1510 checks, all equal** over 5 matches (stopped by the run's time limit) |
 | `20261102-071925-online` | created (AW5J3555) vs stock (22), copy 1 unpaced, KO 1200 | 3 of 3 in sync, 70 checks |
 | `20261102-071649-online` | stock vs stock, copy 1 unpaced, KO 1200 | 3 of 3 in sync, 60 checks |
+
+## 8. Created fighters in the offline towers (ticket #330)
+
+A tower climb stored a created climber only as fighter 99, and every offline slot of 99 took the player's one pick
+(`cp_local_record`). In the community Team Tower player 2's pick replaced player 1's, so both pads played the same
+fighter (reproduced: `[CREATED] slot 0 pad 0 plays` and `slot 1 pad 1 plays` with one name), and a climb resumed
+after another pick, the solo one too, went on with the new pick.
+
+Now a climb names each climber's save: `TowerRun.cp[2]` (`towers_rules.h`), the key `<folder>/<file>` and the
+record's CRC, in the run file as `cp1`/`cp1_crc` and `cp2`/`cp2_crc`. At each floor `arm_created` (`towers.c`) looks the
+fighter up (`cp_local_kept`: the save by its key, so a fighter changed in Story plays as it is now; else the same
+record in a save that moved) and hands the record to automatch with the request (`AutoMatch.cp`, `cp_rec`; never read
+online). A fighter whose save is gone is played by 55, and the climb's card says so. A run file without the fields
+plays the pick, as before. Player 2's pick stays in the climb: it is neither remembered nor sent to the relay.
+The service gets the same fields as before. Test: `dj.py scenario towerscreated --fixture DIR`.

@@ -164,6 +164,17 @@ int main(int argc, char **argv)
         printf("\n");
         return 0;
     }
+    if (argc > 3 && !strcmp(argv[1], "kept")) {      /* cp_local_kept(argv[2], argv[3] hex), then the entry's key */
+        uint8_t rec[CP_REC_LEN];
+        char name[CP_NAME_MAX + 1] = "", key[260] = "";
+        uint32_t crc = 0;
+        int index = -2, ok = cp_local_kept(argv[2], (uint32_t)strtoul(argv[3], NULL, 16), rec, &index);
+        if (ok) { cp_record_name(rec, name, sizeof(name)); cp_local_key(index, key, (int)sizeof(key), &crc); }
+        printf("kept|%d|%d|%s|%s|%08X\n", ok, index, name, key, crc);
+        ok = cp_local_key(-1, key, (int)sizeof(key), &crc);
+        printf("own|%d|%s|%08X|%d\n", ok, ok ? key : "", ok ? crc : 0, cp_local_key(99, key, (int)sizeof(key), &crc));
+        return 0;
+    }
     dump();
     if (argc > 2 && !strcmp(argv[1], "name")) {      /* online name argv[3] for entry argv[2] */
         printf("named|%d\n", cp_local_set_name(atoi(argv[2]), argc > 3 ? argv[3] : ""));
@@ -281,6 +292,25 @@ def test_picking_writes_the_setting(exe, save_area):
     assert rows['set'] == [['1']] and rows['setting'] == [['1A3F1B2E4ADD/CPTWO']]
     rows = run(exe, save_area, {'DEFJAM_DATA': str(save_area / 'data')}, 7)
     assert rows['set'] == [['0']] and 'setting' not in rows
+
+
+def test_a_kept_fighter_is_found_again(exe, save_area):
+    """Ticket #330 (cp_local_key, cp_local_kept): a climb keeps its created fighter whatever the pick is now."""
+    env = {'DEFJAM_DATA': str(save_area / 'data'), 'STUB_PICK_KEY': '4D4D4D4D4D4D/LATEST'}
+    crc = {e[1]: e[4] for e in run(exe, save_area, env)['entry']}
+    rows = run(exe, save_area, env, 'kept', '1A3F1B2E4ADD/CPTWO', crc['CPTWO'])
+    assert rows['kept'] == [['1', '1', 'CPTWO', '1A3F1B2E4ADD/CPTWO', crc['CPTWO']]]
+    assert rows['own'] == [['1', '4D4D4D4D4D4D/LATEST', crc['LATEST'], '0']]
+    assert 'setting' not in rows        # looking never picks
+    # changed in Story since: the save decides, not the old CRC
+    rows = run(exe, save_area, env, 'kept', '1A3F1B2E4ADD/CPTWO', '12345678')
+    assert rows['kept'][0][:3] == ['1', '1', 'CPTWO']
+    # the save moved to another folder: found by its record
+    rows = run(exe, save_area, env, 'kept', 'ELSEWHERE/CPTWO', crc['CPTWO'])
+    assert rows['kept'] == [['1', '1', 'CPTWO', '1A3F1B2E4ADD/CPTWO', crc['CPTWO']]]
+    # gone: neither; an empty key and no CRC name nobody
+    assert run(exe, save_area, env, 'kept', '9999/GONE', '12345678')['kept'][0][:2] == ['0', '-1']
+    assert run(exe, save_area, env, 'kept', '', '0')['kept'][0][:2] == ['0', '-1']
 
 
 def test_at_most_sixty_four_newest_kept(exe, tmp_path):

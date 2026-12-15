@@ -7,6 +7,8 @@
 #ifndef DEFJAM_AUTOMATCH_H
 #define DEFJAM_AUTOMATCH_H
 
+#include "created_fighter.h"
+
 #ifdef __cplusplus
 extern "C" {
 #endif
@@ -19,6 +21,10 @@ typedef struct AutoMatch {
     int fighter[4];     /* Battle-mode ID (src/hooks/online_data.h) */
     int pad[4];         /* controller port, -1 for the CPU */
     int skin[4];        /* build 85: the fighter's skin (fighter_skins.h): 0 its own look, 1.. a skin of it */
+    /* ticket #330, offline only (online START names the records): which created fighter a slot of fighter 99 plays.
+     * 0 the player's one pick (cp_local_record), 1 cp_rec, -1 none (its save is gone: the slot plays fighter 55) */
+    int cp[4];
+    uint8_t cp_rec[4][CP_REC_LEN];
 } AutoMatch;
 
 /* Ask for a match; it starts at the next quiet moment on the main menu. */

@@ -3415,7 +3415,7 @@ def overlay_room(timeout=150, relay_port=27900, lock_timeout=None, log=None, kee
 TOWERS_WATCH = ["[CRASH]", "[WATCHDOG]", "[TOWERS] window:", "decided at step", "[SOCIAL-UI] locker=", "[SOCIAL-UI] hub", "[TOWERS] run saved", " won (", " lost: the run",
                 "save and quit", "set up: slot levels", "[TOWERS] run start", "[TOWERS] run resumed",
                 "the game ends in floor 3", "[TOWERS] board (month)", "fight?format=text floor 3",
-                "test pad: r", "test pad: y", "test pad: x", "[TOWERS] board (week)", "page: the Weekly's card",
+                "test pad: r", "test pad: y", "test pad: x", "[TOWERS] board (week)", "page: the Weekly's card", "test pad: a", "test pad: u",
                 # build 108: the Team Tower's player 2 sign-in
                 "partner sign-in: code", "waiting for player 2's confirm", "player 2 confirmed"]
 
@@ -3553,14 +3553,15 @@ def _towers_overlay_pngs(folder, prefix, out_dir, shots, per_label=3):
             shots.append(_relpath(path))
 
 
-def _towers_phase(s, i, env, until, shots, shot_plan, timeout, hook=None):
+def _towers_phase(s, i, env, until, shots, shot_plan, timeout, hook=None, fixture=None):
     """One copy of the towers test: runs until the log has `until` (count, text) or the timeout; pictures by
     shot_plan: (log text, its nth time, seconds after, name), and the overlay's own pictures of each TOWERS screen.
-    hook(copy), when given, runs on every poll (build 108: player 2's phone claims the sign-in code)."""
+    hook(copy), when given, runs on every poll (build 108: player 2's phone claims the sign-in code). fixture: a save
+    fixture folder for the copy."""
     env = dict(env)
     env["RECOMP_OVERLAY_SHOT_DIR"] = os.path.join(s.dir, "overlay%d" % i)
     os.makedirs(env["RECOMP_OVERLAY_SHOT_DIR"], exist_ok=True)
-    c = s.launch(i, env=env, watch=TOWERS_WATCH)
+    c = s.launch(i, env=env, watch=TOWERS_WATCH, fixture=fixture)
     deadline = time.time() + timeout
     due = []
     done = set()
@@ -4037,6 +4038,137 @@ def towers_team(timeout=None, lock_timeout=None, log=None, keep_roots=False, ext
                     shutil.copy2(src, os.path.join(out_dir, os.path.basename(src)))
         result.update({"ok": not problems, "phases": phases, "problems": problems, "shots": shots})
     finally:
+        _finish(s, result, t0)
+    return result
+
+
+def _created_saves(fixture):
+    """The save fixture's created fighters, newest first as the game lists them: (key, name, folder of the save)."""
+    top = os.path.join(fixture, "save") if os.path.isdir(os.path.join(fixture, "save")) else fixture
+    out = []
+    for f in glob.glob(os.path.join(top, "UserData", "45410049", "*", "*")):
+        if os.path.getsize(f) != 0x5990:
+            continue
+        with open(f, "rb") as h:
+            profile = h.read()[0x80:]
+        if profile[0x4D8A] == 1:
+            folder = os.path.basename(os.path.dirname(f))
+            out.append((os.path.getmtime(f), "%s/%s" % (folder, os.path.basename(f)),
+                        profile[0xC:0x2C].split(b"\0")[0].decode("ascii", "replace"), folder))
+    return [x[1:] for x in sorted(out, key=lambda x: -x[0])], top
+
+
+def towers_created(fixture, timeout=None, relay_port=27900, lock_timeout=None, log=None, keep_roots=False, extra_env=None, out_dir=None):
+    """Created fighters in the offline towers (ticket #330): each player of the community Team Tower keeps the created
+    fighter they picked. fixture: a save folder with at least two created fighters (A the newest, B the next). Signed
+    out, on a local relay with -created (the grid shows created fighters only in the lobby of one), one copy after the other, the picks made on the screens themselves (RECOMP_TEST_OVERLAY_PAD):
+    1. Team Tower Community: player 1 picks A, player 2 picks B; floor 1 is fought again (as after a draw), floors 1
+       and 2 won, SAVE AND QUIT. Every fight: pad 0 plays A, pad 1 plays B; the player's own pick (the setting
+       online.created) is A, not B.
+    2. Resumed after a restart with the own pick set to B: still A and B on floor 3.
+    3. Resumed with B's save gone: pad 0 plays A, pad 1 the game's own fighter 55, no crash.
+    4. The run file as older builds wrote it (no created fighters in it): both pads play the own pick.
+    5. Both players pick A: both pads play A.
+    6. Five Boroughs alone with B; 7. resumed with the own pick set to A: still B."""
+    import shutil
+    t0 = time.time()
+    saves, top = _created_saves(fixture)
+    if len(saves) < 2:
+        raise ValueError("the fixture needs two created fighters, it has %d" % len(saves))
+    (key_a, a, _), (key_b, b, folder_b) = saves[0], saves[1]
+    s = copies.Session("towerscreated", lock_timeout=lock_timeout, log=log, keep_roots=keep_roots).open()
+    result = {"scenario": "towerscreated", "ok": False, "fighters": [a, b]}
+    shots, problems, phases = [], [], []
+    try:
+        h = harness()
+        run_file = os.path.join(s.dir, "towers-created.json")
+        ini = os.path.join(s.dir, "settings.ini")
+        without_b = os.path.join(s.dir, "save-without-b")
+        shutil.copytree(top, without_b, ignore=shutil.ignore_patterns(folder_b, "*.img"))
+        s.relay(relay_port, extra=["-created"])
+        team_pick = "d,d,d,d,d,d,r,r,],a,%sa,%sa,u,u,a"       # the team card, WITH COMMUNITY, player 1's card, player 2's, A
+
+        def phase(name, env, until, want, pick, plan=(), tail=None, save=fixture):
+            """want: the (pad, name) lines of [CREATED] each fight must show, in order."""
+            with open(ini, "w", encoding="utf-8") as f:
+                f.write("[launcher]\nskip = 1\n[online]\nfighter_tab = 2\ncreated = %s\n" % pick)
+            i = len(phases)
+            e = dict(VIRTUAL_PAD_ENV, RECOMP_INPUT_VIRTUAL_PADS="2", RECOMP_SCRIPT_ANCHOR=TITLE_ANCHOR,
+                     RECOMP_TOWERS_FILE=run_file, RECOMP_TOWERS_OFFLINE="1", RECOMP_SETTINGS=ini,
+                     RECOMP_OVERLAY_SHOT_MS="500", RECOMP_TEST_KO_STEP="900,0", RECOMP_TEST_TOWERS_P2_JOIN="1",
+                     RECOMP_PAD_SCRIPT=h.build_pad_script(["getscreeninfo(intmain/mainmenu=lt@0.5"],
+                                                          (tail or (lambda m: online_tail(m, 4, False)))(5)))
+            e.update(env)
+            e.update(extra_env or {})
+            c, ok = _towers_phase(s, i, e, until, shots, list(plan), timeout or 900, fixture=save)
+            text = logparse.read_text(c.log)
+            fights, floor = [], None
+            for line in text.splitlines():
+                m = re.search(r"\[TOWERS\] .* floor (\d+) of \d+: fighter ", line)
+                if m:
+                    floor = int(m.group(1))
+                    fights.append((floor, []))
+                m = re.search(r"\[CREATED\] slot (\d) pad (\d) plays (.+?) \(archetype", line)
+                if m and fights:
+                    fights[-1][1].append((int(m.group(2)), m.group(3)))
+            with open(ini, encoding="utf-8") as f:
+                after = (re.findall(r"(?m)^created *= *(.*)$", f.read()) or [""])[0].strip()
+            p = {"phase": name, "reached": ok, "fights": fights, "own_pick_after": after, "log": _relpath(c.log)}
+            phases.append(p)
+            if not ok:
+                problems.append("%s: not reached: %s" % (name, until[1]))
+            started = [x for x in fights if x[1]] if want else fights
+            if not started or any(x[1] != want for x in started):
+                problems.append("%s: the pads played %s, not %s" % (name, [x[1] for x in started], want))
+            problems.extend("%s: %s" % (name, f) for f in _faults(text))
+            return started, after, text
+
+        both = [(0, a), (1, b)]
+        page = {"RECOMP_TEST_OPEN_ONLINE": "towers", "RECOMP_NETPLAY": "lobby", "RECOMP_NETPLAY_NAME": "Copy 0",
+                "RECOMP_NETPLAY_SERVER": "eu", "RECOMP_NETPLAY_SERVER_EU": "127.0.0.1:%d" % relay_port}
+        f, after, _ = phase("team-pick", dict(page, RECOMP_TEST_OVERLAY_PAD=team_pick % ("", "r,"),
+                                              RECOMP_TEST_TOWERS_REPEAT="1", RECOMP_TEST_TOWERS_QUIT="2"),
+                            (1, "save and quit"), both, key_a,
+                            [("test pad: u", 1, 0.8, "c1-start-card"), ("set up: slot levels", 1, 10, "c1-fight-floor1"),
+                             ("set up: slot levels", 3, 10, "c1-fight-floor2")])
+        if [x[0] for x in f] != [1, 1, 2]:
+            problems.append("team-pick: floors %s, not 1, 1, 2" % [x[0] for x in f])
+        if after != key_a:
+            problems.append("team-pick: the player's own pick is %r after player 2 picked, not %r" % (after, key_a))
+        resume = {"RECOMP_TEST_TOWERS": "5,resume"}
+        f, after, _ = phase("team-resume", resume, (1, " won ("), both, key_b,
+                            [("set up: slot levels", 1, 10, "c2-fight-floor3")])
+        if [x[0] for x in f][:1] != [3]:
+            problems.append("team-resume: not floor 3 (%s)" % [x[0] for x in f])
+        if after != key_b:
+            problems.append("team-resume: the player's own pick changed to %r" % after)
+        phase("team-resume-gone", resume, (1, " won ("), [(0, a)], key_a,
+              [("set up: slot levels", 1, 10, "c3-fight-gone")], save=without_b)
+        with open(run_file, encoding="utf-8") as f:
+            data = json.load(f)
+        for r in data["runs"]:
+            for k in [k for k in r if k.startswith("cp")]:
+                del r[k]
+        with open(run_file, "w", encoding="utf-8", newline="\n") as f:
+            f.write(json.dumps(data, separators=(",", ":")) + "\n")
+        phase("team-resume-old-file", resume, (1, " won ("), [(0, b), (1, b)], key_b)
+        os.remove(run_file)
+        phase("team-same", dict(page, RECOMP_TEST_OVERLAY_PAD=team_pick % ("", "")), (1, " won ("), [(0, a), (1, a)], key_a,
+              [("set up: slot levels", 1, 10, "c5-fight-same")])
+        os.remove(run_file)
+        phase("solo-pick", dict(page, RECOMP_TEST_OVERLAY_PAD="d,d,d,d,d,d,r,a,r,a,u,u,a", RECOMP_TEST_TOWERS_QUIT="1"),
+              (1, "save and quit"), [(0, b)], key_a, tail=towers_tail)
+        phase("solo-resume", {"RECOMP_TEST_TOWERS": "2,resume"}, (1, " won ("), [(0, b)], key_a,
+              [("set up: slot levels", 1, 10, "c7-fight-solo")], tail=towers_tail)
+        if out_dir:
+            os.makedirs(out_dir, exist_ok=True)
+            for sh in shots:
+                src = sh if os.path.isabs(sh) else os.path.join(machine.REPO, sh)
+                if os.path.isfile(src):
+                    shutil.copy2(src, os.path.join(out_dir, os.path.basename(src)))
+        result["ok"] = not problems
+    finally:
+        result.update({"phases": phases, "problems": problems, "shots": shots})
         _finish(s, result, t0)
     return result
 

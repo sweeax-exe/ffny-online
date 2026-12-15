@@ -95,6 +95,7 @@ static int g_results_left;                  /* ... and answered (their Game.Quit
 static ULONGLONG g_rewards_at;              /* the rewards screen opened then (0: not just now) */
 
 /* the file */
+#define TOWER_FILE_TEXT (TOWER_COUNT * (TOWER_MAX_ROSTER * 8 + 2048 + 2 * 3 * TOWER_CP_KEY_SIZE) + 256)
 static TowerRun g_saved[TOWER_COUNT];
 static int g_have[TOWER_COUNT], g_best[TOWER_COUNT], g_loaded;
 static int g_resolved_tower, g_resolved_floor;  /* a fight left open at the last close, ended at this start */
@@ -234,7 +235,7 @@ static void file_load(void)
 {
     char path[1024], old[1024];
     FILE *f;
-    static char text[TOWER_COUNT * (TOWER_MAX_ROSTER * 8 + 2048) + 256];
+    static char text[TOWER_FILE_TEXT];
     size_t n;
     int moved = 0, t;
     if (g_loaded) return;
@@ -292,7 +293,7 @@ int towers_resolved_take(int *tower, int *floor)
 static void file_store(void)
 {
     char path[1024], tmp[1100];
-    static char text[TOWER_COUNT * (TOWER_MAX_ROSTER * 8 + 2048) + 256];
+    static char text[TOWER_FILE_TEXT];
     const TowerRun *runs[TOWER_COUNT];
     FILE *f;
     int t, n;
@@ -918,6 +919,24 @@ static int test_repeat(int beaten)
     return 1;
 }
 
+/* Ticket #330: the created fighter climber `who` (0, 1) of the run plays, into the request's slot: the one the climb
+ * was started with, as its save holds it now (changed in Story since, put aside, moved: found by cp_local_kept). Not
+ * said (a run file from before the field): the player's one pick, as then. Gone from this PC: fighter 55 plays. */
+static void arm_created(AutoMatch *am, int slot, int who)
+{
+    TowerCreated *cp = &g_run.cp[who];
+    int index;
+    if (am->fighter[slot] != TOWER_CREATED_FIGHTER || !cp->key[0]) return;
+    if (!cp_local_kept(cp->key, cp->crc, am->cp_rec[slot], &index)) {
+        am->cp[slot] = -1;
+        fprintf(stderr, "[TOWERS] player %d's created fighter (%s, record %08X) is not on this PC any more: fighter 55 plays\n",
+                who + 1, cp->key, cp->crc);
+        return;
+    }
+    am->cp[slot] = 1;
+    cp_local_key(index, cp->key, (int)sizeof cp->key, &cp->crc);     /* as it is now, for the run file's next save */
+}
+
 /* The floor's fight: skip floors whose fighter this PC cannot set up, then ask automatch for it. */
 static int arm_fight(void)
 {
@@ -950,7 +969,9 @@ static int arm_fight(void)
         am.skin[1] = g_run.skin2;
         am.fighter[2] = opp;
         am.fighter[3] = towers_opponent2(&g_run, g_run.floor);
+        arm_created(&am, 1, 1);
     }
+    arm_created(&am, 0, 0);
     towers_run_floor_rules(&g_run, g_run.floor, &g_rules);     /* build 108: the Weekly's twist too */
     g_match_seen = g_decided = g_draw = 0;
     g_winner = -1;
@@ -984,18 +1005,18 @@ static uint32_t new_seed(void)
     return towers_next32(&s);
 }
 
-static int start_run(int tower, int fighter, int skin, int fighter2, int skin2);
+static int start_run(int tower, int fighter, int skin, int fighter2, int skin2, const TowerCreated *cp, const TowerCreated *cp2);
 
 static int start_weekly(int fighter, int skin);
 
-int towers_start(int tower, int fighter, int skin)
+int towers_start(int tower, int fighter, int skin, const TowerCreated *cp)
 {
     if (tower == TOWER_WEEKLY) return start_weekly(fighter, skin);
     if (tower != TOWER_UPTOWN && tower != TOWER_FIVE_BOROUGHS) return 0;
-    return start_run(tower, fighter, skin, -1, 0);
+    return start_run(tower, fighter, skin, -1, 0, cp, NULL);
 }
 
-int towers_start_team(int tower, int fighter, int skin, int fighter2, int skin2)
+int towers_start_team(int tower, int fighter, int skin, int fighter2, int skin2, const TowerCreated *cp, const TowerCreated *cp2)
 {
     if (!TOWER_IS_TEAM(tower) || fighter2 < 0) return 0;
     if (!towers_climber_ok(tower, fighter2, ONLINE_NEW_FIGHTER(fighter2))) {
@@ -1003,10 +1024,22 @@ int towers_start_team(int tower, int fighter, int skin, int fighter2, int skin2)
         fprintf(stderr, "[TOWERS] %s: player 2's fighter %d is not a standard fighter: no new climb\n", towers_name(tower), fighter2);
         return 0;
     }
-    return start_run(tower, fighter, skin, fighter2, skin2);
+    return start_run(tower, fighter, skin, fighter2, skin2, cp, cp2);
 }
 
-static int start_run(int tower, int fighter, int skin, int fighter2, int skin2)
+/* Ticket #330: the new run's climber `who` is a created fighter: the one named, else the player's pick now. */
+static void keep_created(int who, int fighter, const TowerCreated *cp)
+{
+    TowerCreated *own = &g_run.cp[who];
+    memset(own, 0, sizeof *own);
+    if (fighter != TOWER_CREATED_FIGHTER) return;
+    if (cp && cp->key[0]) *own = *cp;
+    else cp_local_key(-1, own->key, (int)sizeof own->key, &own->crc);
+    fprintf(stderr, "[TOWERS] player %d climbs with the created fighter %s (record %08X)\n", who + 1,
+            own->key[0] ? own->key : "(none on this PC)", own->crc);
+}
+
+static int start_run(int tower, int fighter, int skin, int fighter2, int skin2, const TowerCreated *cp, const TowerCreated *cp2)
 {
     static int pool[TOWER_MAX_ROSTER];
     int venues[TOWER_MAX_VENUES], n, vn, ok, board = 0, online, team = TOWER_IS_TEAM(tower);
@@ -1041,6 +1074,8 @@ static int start_run(int tower, int fighter, int skin, int fighter2, int skin2)
         return 0;
     }
     g_run.started = (long long)time(NULL);
+    keep_created(0, fighter, cp);
+    if (team) keep_created(1, fighter2, cp2);
     if (online) {
         snprintf(g_run.run_id, sizeof g_run.run_id, "%s", run);
         g_run.board = board;
@@ -1838,7 +1873,7 @@ static DWORD WINAPI test_pair_then_start(LPVOID arg)
     }
     fprintf(stderr, "[TOWERS] test: partner sign-in %s (%s)\n", pv.state == PARTNER_SIGNED ? "done" : "not done",
             pv.state == PARTNER_SIGNED ? pv.name : pv.why);
-    if (!towers_start_team(a[0], a[1], a[2], a[3], a[4])) fprintf(stderr, "[TOWERS] test: the team run did not start\n");
+    if (!towers_start_team(a[0], a[1], a[2], a[3], a[4], NULL, NULL)) fprintf(stderr, "[TOWERS] test: the team run did not start\n");
     return 0;
 }
 
@@ -1866,10 +1901,10 @@ static void test_start(void)
             if (h) CloseHandle(h);
             return;
         }
-        if (!towers_start_team(tower, f1, s1, f2, s2)) fprintf(stderr, "[TOWERS] test: the team run did not start\n");
+        if (!towers_start_team(tower, f1, s1, f2, s2, NULL, NULL)) fprintf(stderr, "[TOWERS] test: the team run did not start\n");
         return;
     }
-    if (!towers_start(tower, fighter, skin)) fprintf(stderr, "[TOWERS] test: the run did not start\n");
+    if (!towers_start(tower, fighter, skin, NULL)) fprintf(stderr, "[TOWERS] test: the run did not start\n");
 }
 
 unsigned int defjam_menu_call(const char *text);    /* automatch.c */

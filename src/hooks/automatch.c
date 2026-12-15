@@ -273,10 +273,14 @@ static void run_sequence(void)
     for (i = 0; i < m->count; i++) {
         int fighter = m->fighter[i];
         if (fighter == CP_FIGHTER_ID) {
-            /* a created fighter: the record START named (online), or this player's own; every PC
-             * of the match writes the same checked record. Without one the slot plays Doc. */
+            /* a created fighter: the record START named (online), or this player's own: the one the request
+             * brings for the slot (a tower), else the pick; every PC of the match writes the same checked
+             * record. Without one the slot plays Doc. */
             uint8_t rec[CP_REC_LEN];
-            int have = netplay_active() ? netplay_created_record(i, rec) : cp_local_record(rec);
+            int have;
+            if (netplay_active()) have = netplay_created_record(i, rec);
+            else if (!m->cp[i]) have = cp_local_record(rec);
+            else if ((have = m->cp[i] > 0) != 0) memcpy(rec, m->cp_rec[i], CP_REC_LEN);
             fighter = have && m->pad[i] >= 0 ? created_fighter_inject(i, m->pad[i], rec) : -1;
             if (fighter < 0) fighter = 55;
         } else {
