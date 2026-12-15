@@ -40,6 +40,9 @@ int content_update_restarted(void) { return 0; }    /* src/hooks/content_update.
 /* src/hooks/save_unlock_live.cpp (build 98): the current profile's items; this fixture has no profile. */
 int saves_unlock_profile_slot(uint8_t *slot, uint32_t size, const uint32_t items[6], const uint32_t states[6])
 { (void)slot; (void)size; (void)items; (void)states; return 0; }
+int saves_repair_profile_hair(uint8_t *slot, uint32_t size, const uint32_t items[6], const uint32_t states[6],
+                              uint32_t worn)
+{ (void)slot; (void)size; (void)items; (void)states; (void)worn; return 0; }
 /* FFNY Online: dev_unlock.c asks whether a session is open (src/patches/online_guard.h). */
 #include "hooks/netplay.h"
 int netplay_active(void) { return 0; }

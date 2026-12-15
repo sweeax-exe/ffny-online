@@ -33,6 +33,7 @@ struct UnlockLayout
     // shops' "N / M UNLOCKED" lines read per-profile counters of rows, not the states (below).
     uint32_t rows[6] = {};
     uint32_t clothing_type_rows[16] = {};
+    uint32_t hair_table = 0;                        // table index of the hair styles (their IDs, as below)
     uint32_t character_table = 0, characters = 0;   // table index (an id is table << 24 | row) and rows
     uint32_t venue_table = 0, venues = 0;
     // What each Blazin move costs to learn in the gym, in development points (the row's "Cost"), by item.
@@ -46,9 +47,11 @@ struct UnlockCounts
     int items[6] = {};          // items that were locked and are now unlocked, per kind
     int fighters = 0, venues = 0, songs = 0;
     bool cash = false;          // the cash was raised to $999,999
+    int hair_back = 0;          // hair styles an earlier Own everything had made Owned, Unlocked again
     uint32_t dev_points = 0;    // the development points it now has, when they were raised (else 0)
 };
 constexpr uint32_t kUnlockCash = 999999;
+constexpr uint32_t kWornItems = 0x5564;     // the record of worn item IDs (38 dwords) in a profile
 // Development points (profile +0x28) pay for the gym's training: a point of one of the five trained stats
 // (profile +0xFC.., Upper, Lower, Speed, Toughness, Health) costs kGymCost[stat / 5] (the game's table at
 // 0x002DBB70, read by the gym purchase sub_0004EB60), and the gym stops at kGymStatCap. So 0 -> 50 is
@@ -65,8 +68,11 @@ uint32_t training_cost(const uint32_t stats[5]);
 constexpr uint32_t kStylePrice = 2500;
 // The edits on the file bytes, unsigned (resign() after). False with *error when the file is not one
 // they know (nothing is changed then). `cash` also tops up the development points (training_cost).
-// `own` = Own everything: hair, tattoos, jewellery and clothing become Owned (state 3, the closet) instead of
+// `own` = Own everything: tattoos, jewellery and clothing become Owned (state 3, the closet) instead of
 // buyable, and the Blazin moves and fighting styles are left exactly as they are (no gym points for them).
+// Hair styles become Unlocked in both: the Story barber lists only Unlocked ones, and the game owns only the
+// hair the fighter wears. Both choices also put a profile right that Own everything made before build 116
+// (every hair style Owned, so an empty barber): repair_profile_slot.
 bool unlock_profile_bytes(Bytes &profile, const UnlockLayout &layout, bool cash, UnlockCounts &counts,
                           std::string *error, bool own = false);
 // The same item edit (no cash, no development points) on a profile slot as the game holds it in memory, for
@@ -75,6 +81,11 @@ bool unlock_profile_bytes(Bytes &profile, const UnlockLayout &layout, bool cash,
 // containers hold them. Refused, with nothing changed, unless they are exactly what the layout gives.
 bool unlock_profile_slot(uint8_t *slot, size_t size, const uint32_t items[6], const uint32_t states[6],
                          const UnlockLayout &layout, UnlockCounts &counts, std::string *error);
+// The repair alone, on the slot in memory: when the profile owns more hair styles than a fighter can wear (two:
+// head and facial hair), every owned one that is not worn becomes Unlocked; nothing else changes. `worn` is the
+// slot offset of the worn items' record. The hair styles put back, 0 for a healthy profile, -1 when refused.
+int repair_profile_slot(uint8_t *slot, size_t size, const uint32_t items[6], const uint32_t states[6], uint32_t worn,
+                        const UnlockLayout &layout, std::string *error);
 bool unlock_options_bytes(Bytes &options, const UnlockLayout &layout, UnlockCounts &counts, std::string *error);
 
 struct UnlockResult
@@ -93,3 +104,6 @@ UnlockResult unlock_everything(const fs::path &save_dir, const fs::path &backups
 // For the game (src/patches/dev_unlock.c): unlock_profile_slot with the layout of the game's database
 // (pcsaves::game_database, read once). The items it unlocked, or -1 when refused (logged once).
 extern "C" int saves_unlock_profile_slot(uint8_t *slot, uint32_t size, const uint32_t items[6], const uint32_t states[6]);
+// The same for repair_profile_slot: the hair styles put back, 0 when there was nothing to repair, -1 when refused.
+extern "C" int saves_repair_profile_hair(uint8_t *slot, uint32_t size, const uint32_t items[6], const uint32_t states[6],
+                                         uint32_t worn);

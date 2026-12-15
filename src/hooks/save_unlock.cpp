@@ -38,6 +38,10 @@ constexpr size_t kStyles = 0x140;           // three bytes: the first style, the
 constexpr size_t kRowCounter[6] = {0xA8, 0xAA, 0xAE, 0xAC, 0xB0, 0};
 constexpr size_t kClothingTypeCounters = 0xB8;
 constexpr size_t kProfileEnd = 0x5910;      // the file holds the profile up to here
+// The hair the fighter wears: entries 0x14 (head) and 0x15 (facial) of the record of 38 worn item IDs at
+// +0x5564 (the pointer at +0x5910); an ID is table << 24 | row, 0xFFFFFFFF none.
+constexpr size_t kHairWorn = kWornItems + 4 * 0x14;
+constexpr int kHairWornSlots = 2;
 
 // ---- the Options file (the global record): record offset g is at file g + 0x3C ----
 constexpr size_t kOptionsFile = 0x151C, kOptionsAt = 0x3C;
@@ -188,6 +192,7 @@ bool unlock_layout(const Bytes &sod, UnlockLayout &out, std::string *error)
         if (!s.rows(order[k], index, rows)) return fail("the game's database has no item table it needs");
         uint32_t n = (uint32_t)rows.size();
         out.rows[k] = n;
+        if (order[k] == kHairStyle) out.hair_table = index;
         if (order[k] == kClothing || order[k] == kJewelry) {
             uint32_t word, len, type_word = 0, type;
             if (!s.field(order[k], order[k] == kClothing ? kClothingColours : kJewelryVariants, word) ||
@@ -239,8 +244,9 @@ namespace
 // The item part of Unlock all on a profile's bytes (offsets from the profile start, as kItemStates): every item
 // state's Unlocked bit set, the shops' row counters raised to the totals. Never lowers anything, so running it
 // again changes nothing. `moves_cost` gets what the Blazin moves it did not own cost at the gym.
-// `own` (Own everything): hair styles, tattoos, jewellery and clothing go straight to Owned (state 3, what a
-// bought item has: Unlocked 1 | the purchase's 2) and the Blazin moves and fighting styles are not touched.
+// `own` (Own everything): tattoos, jewellery and clothing go straight to Owned (state 3, what a bought item has:
+// Unlocked 1 | the purchase's 2) and the Blazin moves and fighting styles are not touched. Hair styles only get
+// Unlocked, as in the other choice: the barber lists nothing else, and the game owns only the hair worn.
 void unlock_items(uint8_t *s, const UnlockLayout &layout, UnlockCounts &counts, uint32_t &moves_cost, bool own = false)
 {
     size_t at = kItemStates;
@@ -252,7 +258,7 @@ void unlock_items(uint8_t *s, const UnlockLayout &layout, UnlockCounts &counts, 
         for (uint32_t i = 0; i < n; i++) {
             uint8_t &byte = s[at + i / 4];
             int shift = (int)(i % 4) * 2;
-            if (own) {
+            if (own && k != 0) {
                 if (((byte >> shift) & 3) < 2) counts.items[k]++;
                 if (((byte >> shift) & 3) < 2) byte |= (uint8_t)(3u << shift);      // owned (2 or 3) stays as it is
                 continue;
@@ -278,8 +284,37 @@ void unlock_items(uint8_t *s, const UnlockLayout &layout, UnlockCounts &counts, 
 }
 } // namespace
 
-bool unlock_profile_slot(uint8_t *slot, size_t size, const uint32_t items[6], const uint32_t states[6],
-                         const UnlockLayout &layout, UnlockCounts &counts, std::string *error)
+namespace
+{
+// The hair styles an earlier Own everything left Owned (repair_profile_slot) back to Unlocked, the worn ones
+// excepted. How many; 0 for a profile that owns no more than it can wear, or whose worn hair is no hair ID.
+int repair_hair(uint8_t *s, const UnlockLayout &layout)
+{
+    uint8_t *states = s + kItemStates;
+    auto state = [&](uint32_t i) { return (states[i / 4] >> (i % 4 * 2)) & 3; };
+    uint32_t worn[kHairWornSlots];
+    for (int w = 0; w < kHairWornSlots; w++) {
+        const uint8_t *o = s + kHairWorn + 4 * w;
+        worn[w] = o[0] | o[1] << 8 | o[2] << 16 | (uint32_t)o[3] << 24;
+        // 0: a purchase confirmed on the empty list wrote it (no item ID), so it counts as none
+        if (worn[w] != 0xFFFFFFFFu && worn[w] && worn[w] >> 24 != layout.hair_table) return 0;
+    }
+    int owned = 0, back = 0;
+    for (uint32_t i = 0; i < layout.items[0]; i++) owned += state(i) >= 2;
+    if (owned <= kHairWornSlots) return 0;
+    for (uint32_t i = 0; i < layout.items[0]; i++) {
+        uint32_t id = layout.hair_table << 24 | i;
+        if (state(i) < 2 || id == worn[0] || id == worn[1]) continue;
+        int shift = (int)(i % 4) * 2;
+        states[i / 4] = (uint8_t)((states[i / 4] & ~(3u << shift)) | 1u << shift);
+        back++;
+    }
+    return back;
+}
+
+// The slot the game holds in memory is laid out as the database says (unlock_profile_slot, repair_profile_slot).
+bool slot_matches(const uint8_t *slot, size_t size, const uint32_t items[6], const uint32_t states[6],
+                  const UnlockLayout &layout, std::string *error)
 {
     auto fail = [&](const char *why) { if (error) *error = why; return false; };
     if (!slot || size < kProfileEnd) return fail("the profile slot is too small");
@@ -290,6 +325,25 @@ bool unlock_profile_slot(uint8_t *slot, size_t size, const uint32_t items[6], co
         at += layout.items[k] / 4 + 1;
     }
     if (at > kProfileEnd) return fail("the items do not fit a profile");
+    return true;
+}
+} // namespace
+
+int repair_profile_slot(uint8_t *slot, size_t size, const uint32_t items[6], const uint32_t states[6], uint32_t worn,
+                        const UnlockLayout &layout, std::string *error)
+{
+    if (!slot_matches(slot, size, items, states, layout, error)) return -1;
+    if (worn != kWornItems) {
+        if (error) *error = "the game keeps the worn items elsewhere";
+        return -1;
+    }
+    return repair_hair(slot, layout);
+}
+
+bool unlock_profile_slot(uint8_t *slot, size_t size, const uint32_t items[6], const uint32_t states[6],
+                         const UnlockLayout &layout, UnlockCounts &counts, std::string *error)
+{
+    if (!slot_matches(slot, size, items, states, layout, error)) return false;
     uint32_t moves_cost;
     unlock_items(slot, layout, counts, moves_cost);
     counts.cash = false;
@@ -305,6 +359,7 @@ bool unlock_profile_bytes(Bytes &b, const UnlockLayout &layout, bool cash, Unloc
         return false;
     }
     uint32_t moves_cost;                // the Blazin moves it does not own (state below 2), at the gym's prices
+    counts.hair_back = repair_hair(b.data() + kProfileAt, layout);
     unlock_items(b.data() + kProfileAt, layout, counts, moves_cost, own);
     counts.cash = false;
     if (cash && rd(b, kProfileAt + kCash) < kUnlockCash) {
@@ -392,14 +447,15 @@ UnlockResult unlock_everything(const fs::path &save_dir, const fs::path &backups
     int items = 0;
     for (int n : r.counts.items) items += n;
     r.ok = true;
-    r.message = profile.name + (own ? ": everything is owned (" : ": everything is unlocked (") + plural(items, "item", "items") + ", " +
+    r.message = profile.name + (own ? ": everything is owned, the hair styles are at the barber (" : ": everything is unlocked (") + plural(items, "item", "items") + ", " +
                 plural(r.counts.fighters, "fighter", "fighters") + ", " + plural(r.counts.venues, "venue", "venues") +
                 ", " + plural(r.counts.songs, "song", "songs") + (r.counts.cash ? ", $999,999" : "") +
-                (r.counts.dev_points ? ", " + thousands(r.counts.dev_points) + " development points" : "") + " new).";
-    fprintf(stderr, "[SAVES] unlock %s: items %d/%d/%d/%d/%d/%d, fighters %d, venues %d, songs %d, cash %d, dev points %u, backup %s\n",
+                (r.counts.dev_points ? ", " + thousands(r.counts.dev_points) + " development points" : "") + " new" +
+                (r.counts.hair_back ? "; " + plural(r.counts.hair_back, "hair style", "hair styles") + " back at the barber" : "") + ").";
+    fprintf(stderr, "[SAVES] unlock %s: items %d/%d/%d/%d/%d/%d, fighters %d, venues %d, songs %d, cash %d, dev points %u, hair back %d, backup %s\n",
             profile.folder.c_str(), r.counts.items[0], r.counts.items[1], r.counts.items[2], r.counts.items[3],
             r.counts.items[4], r.counts.items[5], r.counts.fighters, r.counts.venues, r.counts.songs, (int)r.counts.cash,
-            r.counts.dev_points, r.backup.c_str());
+            r.counts.dev_points, r.counts.hair_back, r.backup.c_str());
     fflush(stderr);
     return r;
 }

@@ -248,8 +248,20 @@ moves and fighting styles are **per profile**.
   shop showed was state 1, so a bought item is `1 | 2 = 3`. The developers' unlock `sub_00016040` with flag 4
   writes 3 as well. 2 also reads as Owned (`sub_00017260` masks the bits, `sub_00048810` maps 2 and 3 to the
   same string), but 3 is what a play-through leaves, so the launcher's **Own everything** writes 3 to every
-  hair style, tattoo, jewellery and clothing item that is below 2 (a 2 or 3 is kept), raises the same row
+  tattoo, jewellery and clothing item that is below 2 (a 2 or 3 is kept), raises the same row
   counters as Make items buyable, and does not touch the Blazin or fighting-style states or counters.
+- **Hair is owned only while worn** (2026-12-15, ticket #320). The barber's movie (`story/barber`) keeps only the
+  items whose state reads `Unlocked`, and a select on an empty list is not handled: it offers a blank item, and YES
+  calls `Shops.PurchaseItem()` without an ID, which stores the ID 0 as the facial hair. A purchase (`sub_0004D150`)
+  clears bit 2 of the hair worn so far (vtable `+0x20`), sets it on the new one (`+0x1C`) and stores its ID
+  (`0x0E000000 | row`) among the worn items: the record of 38 dwords at `S+0x5564` (pointer at `S+0x5910`), entry
+  `0x14` head hair (`+0x50`), `0x15` facial hair (`+0x54`), `0xFFFFFFFF` none. So a fighter owns at most two hair
+  styles, and the developers' unlock leaves hair at 1. Own everything wrote 3 to all 93 until build 115, which
+  emptied the barber; since build 116 it writes Unlocked (1) to hair, like Make items buyable. Damaged profiles are
+  repaired: when more than two hair styles are owned and the two worn entries hold hair IDs (or none, or that 0), every owned
+  one that is not worn becomes 1. The launcher does it on either choice (`repair_hair`), the game on the current
+  slot in memory when the barber calls `Shops.ChooseShopList(3)` (`src/patches/dev_unlock.c`, offline only, no
+  switch, after the slot checks below): `[UNLOCK] profile <i>: <n> hair styles back at the barber`.
 - **Row counters.** Beside the states the slot keeps how many rows of each kind are unlocked: words at
   `S+0xA8` (hair), `S+0xAA` (tattoos), `S+0xAC` (clothing), `S+0xAE` (jewellery), `S+0xB0` (Blazin moves;
   `S+0xB2` looks like the owned Blazins) and sixteen dwords from `S+0xB8`, one per clothing type (the row's
