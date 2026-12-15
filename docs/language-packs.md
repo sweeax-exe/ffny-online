@@ -206,6 +206,7 @@ poster in `mainMenu.xsh` then become part of its deltas). When `apt-patch.py`'s 
 pack is remade. Patch version 5 also changes `battle/chooseF2.apt`, `chooseF3.apt` and `chooseF4.apt` (the
 community fighters' pictures in the select grid): while a pack made from an older override is on, a
 community fighter's cell shows the create-player picture (nothing else changes) until the pack is remade.
+Version 7 changes the same three movies: with an older pack only one slot can use the MORE cell.
 
 ## Format
 

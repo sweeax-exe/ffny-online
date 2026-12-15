@@ -34,19 +34,31 @@ in a run or checked in code, **[U]** open.
   (picked this session first, then by ID) and a **MORE** cell (ID 999999) that opens the **community window**
   (`community_ui.inc`: 12 per page, d-pad, LB/RB pages, A takes, B keeps the default) for the slot that picked it.
   Each cell is unlocked (`LOCK=1`), one outfit, its template's string with its own bars.
-* **Grid pictures by URL** (`scripts/apt-patch.py` version 6): an ID of 1000+ is past `thumbAll`'s 300 frames, so
+* **Grid pictures by URL** (`scripts/apt-patch.py` version 6; version 7 adds the MORE check): an ID of 1000+ is past `thumbAll`'s 300 frames, so
   `gotoAndStop` did nothing and the cell kept feID 0's picture [V]. The patch copies the screens' main frame action
   with a call after each of the grid's three `gotoAndStop`s (redraw, deselect: `off`; select: on) to its own
   `nfCommunityThumb(clip, id, suffix)`, which for such an ID empties the cell (frame 279) and loads
-  `thumbs/thumb<ID>[off].swf` by URL. chooseF2/3/4 verified on the dump (308 bytes inserted each).
+  `thumbs/thumb<ID>[off].swf` by URL. chooseF2/3/4 verified on the dump (332 bytes inserted each).
 * **Offline only**: while `ffny_online_locked()` a logical ID is refused (the slot plays the fighter's template,
   logged) and nothing is redirected. The relay never sends an ID above 255, the hub picker lists no logical fighter.
 
 ## Limits found
 
-* The select screen's own rule "one player per character" (`showCharTaken` compares `getID()`) also holds for
-  shelf cells: a mirror match cannot be picked on the select screen, as for stock fighters. Mirror works by
-  automatch (and later by room/rematch paths) [V].
+* The select screen's own rule "one player per character" (`iTakenBy`, set by the pick in `keyXHandler`) also holds
+  for place fighters and shelf cells, as for stock fighters. The **MORE** cell is exempt since apt-patch version 7
+  (ticket #265: the second slot's pick of MORE was refused, so two window fighters could not meet offline): every
+  slot opens its own window, and may take the fighter another slot or a shelf cell already has (a mirror: two
+  banks) [V].
+* A pick of MORE in a Team match hung on `chsTeam4`: it got the ID 999999, loaded `t_CT_999999` and takes no input
+  before every picture is there. `chooseF4` hands it the slot's bank (124 + slot) since patch version 7 [V]. The
+  last pick's window is still open when the game goes on to the next screen, so the front end's movie loader
+  (`sub_00181D20`) rests until the choice is made (`fighter_banks_window_holds`) [V].
+* `chooseF3` (1 vs 2) carries the same patch and is verified in the bytecode only: the battle menu has no way there.
+* After a window pick the slot's card on the select screen stays the MORE cell's (no picture, the bars of the
+  cell's template); the movie draws a card only when the cursor moves. Loading screen, HUD and summary are the
+  fighter's own [V].
+* Online the loading screen and the summary still show an empty card for an ID of 1000+: `fighter_banks_picture_file`
+  (the bound fighter's .big, not the placeholder's) is offline only.
 * A bank plays its fighter's template voice (the voice follows the coreID). An own voice would need a voice number
   per bank whose files come from the bound fighter (an archive-member redirect, phase 3B) [U]. Done in phase 3B:
   `unlimited-fighters-voices.md`.
@@ -54,6 +66,6 @@ in a run or checked in code, **[U]** open.
 
 ## Tests
 
-`tests/unit/test_unlimited_fighters.py` (composer, side file, C pure parts compiled natively, apt-patch v6);
+`tests/unit/test_unlimited_fighters.py` (composer, side file, C pure parts compiled natively, apt-patch v7);
 `scripts/unlimited-synth.py --count 120` for game runs (synthetic fighters from the stock templates with own model
 names). Run results: the branch's report.
