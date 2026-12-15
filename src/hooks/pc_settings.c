@@ -212,6 +212,9 @@ static RecompSetting g_display_settings[] = {
       "Use the rollback setting only when the server allowed rollback last time (off: the setting alone decides)." },
     { "online", "input_delay", RECOMP_SETTING_INT, 3, 1, 8, NULL, NULL, 0,
       "Steps (1/60 s each) between a press and its effect in an online fight. More hides more ping; the host's value is used." },
+    { "online", "time_sync", RECOMP_SETTING_BOOL, 1, 0, 0, NULL, "RECOMP_NETPLAY_TIME_SYNC", RECOMP_SETTING_RESTART,
+      "Rollback matches: the PC that runs ahead of the other one waits a frame now and then, so both correct equally "
+      "little. Off: no waiting. Only this PC." },
     { "online", "stick_class", RECOMP_SETTING_BOOL, 1, 0, 0, NULL, "RECOMP_ROLLBACK_STICK_CLASS", RECOMP_SETTING_RESTART,
       "Rollback matches: small stick movements of the other player that change nothing in the fight cause no correction. "
       "Off: every movement does. Only this PC." },

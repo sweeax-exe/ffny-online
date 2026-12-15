@@ -2861,6 +2861,12 @@ static struct {
     int gave;
 } g_conn;
 
+/* Build 117, the frame advantage (netplay_feel_rules.h): from each player's newest normal STEPS packet of this
+ * match, its newest entry and the newest of this PC's entries it held then. A resend packet (its last entry is an
+ * older one) does not count. Under g_cs. */
+static uint32_t g_sync_last[MAXP], g_sync_ack[MAXP], g_sync_match[MAXP];
+static NetSync g_sync;
+
 static int entry_known(int i, uint32_t t);
 
 /* Under g_cs: the step up to which this PC has every entry of player i for this match (steps up to the delay
@@ -3113,6 +3119,11 @@ static void store_steps(int from, const uint8_t *p, int len)
             for (j = 0; j < p[t + 1] && t + 2 + j * 5 + 5 <= len; j++) {
                 uint32_t h = get32(p + t + 3 + j * 5);
                 if (p[t + 2 + j * 5] != N.pos) continue;
+                if (g_sync_match[from] != match || (int32_t)(last - g_sync_last[from]) >= 0) {
+                    g_sync_match[from] = match;
+                    g_sync_last[from] = last;
+                    g_sync_ack[from] = h;
+                }
                 if (g_peer_ack_match[from] != match || g_peer_ack[from] != h) {
                     g_peer_ack[from] = h;
                     g_peer_ack_match[from] = match;
@@ -9492,6 +9503,8 @@ static void match_start_body(void)
     N.rb_on = N.rb_ref_due = N.resim = N.predicting = N.rb_fought = 0;
     N.rb_decided_step = 0;
     memset(N.used_tag, 0, sizeof(N.used_tag));
+    memset(g_sync_match, 0, sizeof(g_sync_match));
+    netsync_reset(&g_sync);
     memset(N.hash_tag, 0, sizeof(N.hash_tag));
     memset(N.snap, 0, sizeof(N.snap));
     LeaveCriticalSection(&g_cs);
@@ -11336,6 +11349,54 @@ static int feel_switch(const char *env, const char *key)
     return on;
 }
 
+/* Build 117: evens the PCs out (netplay_feel_rules.h, NetSync), once per step right after this step's own entry
+ * went out. The PC that is ahead of the player furthest behind lets a tick of its 60 Hz clock go by now and then
+ * (defjam_frame_clock_give_back): one picture stays up for another 1/60 s, the next step runs that much later, and
+ * nothing of a step changes. Only while this PC predicts in a running fight: not in lockstep (the waits keep those
+ * together), not from the decision on, not for a spectator. A player with a build before 109 says nothing about
+ * what it holds: then not at all. */
+extern void defjam_frame_clock_give_back(void);     /* src/recomp_manual.c */
+static void sync_step(void)
+{
+    static int on = -1;
+    double ahead = 0.0;
+    int i, have = 0;
+    if (on < 0) on = feel_switch("RECOMP_NETPLAY_TIME_SYNC", "time_sync");
+    {   /* tests: RECOMP_TEST_NET_STALL=<step>,<ms>[,<every>]: this copy stands still for that long at that step (and
+         * every so many steps again), a PC that loses time to the other one */
+        static int at = -1, ms, every;
+        if (at < 0) {
+            at = 0;
+            if (getenv("RECOMP_TEST_NET_STALL")) sscanf(getenv("RECOMP_TEST_NET_STALL"), "%d,%d,%d", &at, &ms, &every);
+        }
+        if (at > 0 && N.step >= (uint32_t)at && (N.step == (uint32_t)at || (every > 0 && (N.step - (uint32_t)at) % (uint32_t)every == 0)))
+            Sleep((DWORD)ms);
+    }
+    if (!N.predicting || N.resim || N.watching || N.rb_decided_step || MEM32(G_MATCH_PHASE) != 1u) {
+        netsync_reset(&g_sync);
+        return;
+    }
+    EnterCriticalSection(&g_cs);
+    for (i = 0; i < N.players && i < MAXP; i++) {
+        double a;
+        if (i == N.pos || (N.gone_mask >> i & 1) || g_sync_match[i] != N.match) continue;
+        a = netfeel_ahead(N.local_last, g_sync_last[i], g_sync_last[i], g_sync_ack[i]);
+        if (!have || a > ahead) ahead = a;
+        have = 1;
+    }
+    LeaveCriticalSection(&g_cs);
+    if (have) {
+        if (!N.rbm.ahead_n || ahead < N.rbm.ahead_min) N.rbm.ahead_min = ahead;
+        if (!N.rbm.ahead_n || ahead > N.rbm.ahead_max) N.rbm.ahead_max = ahead;
+        N.rbm.ahead_sum += ahead;
+        N.rbm.ahead_n++;
+    }
+    if (on && netsync_step(&g_sync, have, ahead)) {
+        N.rbm.given++;
+        defjam_frame_clock_give_back();
+    }
+}
+
 /* Build 117: sub_001DB1B0 is about to read the exact angle of this fighter's left stick (a throw let go; the only
  * place that does). A step that did so on a guess is wrong with any other angle. */
 void netplay_on_stick_angle(uint32_t actor)
@@ -11388,6 +11449,7 @@ static void pad_read_body(uint32_t actor)
         N.latest_local[28] = N.latest_local[29] = N.latest_local[30] = N.latest_local[31] = 0;
         LeaveCriticalSection(&g_cs);
         commit_local(N.step + (uint32_t)N.delay);      /* this step's poll: delay steps on, not one more */
+        sync_step();
     }
     s = N.step;
     N.read_step[slot] = s;
