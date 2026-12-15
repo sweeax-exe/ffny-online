@@ -466,6 +466,68 @@ static void print_summary(void)
     s_fighting = 0;
 }
 
+/* RECOMP_TEST_BOT_STICK=<percent> (build 117): the bot walks with the left stick instead of the D-pad, moving it the
+ * way a hand does, and presses carry the poll-edge word as a real pad's do. The stick goes to its direction and back
+ * to rest over a few polls, and held there it wanders (about 5 degrees and 4 % of the way, both slowly); in <percent> of
+ * the polls it reads another value than in the one before. A model, not a recording: no recorded pad is at hand. */
+static int stick_percent(void)
+{
+    static int v = -1;
+    if (v < 0) v = getenv("RECOMP_TEST_BOT_STICK") ? atoi(getenv("RECOMP_TEST_BOT_STICK")) : 0;
+    return v;
+}
+
+static double stick_noise(void)     /* about normal, deviation 1; its own draws, so nothing of the game's moves */
+{
+    static uint32_t x;
+    double sum = 0;
+    int i;
+    if (!x) x = mix(s_seed_extra ^ GetCurrentProcessId() ^ 0x51ED2705u) | 1u;
+    for (i = 0; i < 6; i++) { x ^= x << 13; x ^= x >> 17; x ^= x << 5; sum += (x & 0xFFFFu) / 65535.0; }
+    return (sum - 3.0) * 1.414;
+}
+
+static void stick_write(uint32_t base, int slot, uint32_t buttons)
+{
+    static struct { double x, y, turn, way, rx, ry, flick; int left; uint32_t last; float ox, oy; } st[SLOTS];
+    double tx = (buttons & 8u ? 1.0 : 0.0) - (buttons & 4u ? 1.0 : 0.0);
+    double ty = (buttons & 1u ? 1.0 : 0.0) - (buttons & 2u ? 1.0 : 0.0);
+    double len = sqrt(tx * tx + ty * ty), a, c, s;
+    uint32_t pressed = buttons & ~0xFu;
+    st[slot].turn = st[slot].turn * 0.95 + stick_noise() * 1.6;     /* degrees */
+    st[slot].way = st[slot].way * 0.95 + stick_noise() * 0.012;
+    if (len > 0) {
+        double w = 0.96 + st[slot].way;
+        a = st[slot].turn * 0.0174533; c = cos(a); s = sin(a);
+        if (w > 1.0) w = 1.0;
+        a = (tx * c - ty * s) / len * w;
+        ty = (tx * s + ty * c) / len * w;
+        tx = a;
+    }
+    st[slot].x += (tx - st[slot].x) * 0.45;
+    st[slot].y += (ty - st[slot].y) * 0.45;
+    if (len > 0 ? stick_noise() * 29.0 + 50.0 < stick_percent() || fabs(st[slot].x - st[slot].ox) > 0.05 ||
+                  fabs(st[slot].y - st[slot].oy) > 0.05 : 1) {
+        double dead = sqrt(st[slot].x * st[slot].x + st[slot].y * st[slot].y) < 0.15;     /* the host's dead zone */
+        st[slot].ox = dead ? 0.0f : (float)(floor(st[slot].x * 32767.0) / 32767.0);
+        st[slot].oy = dead ? 0.0f : (float)(floor(st[slot].y * 32767.0) / 32767.0);
+    }
+    /* the right stick: pushed some way for a quarter of a second now and then */
+    if (st[slot].left > 0) st[slot].left--;
+    else if (stick_noise() > 2.2) { st[slot].left = 15; st[slot].flick = stick_noise() * 3.0; }
+    st[slot].rx += ((st[slot].left ? sin(st[slot].flick) : 0.0) - st[slot].rx) * 0.45;
+    st[slot].ry += ((st[slot].left ? cos(st[slot].flick) : 0.0) - st[slot].ry) * 0.45;
+    if (st[slot].rx * st[slot].rx + st[slot].ry * st[slot].ry > 0.0225) {
+        MEMF(base + 16) = (float)(st[slot].rx * 0.98 + stick_noise() * 0.005);
+        MEMF(base + 20) = (float)(st[slot].ry * 0.98 + stick_noise() * 0.005);
+    }
+    MEM32(base) = pressed;
+    MEM32(base + 4) = pressed & ~st[slot].last;
+    MEMF(base + 8) = st[slot].ox;
+    MEMF(base + 12) = st[slot].oy;
+    st[slot].last = pressed;
+}
+
 /* sub_001BAA00's entry (through defjam_test_input): 1 when the bot wrote this fighter's pad. */
 int defjam_test_bot_input(uint32_t actor, int slot, long long step)
 {
@@ -491,6 +553,7 @@ int defjam_test_bot_input(uint32_t actor, int slot, long long step)
     MEM32(base) = buttons;
     MEM32(base + 4) = 0;
     MEM32(base + 8) = MEM32(base + 12) = MEM32(base + 16) = MEM32(base + 20) = 0;   /* sticks at rest */
+    if (stick_percent() > 0 && !netplay_rerunning()) stick_write(base, slot, buttons);
     MEM32(base + 24) = 0;
     MEM32(base + 28) = 0;       /* a fresh poll: netplay.c takes it as this PC's input */
     return 1;
