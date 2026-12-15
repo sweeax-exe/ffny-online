@@ -75,6 +75,13 @@ void created_fighter_reload(void);
  * entry, -1 none): 1 if there is one. The CRC covers version and payload (cp_record_sealed is
  * checked), so an equal CRC is the same record. Searches only a list already read: never reads files. */
 int cp_local_find(uint32_t crc, uint8_t rec[CP_REC_LEN], int *index);
+/* Ticket #330: a created fighter kept beyond the moment it was picked (a tower climb and its run file), which the one
+ * pick above cannot be: another player of this PC, or the same one later, picks another. cp_local_key: entry `index`'s
+ * save and record CRC (index -1: the player's pick), 0 without one. cp_local_kept: that fighter's record as its save
+ * holds it now: the entry whose save is `key`, else (the save was moved or renamed) the one whose CRC is `crc`; 1 with
+ * the record in rec and its entry in *index, 0 when this PC has neither. rec and index may be NULL. */
+int cp_local_key(int index, char *key, int size, uint32_t *crc);
+int cp_local_kept(const char *key, uint32_t crc, uint8_t rec[CP_REC_LEN], int *index);
 /* The remembered pick (setting online.created; "" none): read and written through
  * the settings file (pc_settings.c). */
 void cp_pick_setting_get(char *out, int size);

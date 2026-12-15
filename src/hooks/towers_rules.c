@@ -248,6 +248,21 @@ static int put_list(char *out, int n, int size, const char *key, const int *v, i
     return n;
 }
 
+/* "cp1":"<save key>","cp1_crc":N, for a created climber. The key's bytes other than letters, digits, '/', '.', '_'
+ * and '-' are written %XX, so no name of a save can break the file. */
+static int put_created(char *out, int n, int size, int who, int fighter, const TowerCreated *cp)
+{
+    const unsigned char *p = (const unsigned char *)cp->key;
+    if (fighter != TOWER_CREATED_FIGHTER || !*p) return n;
+    PUT("\"cp%d\":\"", who);
+    for (; *p; p++) {
+        if ((*p >= '0' && *p <= '9') || (*p >= 'a' && *p <= 'z') || (*p >= 'A' && *p <= 'Z') || strchr("/._-", *p)) PUT("%c", *p);
+        else PUT("%%%02X", *p);
+    }
+    PUT("\",\"cp%d_crc\":%u,", who, cp->crc);
+    return n;
+}
+
 int towers_file_write(const TowerRun *const runs[TOWER_COUNT], const int best[TOWER_COUNT], char *out, int size)
 {
     int n = 0, t, first = 1;
@@ -267,6 +282,8 @@ int towers_file_write(const TowerRun *const runs[TOWER_COUNT], const int best[TO
             r->climb_ms, r->interrupted, r->in_fight, r->draws, r->skipped, r->started, r->refights, r->board, r->net_next, r->run_id,
             r->fighter2, r->skin2, towers_roster_len(r));
         if (r->tower == TOWER_WEEKLY) PUT("\"twist\":%d,\"week\":\"%s\",\"week_end\":%lld,", r->twist, r->week, r->week_end);
+        n = put_created(out, n, size, 1, r->fighter, &r->cp[0]);
+        if (TOWER_IS_TEAM(r->tower)) n = put_created(out, n, size, 2, r->fighter2, &r->cp[1]);
         n = put_list(out, n, size, "venues", r->venues, r->venue_n);
         PUT(",");
         n = put_list(out, n, size, "roster", r->roster, towers_roster_len(r));
@@ -330,6 +347,31 @@ static int read_list(const char *from, const char *to, const char *key, int *v, 
     return p < to && *p == ']' ? n : -1;
 }
 
+/* put_created's entry; anything absent or damaged leaves the key empty (the player's one pick, as before the field). */
+static void read_created(const char *from, const char *to, int who, TowerCreated *cp)
+{
+    char name[16];
+    const char *p;
+    int k = 0;
+    memset(cp, 0, sizeof *cp);
+    snprintf(name, sizeof name, "cp%d", who);
+    if (!(p = key_at(from, to, name)) || *p != '"') return;
+    for (p++; p < to && *p != '"' && k < TOWER_CP_KEY_SIZE - 1; p++) {
+        unsigned v = (unsigned char)*p;
+        if (*p == '%') {
+            char hex[3] = { p[1], p[1] ? p[2] : 0, 0 }, *end;
+            v = (unsigned)strtoul(hex, &end, 16);
+            if (end != hex + 2 || !v) break;
+            p += 2;
+        }
+        cp->key[k++] = (char)v;
+    }
+    if (p >= to || *p != '"') { memset(cp, 0, sizeof *cp); return; }
+    cp->key[k] = 0;
+    snprintf(name, sizeof name, "cp%d_crc", who);
+    read_u32(from, to, name, &cp->crc);
+}
+
 int towers_file_read(const char *text, TowerRun runs[TOWER_COUNT], int have[TOWER_COUNT], int best[TOWER_COUNT])
 {
     const char *end, *p, *list;
@@ -371,6 +413,8 @@ int towers_file_read(const char *text, TowerRun runs[TOWER_COUNT], int have[TOWE
             read_int(p, close, "skin2", &r.skin2);
             read_int(p, close, "roster_n", &r.roster_n);
             if (!TOWER_IS_TEAM(tower)) r.roster_n = 0;
+            if (r.fighter == TOWER_CREATED_FIGHTER) read_created(p, close, 1, &r.cp[0]);
+            if (TOWER_IS_TEAM(tower) && r.fighter2 == TOWER_CREATED_FIGHTER) read_created(p, close, 2, &r.cp[1]);
             if (tower == TOWER_WEEKLY) {    /* build 108: the week's twist, the week and its end */
                 const char *q = key_at(p, close, "week");
                 int k = 0;

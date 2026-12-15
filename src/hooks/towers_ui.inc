@@ -53,6 +53,7 @@ struct TowersUi {
     bool team_comm = false;
     int team_stage = 0;
     int pick2 = -1, pick2_skin = 0;
+    TowerCreated pick_cp = {}, pick2_cp = {};   // ticket #330: which created fighter each picked (fighter 99)
     bool rules = false;             // Y: the rules panel over the page
     int card = 0;                   // 0 the towers, 1 the saved run's card, 2 the start card
     int pick = -1, pick_skin = 0;   // the climber chosen in the grid
@@ -731,6 +732,21 @@ void towers_board_panel(ImDrawList *dl, const Frame &f, int tower, int which, bo
     hint(dl, f, hx, 382, "x", "CLOSE");
 }
 
+// Ticket #330: a climber's name: a created fighter's is that of the one this climber plays, not of the player's pick; one
+// whose save is gone says so (fighter 55 climbs in its place: towers.c arm_created).
+std::string tw_climber_label(int fighter, const TowerCreated &cp)
+{
+    if (fighter != NETPLAY_CREATED_FIGHTER || !cp.key[0]) return fighter_label(fighter);
+    uint8_t rec[CP_REC_LEN];
+    char name[CP_NAME_MAX + 1] = "";
+    if (cp_local_kept(cp.key, cp.crc, rec, nullptr)) {
+        cp_record_name(rec, name, sizeof name);
+        return name;
+    }
+    const char *id = strrchr(cp.key, '/');      // the save's name is the fighter's user ID
+    return fighter_label(55) + " (" + (id ? id + 1 : cp.key) + " is gone)";
+}
+
 // The saved run's card (A CONTINUE, X NEW CLIMB) or the start card (A START THE CLIMB).
 void towers_run_card(ImDrawList *dl, const Frame &f, int tower, const TowerRun *saved, int fighter, int skin)
 {
@@ -740,19 +756,26 @@ void towers_run_card(ImDrawList *dl, const Frame &f, int tower, const TowerRun *
     rect(dl, f, 250, 152, 140, 2, col);
     portrait(dl, f, fighter, 172, 172, 96, 120);
     frame_rect(dl, f, 172, 172, 96, 120, with_alpha(col, 0.8f), 1.5f);
-    std::string name = fighter_label(fighter);
+    std::string name = tw_climber_label(fighter, saved ? saved->cp[0] : TWU.pick_cp);
     FighterSkin look;
     if (skin > 0 && fighter_skin_get(fighter, skin, &look)) name += std::string(" (") + look.name + ")";
+    std::string name2;
     if (TOWER_IS_TEAM(tower)) {     // build 106: player 2 beside player 1
         int f2 = saved ? saved->fighter2 : TWU.pick2;
         if (f2 >= 0) {
             portrait(dl, f, f2, 226, 230, 50, 62);
             frame_rect(dl, f, 226, 230, 50, 62, with_alpha(col, 0.9f), 1.5f);
-            name += "  +  " + fighter_label(f2);
+            name2 = tw_climber_label(f2, saved ? saved->cp[1] : TWU.pick2_cp);
         }
     }
     text(dl, f, g_title, 11, 220, 296, GREY, TOWER_IS_TEAM(tower) ? "THE TEAM" : "THE CLIMBER", CENTER, 0.8f);
-    text(dl, f, g_title, std::min(15.0f, fit_size(f, g_title, 15, name.c_str(), 110)), 220, 308, WHITE, name.c_str(), CENTER, 1.0f);
+    std::string team = name2.empty() ? name : name + "  +  " + name2;
+    float size = std::min(15.0f, fit_size(f, g_title, 15, team.c_str(), 110));
+    if (name2.empty() || size >= 9) text(dl, f, g_title, size, 220, 308, WHITE, team.c_str(), CENTER, 1.0f);
+    else {      // two long names (created fighters' online names): a line each
+        text(dl, f, g_title, std::min(10.0f, fit_size(f, g_title, 10, name.c_str(), 110)), 220, 307, WHITE, name.c_str(), CENTER, 0.8f);
+        text(dl, f, g_title, std::min(10.0f, fit_size(f, g_title, 10, name2.c_str(), 110)), 220, 318, WHITE, name2.c_str(), CENTER, 0.8f);
+    }
     char line[96];
     float x = 290, y = 172;
     if (saved) {
@@ -1071,11 +1094,12 @@ void draw_towers_page(ImDrawList *dl, const Frame &f, const Pad &pad, ImVec2 dis
         if (pad.b) { TWU.card = 0; TWU.team_stage = 0; }
         else if (pad.a && !gallery_on()) {
             int t = tower, pick = TWU.pick, skin = TWU.pick_skin, pick2 = TWU.pick2, skin2 = TWU.pick2_skin;
+            TowerCreated cp = TWU.pick_cp, cp2 = TWU.pick2_cp;
             TWU.starting = 1;
             if (TOWER_IS_TEAM(t))
-                std::thread([t, pick, skin, pick2, skin2]() { TWU.starting = towers_start_team(t, pick, skin, pick2, skin2) ? 2 : 3; }).detach();
+                std::thread([=]() { TWU.starting = towers_start_team(t, pick, skin, pick2, skin2, &cp, &cp2) ? 2 : 3; }).detach();
             else
-                std::thread([t, pick, skin]() { TWU.starting = towers_start(t, pick, skin) ? 2 : 3; }).detach();
+                std::thread([=]() { TWU.starting = towers_start(t, pick, skin, &cp) ? 2 : 3; }).detach();
         }
         return;
     }
@@ -1107,6 +1131,8 @@ void draw_towers_page(ImDrawList *dl, const Frame &f, const Pad &pad, ImVec2 dis
     }
 }
 
+bool towers_ui_player2_picks() { return TOWER_IS_TEAM(tw_card_tower(TWU.sel)) && TWU.team_stage == 3; }
+
 bool towers_ui_originals_only()
 {
     int t = tw_card_tower(TWU.sel);
@@ -1130,6 +1156,9 @@ void towers_fighter_chosen(int fighter)
         return;
     }
     S.towers_pick = false;
+    TowerCreated &cp = towers_ui_player2_picks() ? TWU.pick2_cp : TWU.pick_cp;
+    cp = TowerCreated();
+    if (fighter == NETPLAY_CREATED_FIGHTER) cp_local_key(S.pick_cp, cp.key, (int)sizeof cp.key, &cp.crc);
     if (TOWER_IS_TEAM(tower) && TWU.team_stage == 3) {     // build 106: player 2's pick, then the start card
         TWU.pick2 = fighter;
         TWU.pick2_skin = S.pick_skin;

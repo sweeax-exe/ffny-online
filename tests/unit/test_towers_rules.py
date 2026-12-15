@@ -178,6 +178,38 @@ int main(void)
             printf("\n");
         }
     }
+    {   /* ticket #330: which created fighter each climber is, through the run file */
+        static TowerRun cr, sr;
+        const TowerRun *runs[TOWER_COUNT] = { NULL, &sr, NULL, NULL, &cr };
+        TowerRun back[TOWER_COUNT];
+        int have[TOWER_COUNT], best[TOWER_COUNT] = { 0 }, k;
+        char *p;
+        const char *odd = "1A3F/a \"b\"\\{c}%41;=\xE4";
+        towers_new_team_run(&cr, TOWER_TEAM_COMMUNITY, 7u, 99, 0, 99, 0, pool, n, venues, vn);
+        towers_new_run(&sr, TOWER_FIVE_BOROUGHS, 7u, 99, 0, pool, n, venues, vn);
+        printf("cpnew|%d|%d\n", cr.cp[0].key[0], cr.cp[1].key[0]);
+        snprintf(cr.cp[0].key, sizeof cr.cp[0].key, "0041004D0050/AMP"); cr.cp[0].crc = 0xFEDCBA98u;
+        snprintf(cr.cp[1].key, sizeof cr.cp[1].key, "%s", odd); cr.cp[1].crc = 5u;
+        memset(sr.cp[0].key, '%', sizeof sr.cp[0].key - 1);     /* the longest key, every byte escaped */
+        snprintf(sr.cp[1].key, sizeof sr.cp[1].key, "nobody");  /* a solo run has no player 2 */
+        k = towers_file_write(runs, best, text, (int)sizeof text) > 0 && towers_file_read(text, back, have, best);
+        printf("cp|%d|%d|%d|%s|%08X|%d|%u\n", k, have[4], have[1], back[4].cp[0].key, back[4].cp[0].crc,
+               strcmp(back[4].cp[1].key, odd), back[4].cp[1].crc);
+        printf("cplong|%d|%d|%d\n", (int)strlen(back[1].cp[0].key), strcmp(back[1].cp[0].key, sr.cp[0].key), back[1].cp[1].key[0]);
+        if ((p = strstr(text, "\"cp2\":\"1A")) != NULL) p[10] = '%';     /* a damaged key: that one only is not said */
+        k = towers_file_read(text, back, have, best);
+        printf("cpbad|%d|%d|%s|%d|%u\n", k, have[4], back[4].cp[0].key, back[4].cp[1].key[0], back[4].cp[1].crc);
+        while ((p = strstr(text, "\"cp")) != NULL) {     /* a file of a build before the field */
+            char *e = strchr(p, ',') + 1;
+            memmove(p, e, strlen(e) + 1);
+        }
+        k = towers_file_read(text, back, have, best);
+        printf("cpold|%d|%d|%d|%d|%d|%d|%d|%d\n", k, have[4], have[1], back[4].fighter, back[4].fighter2, back[4].cp[0].key[0],
+               back[4].cp[1].key[0], back[1].cp[0].key[0]);
+        cr.fighter = 55;                                /* another fighter: nothing written for player 1 */
+        towers_file_write(runs, best, text, (int)sizeof text);
+        printf("cpstock|%d|%d\n", strstr(strstr(text, "\"tower\":5"), "\"cp1") != NULL, strstr(text, "\"cp2") != NULL);
+    }
     return 0;
 }
 '''
@@ -398,6 +430,29 @@ def test_the_team_towers(out):
     assert row(out, 'tread') == ['1', '1', '22', '1', '88', '5', '9', '4']
     assert row(out, 'told') == ['1', '11']      # a file of three towers still reads
     assert row(out, 'tclimber') == ['0', '1', '-1']
+
+
+def test_each_climbers_created_fighter_is_kept(out):
+    """Ticket #330: both players' created fighters were one global pick. The run file names each climber's save."""
+    assert row(out, 'cpnew') == ['0', '0']
+    assert row(out, 'cp') == ['1', '1', '1', '0041004D0050/AMP', 'FEDCBA98', '0', '5']     # odd names survive
+    assert row(out, 'cplong') == ['259', '0', '0']
+    assert row(out, 'cpbad') == ['1', '1', '0041004D0050/AMP', '0', '0']
+    assert row(out, 'cpold') == ['1', '1', '1', '99', '99', '0', '0', '0']      # older files load, nothing said
+    assert row(out, 'cpstock') == ['0', '1']
+
+
+def test_player_two_never_changes_the_own_pick():
+    """Player 2's pick in a Team Tower must not become player 1's online fighter; the fight takes each slot's record."""
+    grid = (HOOKS / 'online_screen.cpp').read_text(encoding='utf-8')
+    assert 'if (pick_cp >= 0 && !(S.towers_pick && towers_ui_player2_picks())) cp_choose(pick_cp);' in grid
+    towers = (HOOKS / 'towers.c').read_text(encoding='utf-8')
+    arm = towers[towers.index('static int arm_fight(void)'):towers.index('static uint32_t new_seed')]
+    assert arm.index('arm_created(&am, 1, 1);') < arm.index('automatch_request(&am);')
+    assert arm.index('arm_created(&am, 0, 0);') < arm.index('automatch_request(&am);')
+    auto = (HOOKS / 'automatch.c').read_text(encoding='utf-8')
+    assert 'if (netplay_active()) have = netplay_created_record(i, rec);' in auto       # online: START's, as before
+    assert 'cp1' not in towers and '"cp' not in towers      # nothing of it goes to the account service
 
 
 def test_the_team_tower_matches_the_server(out):

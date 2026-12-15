@@ -1015,6 +1015,7 @@ struct State {
     bool settings_edit = false;     // SETTINGS changes the room's (host) instead of a new one
     bool ranked_pick = false;       // FIGHTERS picks the fighter for a ranked search
     bool rts_pick = false;          // FIGHTERS picks the fighter for an offline Run the Streets fight
+    int pick_cp = -1;               // the last pick's created fighter (cp_cards index), -1 another fighter
     bool towers_pick = false;       // FIGHTERS picks the climber of a tower (towers_ui.inc)
     int rts_sel = 0, rts_cpus = 3;  // RUN THE STREETS: the chosen entry, the CPU fighters of VS CPU (2..3)
     bool rts_setup = false;         // build 87: VS CPU's set-up (CPU fighters, TIME LIMIT, KO TARGET) is open
@@ -4059,6 +4060,7 @@ bool community_numbers_here(const NetRoom &r)
     return (r.settings.fighter_rules & (NETPLAY_RULES_NO_CREATED | NETPLAY_RULES_STANDARD)) == 0;
 }
 int fighter_style_bits(int id);     // below
+bool towers_ui_player2_picks();     // towers_ui.inc: the grid is open for player 2 of a Team Tower
 bool towers_ui_originals_only();    // towers_ui.inc: Uptown's climber is a standard fighter (build 98: never a created one)
 
 // Build 115: whether a room goes by STANDARD / COMMUNITY when a fighter is picked for it: not the rooms with a pick of
@@ -4698,7 +4700,10 @@ void draw_fighters(ImDrawList *dl, const Frame &f, const Pad &pad_in, bool *chos
             pick = allowed.empty() ? online_random_below(n - 1) : allowed[online_random_below((int)allowed.size())];
         }
         int pick_cp = pick < (int)g_grid_cp.size() ? g_grid_cp[pick] : -1;
-        if (pick_cp >= 0) cp_choose(pick_cp);   // which created fighter: remembered, and sent to the relay
+        S.pick_cp = pick_cp;
+        // which created fighter: remembered, and sent to the relay; not player 2's of a Team Tower, who picks for that
+        // climb only (ticket #330: it took the place of player 1's fighter, in the climb and online)
+        if (pick_cp >= 0 && !(S.towers_pick && towers_ui_player2_picks())) cp_choose(pick_cp);
         S.pick_skin = 0;
         // build 115: RANDOM on COMMUNITY's SKINS tab draws a skin too (the own look does not play there)
         if (community && S.random_pick && pick_cp < 0 && !fmode_is_community(list[pick].id, 0))
