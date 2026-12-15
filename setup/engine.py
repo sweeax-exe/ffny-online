@@ -51,6 +51,7 @@ class SetupError(Exception):
     def __init__(self, message, code=4):
         super().__init__(message)
         self.code = code
+        self.output = ''        # a failed step's own output (Installer.run)
 
 
 # CMakePresets.json version 2 and cmake_minimum_required in CMakeLists.txt.
@@ -344,6 +345,9 @@ def nearest_existing(path):
 # while they are made. The Windows wizard's folder check uses the same numbers (plan_folder).
 BUILD_SPACE = 16 * 1024**3
 HD_SPACE = 15 * 1024**3
+# The Build Tools always go to the Windows drive, whatever folder the player chose for the game: the Visual Studio
+# Installer asked for 6.72 GB there and stopped on a player's full C: (ticket #333).
+BUILD_TOOLS_SPACE = 8 * 1024**3
 
 
 def dump_bytes(dump):
@@ -608,7 +612,10 @@ class Engine:
                         tail = output.read().decode('utf-8', errors='replace').splitlines()[-30:]
                         self.log.write('Output of the failed step (last lines):\n' + '\n'.join(tail) + '\n')
                         self.log.flush()
-                    raise SetupError(f'Stage failed with exit {child.returncode}; see setup log')
+                    error = SetupError(f'Stage failed with exit {child.returncode}; see setup log')
+                    output.seek(0)
+                    error.output = output.read().decode('utf-8', errors='replace')
+                    raise error
             output.seek(0)
             return output.read().decode('utf-8', errors='replace') if capture else ''
 
@@ -994,6 +1001,12 @@ class Engine:
                 existing = build_tools_to_complete(listing)
                 self.install_prerequisites(complete=existing)
                 return self.toolchain(provisioned=True)
+            if provisioned:
+                # The installer said it succeeded: keep what Visual Studio lists now for the log (ticket #333).
+                self.run([vswhere, '-all', '-prerelease', '-products', '*', '-format', 'json'])
+                raise SetupError('Microsoft\'s installer finished, but the C++ tools are still missing. Restart Windows and '
+                                 'run setup again. If it stops here again, open the Visual Studio Installer from the Start '
+                                 'menu and install "Desktop development with C++" for Visual Studio Build Tools 2022.', 3)
             raise SetupError('C++ Build Tools workload missing', 3)
         vs = Path(installation[0])
         # The Windows SDK: the newest complete one, and new enough for the build's C11 (see WINDOWS_SDK_MINIMUM).
@@ -1078,6 +1091,13 @@ class Engine:
         2022 installation without the C++ tools; they are added to it (after a repair when unfinished)."""
         for name in ('DEFJAM_SETUP_VS_MODIFY', 'DEFJAM_SETUP_VS_FULL', 'DEFJAM_SETUP_VS_REPAIR'):
             self.env.pop(name, None)
+        if not modify:
+            drive = os.environ.get('SystemDrive', 'C:')
+            free = drive_free(Path(drive + '\\'))
+            if 0 < free < BUILD_TOOLS_SPACE:     # 0: the drive could not be read; the installer checks it itself
+                raise SetupError(f'Not enough free space on drive {drive} ({format_bytes(free)} free). Microsoft\'s C++ tools '
+                                 f'always install there and need about {format_bytes(BUILD_TOOLS_SPACE)}, even when the game '
+                                 f'goes to another drive. Free up space on {drive}, then select Try again.', 2)
         if complete:
             path, finished = complete
             self.event('Adding the C++ tools to the Visual Studio installation at ' + str(path) +
@@ -1099,7 +1119,14 @@ class Engine:
             self.env['DEFJAM_SETUP_BOOTSTRAPPER'] = str(bootstrapper)
         # Authenticode is checked before requesting elevation. No user strings in script.
         script = self.payload / 'engine/install-prerequisites.ps1'
-        result = self.run(['powershell.exe', '-NoProfile', '-ExecutionPolicy', 'Bypass', '-File', script], capture=True)
+        try:
+            result = self.run(['powershell.exe', '-NoProfile', '-ExecutionPolicy', 'Bypass', '-File', script], capture=True)
+        except SetupError as ex:
+            # The script names the reason on its own line; "Stage failed with exit 1" told players nothing.
+            reason = [line[7:].strip() for line in ex.output.splitlines() if line.startswith('ERROR: ')]
+            if reason:
+                raise SetupError(reason[-1], ex.code) from ex
+            raise
         if 'REBOOT_REQUIRED' in result:
             raise SetupError('Build Tools installed; restart Windows and rerun setup', 3010)
 

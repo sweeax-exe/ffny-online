@@ -37,6 +37,8 @@ function Explain-Exit($code) {
         8005 { 'the downloaded installer files did not verify; check your internet connection and try again' }
         8006 { 'Visual Studio or another installer is running; close it and try again' }
         8010 { 'this Windows version is too old for the Build Tools; Windows 10 or 11 is needed' }
+        # 0x80070070, ERROR_DISK_FULL: the installer's own space check (ticket #333)
+        -2147024784 { 'drive C: is full; free up at least 10 GB on drive C: (the C++ tools install there even when the game goes to another drive) and try again' }
         -1073720687 { 'the installer could not reach Microsoft''s servers; check your internet connection (and that no firewall or antivirus blocks it) and try again' }
         -1073741510 { 'the installer was closed before it finished (by you or by security software); run setup again' }
         default { "the Visual Studio Installer stopped with code $code; $retry. Still failing: $logs" }
@@ -97,7 +99,9 @@ try {
     $message = $_.Exception.Message
     if ($_.Exception -is [System.ComponentModel.Win32Exception] -and $_.Exception.NativeErrorCode -eq 1223) {
         $message = 'the Windows administrator prompt was declined; run setup again and choose Yes'
-    } elseif ($message -match 'canceled by the user|cancelled by the user') {
+    } elseif ($message -match 'canceled by the user|cancelled by the user' -or
+              $message.Contains((New-Object System.ComponentModel.Win32Exception 1223).Message.TrimEnd('.'))) {
+        # Start-Process wraps the code in a plain exception whose text is in Windows' own language
         $message = 'the Windows administrator prompt was declined; run setup again and choose Yes'
     }
     Write-Output "ERROR: Build Tools installation failed: $message"

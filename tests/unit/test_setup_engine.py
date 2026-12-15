@@ -1091,11 +1091,43 @@ def test_toolchain_completes_an_existing_installation_instead_of_a_fresh_install
 def test_install_prerequisites_completion_sets_repair_and_full_and_clears_them_after(tmp_path, monkeypatch):
     setup = installer(tmp_path)
     monkeypatch.setattr(setup, 'run', lambda argv, **kwargs: 'Build Tools installer exit code: 0')
+    monkeypatch.setattr(engine, 'drive_free', lambda path: 100 * 1024**3)
     setup.install_prerequisites(complete=(Path('C:/VS/BuildTools'), False))
     assert setup.env['DEFJAM_SETUP_VS_MODIFY'] == str(Path('C:/VS/BuildTools'))
     assert setup.env['DEFJAM_SETUP_VS_FULL'] == '1' and setup.env['DEFJAM_SETUP_VS_REPAIR'] == '1'
     setup.install_prerequisites(modify=Path('C:/VS/Other'))
     assert 'DEFJAM_SETUP_VS_FULL' not in setup.env and 'DEFJAM_SETUP_VS_REPAIR' not in setup.env
+
+
+@pytest.mark.skipif(not engine.IS_WINDOWS, reason='Visual Studio toolchain path is Windows only')
+def test_install_prerequisites_names_a_full_windows_drive_before_the_download(tmp_path, monkeypatch):
+    setup = installer(tmp_path)
+    monkeypatch.setenv('SystemDrive', 'C:')
+    asked = []
+    monkeypatch.setattr(engine, 'drive_free', lambda path: asked.append(str(path)) or 5 * 1024**3)
+    monkeypatch.setattr(engine.urllib.request, 'urlretrieve', lambda *a: pytest.fail('downloaded'))
+    monkeypatch.setattr(setup, 'run', lambda *a, **k: 'Build Tools installer exit code: 0')
+    with pytest.raises(engine.SetupError, match='free space on drive C:'):
+        setup.install_prerequisites()
+    assert asked == ['C:\\']
+    setup.install_prerequisites(modify=Path('C:/VS/Other'))     # CMake and Ninja only: small, not checked
+
+
+@pytest.mark.skipif(not engine.IS_WINDOWS, reason='Visual Studio toolchain path is Windows only')
+def test_install_prerequisites_shows_the_scripts_reason(tmp_path, monkeypatch):
+    setup = installer(tmp_path)
+    monkeypatch.setattr(engine, 'drive_free', lambda path: 100 * 1024**3)
+    script = setup.payload / 'engine/install-prerequisites.ps1'
+    script.parent.mkdir(parents=True, exist_ok=True)
+    script.write_text("Write-Output 'ERROR: Build Tools installation failed: drive C: is full'\nWrite-Output 'VS LOG x'\nexit 1\n")
+    with pytest.raises(engine.SetupError, match='^Build Tools installation failed: drive C: is full$'):
+        setup.install_prerequisites(complete=(Path('C:/VS/BuildTools'), True))
+
+
+def test_prerequisites_script_names_a_full_drive_and_a_declined_prompt_in_any_language():
+    script = (ROOT / 'setup/install-prerequisites.ps1').read_text(encoding='utf-8')
+    assert '-2147024784 { \'drive C: is full' in script
+    assert 'Win32Exception 1223).Message' in script
 
 
 def test_prerequisites_script_writes_the_installer_errors_after_a_failure():
