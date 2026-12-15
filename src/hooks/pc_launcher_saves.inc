@@ -808,8 +808,9 @@ void saves_unlock_confirm()
                         "Every Blazin move and fighting style can be learned in the gym.");
     ImGui::Spacing();
     if (ImGui::RadioButton("Own everything", g_sp.unlock_own)) g_sp.unlock_own = true;
-    ImGui::TextDisabled("Every piece of clothing, jewellery, every tattoo and hair style goes straight into your "
-                        "closet as owned, with nothing to pay. Blazin moves and fighting styles are not changed.");
+    ImGui::TextDisabled("Every piece of clothing, jewellery and every tattoo goes straight into your closet as owned, "
+                        "with nothing to pay. Hair styles are all unlocked at the barber: a fighter owns only the one "
+                        "he wears. Blazin moves and fighting styles are not changed.");
     ImGui::Spacing();
     ImGui::TextWrapped("What you own stays owned.");
     ImGui::Spacing();

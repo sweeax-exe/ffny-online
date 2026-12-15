@@ -36,7 +36,7 @@ static void counts(const UnlockCounts &c) {
     std::cout << "items";
     for (int n : c.items) std::cout << " " << n;
     std::cout << "\nfighters " << c.fighters << "\nvenues " << c.venues << "\nsongs " << c.songs << "\ncash " << c.cash
-              << "\ndev " << c.dev_points << "\n";
+              << "\ndev " << c.dev_points << "\nhairback " << c.hair_back << "\n";
 }
 int main(int argc, char **argv) {
     std::string cmd = argc > 1 ? argv[1] : "", error;
@@ -78,6 +78,20 @@ int main(int argc, char **argv) {
         if (!ok) { std::cout << "error " << error << "\n"; return 1; }
         counts(c);
         return 0;
+    }
+    if (cmd == "repair") {                          // <sod> <in> <out> <fault>: the barber repair on the slot in memory
+        if (!unlock_layout(slurp(argv[2]), l, &error)) { std::cout << "error " << error << "\n"; return 1; }
+        Bytes b = slurp(argv[3]);
+        uint32_t items[6], states[6], at = 0x4DC4;
+        for (int k = 0; k < 6; k++) { items[k] = l.items[k]; states[k] = at; at += l.items[k] / 4 + 1; }
+        int fault = atoi(argv[5]);
+        if (fault == 1) items[0]++;
+        if (fault == 2) states[0] += 4;
+        int n = repair_profile_slot(b.data() + 0x80, fault == 3 ? 0x100 : b.size() - 0x80, items, states,
+                                    fault == 4 ? 0x5568 : kWornItems, l, &error);
+        spit(argv[4], b);
+        std::cout << "back " << n << "\nwhy " << error << "\n";
+        return n < 0;
     }
     if (cmd == "unlock") {                          // <save> <backups> <folder> <sod> <cash> <now>
         UnlockResult r = unlock_everything(fs::u8path(argv[2]), fs::u8path(argv[3]), argv[4], slurp(argv[5]),
@@ -299,8 +313,8 @@ def test_profile_unlocks_every_item_and_nothing_else(tool, sod, tmp_path):
 
 
 def test_own_everything_changes_only_the_closet_item_states(tool, sod, tmp_path):
-    """Own everything: hair, tattoos, jewellery and clothing go to Owned (3), their row counters follow; every
-    other byte of the profile (Blazin moves, styles, cash, stats, the rest) is as it was."""
+    """Own everything: tattoos, jewellery and clothing go to Owned (3), hair styles to Unlocked (1: the barber lists
+    nothing else, what is owned stays owned), their row counters follow; every other byte of the profile (Blazin moves, styles, cash, stats, the rest) is as it was."""
     src, dst = tmp_path / 'p', tmp_path / 'q'
     before = profile_blob()
     src.write_bytes(before)
@@ -323,7 +337,11 @@ def test_own_everything_changes_only_the_closet_item_states(tool, sod, tmp_path)
         assert before[lo:hi] == after[lo:hi]
     assert before[0x80 + 0xB0:0x80 + 0xB8] == after[0x80 + 0xB0:0x80 + 0xB8]      # Blazin counters
     assert before[0x80 + 0x20:0x80 + 0x28] == after[0x80 + 0x20:0x80 + 0x28]      # cash, development points
-    for k in range(4):                                          # every item owned: state 2 or 3, never lowered
+    hair = [(after[spans[0][0] + i // 4] >> (i % 4 * 2)) & 3 for i in range(9)]
+    assert hair == [3, 1, 1, 3, 1, 3, 1, 1, 1]
+    for i in range(9, 12):                                      # the padding bits past the last hair style
+        assert (after[spans[0][0] + i // 4] >> (i % 4 * 2)) & 3 == (before[spans[0][0] + i // 4] >> (i % 4 * 2)) & 3
+    for k in range(1, 4):                                       # every item owned: state 2 or 3, never lowered
         lo = spans[k][0]
         for i in range(sizes[k]):
             now = (after[lo + i // 4] >> (i % 4 * 2)) & 3
@@ -337,6 +355,71 @@ def test_own_everything_changes_only_the_closet_item_states(tool, sod, tmp_path)
     # again: nothing more changes
     run(tool, 'profile', sod, dst, tmp_path / 'r', 0, 1)
     assert (tmp_path / 'r').read_bytes() == after
+
+
+HAIR_AT, WORN_AT, NONE = 0x80 + 0x4DC4, 0x80 + 0x5564 + 0x50, 0xFFFFFFFF
+
+
+def hair_blob(states, head=NONE, face=NONE):
+    """A profile with these nine hair states and worn hair (rows of table 14, or a raw ID)."""
+    b = bytearray(profile_blob())
+    b[HAIR_AT:HAIR_AT + 3] = bytes(3)
+    for i, v in enumerate(states):
+        b[HAIR_AT + i // 4] |= v << (i % 4 * 2)
+    b[HAIR_AT + 2] |= 0b10_10_10_00                             # junk in the padding, to see it kept
+    struct.pack_into('<2I', b, WORN_AT, *(0 if x == 'blank' else x if x > 0xFF else 14 << 24 | x for x in (head, face)))
+    return sign(bytes(b))
+
+
+def hair_of(blob):
+    assert blob[HAIR_AT + 2] & 0b11_11_11_00 == 0b10_10_10_00
+    return [(blob[HAIR_AT + i // 4] >> (i % 4 * 2)) & 3 for i in range(9)]
+
+
+def test_own_everything_leaves_the_barber_his_hair_styles(tool, sod, tmp_path):
+    src, dst, again = (tmp_path / n for n in 'pqr')
+    src.write_bytes(hair_blob([0, 1, 3, 0, 1, 0, 3, 0, 1], head=2, face=6))     # a healthy profile: worn = owned
+    out = parse(run(tool, 'profile', sod, src, dst, 0, 1))
+    assert hair_of(dst.read_bytes()) == [1, 1, 3, 1, 1, 1, 3, 1, 1]
+    assert out['items'].split()[0] == '4' and out['hairback'] == '0'
+    run(tool, 'profile', sod, dst, again, 0, 1)
+    assert again.read_bytes() == dst.read_bytes()
+
+
+@pytest.mark.parametrize('head,face,want', [
+    (2, 6, [1, 1, 3, 1, 1, 1, 3, 1, 1]),                        # both worn
+    (2, NONE, [1, 1, 3, 1, 1, 1, 1, 1, 1]),                     # no facial hair
+    (NONE, NONE, [1] * 9),                                      # a new fighter: nothing worn
+    (2, 'blank', [1, 1, 3, 1, 1, 1, 1, 1, 1]),                  # YES on the empty list stored the ID 0
+])
+def test_a_profile_owning_every_hair_style_is_repaired(tool, sod, tmp_path, head, face, want):
+    """What Own everything left before build 116: in memory (the game) and on the file (the launcher, either choice)."""
+    src, mem, again, own, buy = (tmp_path / n for n in ('p', 'm', 'a', 'o', 'b'))
+    before = hair_blob([3] * 9, head, face)
+    src.write_bytes(before)
+    assert parse(run(tool, 'repair', sod, src, mem, 0))['back'] == str(want.count(1))
+    after = mem.read_bytes()
+    assert hair_of(after) == want
+    assert before[:HAIR_AT] == after[:HAIR_AT] and before[HAIR_AT + 3:] == after[HAIR_AT + 3:]     # nothing else
+    assert parse(run(tool, 'repair', sod, mem, again, 0))['back'] == '0' and again.read_bytes() == after
+    for dst, choice in ((own, 1), (buy, 0)):
+        out = parse(run(tool, 'profile', sod, src, dst, 0, choice))
+        assert out['hairback'] == str(want.count(1)) and out['items'].split()[0] == '0'
+        assert hair_of(dst.read_bytes()) == want
+
+
+def test_the_repair_leaves_other_profiles_alone(tool, sod, tmp_path):
+    src, dst = tmp_path / 'p', tmp_path / 'q'
+    for blob in (hair_blob([0, 1, 3, 0, 1, 0, 3, 0, 1], 2, 6), hair_blob([1] * 9), hair_blob([0] * 9),
+                 hair_blob([3, 3, 1, 1, 1, 1, 1, 1, 1], 4, 5),  # no more than a fighter can wear
+                 hair_blob([3] * 9, 0x10000002, 6)):            # the worn record holds something else: hands off
+        src.write_bytes(blob)
+        assert parse(run(tool, 'repair', sod, src, dst, 0))['back'] == '0' and dst.read_bytes() == blob
+    blob = hair_blob([3] * 9, 2, 6)
+    src.write_bytes(blob)
+    for fault in (1, 2, 3, 4):                                  # counts, states, slot size, the worn record's place
+        out = parse(run(tool, 'repair', sod, src, dst, fault, check=False))
+        assert out['back'] == '-1' and out['why'] and dst.read_bytes() == blob
 
 
 def test_own_everything_with_the_cash_box_gives_no_points_for_blazin_moves(tool, sod, tmp_path):

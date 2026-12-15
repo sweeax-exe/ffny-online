@@ -53,9 +53,11 @@ and the backups in `<data folder>/save-backups/`:
 - **Unlock all** (on a profile) sets that profile to 100%: every fighter and venue (and with the venues every
   match type) and every song, and for the items a choice: **Make items buyable** (the default) puts
   every piece of clothing, jewellery, tattoo and hair style in the Story shops to buy with cash, with every
-  Blazin move and fighting style to buy or learn; **Own everything** puts every piece of clothing, jewellery,
-  tattoo and hair style straight into the closet as owned, and leaves the Blazin moves and fighting styles
-  exactly as they are. It asks first ("This changes <profile>. A backup is
+  Blazin move and fighting style to buy or learn; **Own everything** puts every piece of clothing, jewellery
+  and tattoo straight into the closet as owned, unlocks every hair style at the barber (a fighter owns only the
+  one he wears, so the others stay to buy there), and leaves the Blazin moves and fighting styles
+  exactly as they are. Either choice also puts a profile right whose barber shop is empty after an *Own
+  everything* from before build 116; the game does the same by itself on the way into the barber. It asks first ("This changes <profile>. A backup is
   kept. Undo with Restore."), with a box for *and $999,999 and development points* (the points to train every stat to its maximum, learn every Blazin move and two more fighting styles in the gym; both only raised), then makes a backup
   (*Before Unlock everything*), edits the profile file and the Options file and signs both again. Items you own
   stay owned; stats, level, the created fighter and story progress are not touched.

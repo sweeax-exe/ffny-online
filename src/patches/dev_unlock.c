@@ -46,6 +46,13 @@
  * is left alone. A profile created later is unlocked on the first screen change after it is the
  * current one. Like the rest it only raises bits and counters, so repeating it changes nothing.
  *
+ * The barber repair (no switch, offline only): the launcher's "Own everything" before build 116 made every
+ * hair style Owned. The Story barber lists only Unlocked ones, so its lists were empty (and YES on an
+ * empty list buys item ID 0, reported as a crash); the game itself owns only the hair the fighter wears. When the barber asks for its
+ * shop list and the current profile owns more hair styles than a fighter can wear, the ones not worn are
+ * made Unlocked again (save_unlock.h, repair_profile_slot), after the same checks of the slot; the game's
+ * next save writes it. A healthy profile is not touched.
+ *
  * FFNY Online: none of this acts while this PC is online (src/patches/online_guard.h): no unlock,
  * no debug overlay (its flag is cleared), and Game.StartGame keeps the match the room set up.
  */
@@ -77,10 +84,13 @@ static const uint32_t kItemContainer[6] = {0x0, 0x58, 0x108, 0xB0, 0x160, 0x1B8}
 #define PROFILE_SLOTS   16u
 #define PROFILE_SLOT0   0x177Cu     /* slot i at P + 0x177C + i * 0x5950 */
 #define PROFILE_STRIDE  0x5950u
+#define PROFILE_WORN    0x5910u     /* in a slot: the pointer to its worn items' record */
 #define PROFILE_CURRENT 0x5AC7Cu    /* the current slot's index */
 
 /* src/hooks/save_unlock_live.cpp: the launcher's profile item edit on the slot in memory. */
 extern int saves_unlock_profile_slot(uint8_t *slot, uint32_t size, const uint32_t items[6], const uint32_t states[6]);
+extern int saves_repair_profile_hair(uint8_t *slot, uint32_t size, const uint32_t items[6], const uint32_t states[6],
+                                     uint32_t worn);
 
 int defjam_unlock_all_enabled(void)
 {
@@ -105,30 +115,56 @@ static int debug_enabled(void)
     return s_debug;
 }
 
-/* The current profile's items (above). Nothing unless the slot and its six arrays are as expected. */
-static void unlock_current_profile(void)
+/* The current profile's slot, its index, and per item kind the count and the slot offset of the states.
+ * 0 unless there is one and its six arrays are inside it. */
+static uint32_t current_slot(uint32_t *index, uint32_t items[6], uint32_t states[6])
 {
-    static uint32_t s_logged;           /* one bit per slot: its first unlock was logged */
-    uint32_t gd = MEM32(0x002FB148u + GAMEDATA_SLOT_REPORT * 4u), p, idx, slot, items[6], states[6], k;
-    int n;
+    uint32_t gd = MEM32(0x002FB148u + GAMEDATA_SLOT_REPORT * 4u), p, idx, slot, k;
     if (!gd || !(p = MEM32(gd + 4)))
-        return;
+        return 0;
     idx = MEM32(p + PROFILE_CURRENT);
     if (idx >= PROFILE_SLOTS)
-        return;
+        return 0;
     slot = p + PROFILE_SLOT0 + idx * PROFILE_STRIDE;
     for (k = 0; k < 6; k++) {
         uint32_t c = p + 0x14E4u + kItemContainer[k], at = MEM32(c + 0xC + idx * 4);
         items[k] = item_ext_retail_count(c);    /* new items have no bits in the slot (item_ext.h) */
         if (at < slot || at - slot >= PROFILE_STRIDE)
-            return;                     /* not set up yet, or not in this slot */
+            return 0;                   /* not set up yet, or not in this slot */
         states[k] = at - slot;
     }
+    *index = idx;
+    return slot;
+}
+
+/* The current profile's items (above). Nothing unless the slot and its six arrays are as expected. */
+static void unlock_current_profile(void)
+{
+    static uint32_t s_logged;           /* one bit per slot: its first unlock was logged */
+    uint32_t idx, items[6], states[6], slot = current_slot(&idx, items, states);
+    int n;
+    if (!slot)
+        return;
     n = saves_unlock_profile_slot((uint8_t *)XBOX_PTR(slot), PROFILE_STRIDE, items, states);
     if (n > 0 || (n == 0 && !(s_logged >> idx & 1))) {
         fprintf(stderr, "[UNLOCK] profile %u: %d items unlocked\n", idx, n);
         fflush(stderr);
         s_logged |= 1u << idx;
+    }
+}
+
+/* The barber repair (above), before the barber's lists are made. */
+static void repair_current_hair(void)
+{
+    uint32_t idx, items[6], states[6], slot = current_slot(&idx, items, states);
+    int n;
+    if (!slot)
+        return;
+    n = saves_repair_profile_hair((uint8_t *)XBOX_PTR(slot), PROFILE_STRIDE, items, states,
+                                  MEM32(slot + PROFILE_WORN) - slot);
+    if (n > 0) {
+        fprintf(stderr, "[UNLOCK] profile %u: %d hair styles back at the barber (owned, not worn)\n", idx, n);
+        fflush(stderr);
     }
 }
 
@@ -206,6 +242,9 @@ void defjam_unlock_all_on_funccall(const char *text)
     }
     if (report && strncmp(text, "Control.GetScreenInfo(", 22) == 0)
         unlock_report(text);
+    /* The barber's movie (the creator's hair page too) calls this before it reads a list. */
+    if (strncmp(text, "Shops.ChooseShopList(3)", 23) == 0 && !ffny_online_locked())
+        repair_current_hair();
 
     if (!unlock && !debug)
         return;
