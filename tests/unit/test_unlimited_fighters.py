@@ -202,6 +202,9 @@ def test_c_picture_names(banks_exe):
     assert banks_exe("picture", "l_CF_124_2p") == "1 l_CF_1007_2p"
     assert banks_exe("picture", "thumbs/thumb126off.swf") == "1 thumbs/thumb1003off.swf"
     assert banks_exe("picture", "portrait/125_2p") == "1 portrait/1008_2p"
+    # the file a picture comes from (the loader's open)
+    assert banks_exe("picture", "screens/match/3_fighters/p_ML_125_2p.big") == \
+        "1 screens/match/3_fighters/p_ML_1008_2p.big"
     assert banks_exe("picture", "l_CF_125_2p") == "0 -"                     # bank 1 holds nothing
     assert banks_exe("picture", "p_cf_56_2p") == "0 -"
     assert banks_exe("picture", "thumbs/thumb1240.swf") == "0 -"
@@ -234,20 +237,139 @@ def test_hooks_are_wired():
     assert "Controller.ControllerSelect(" in skins     # the looks follow the Team order
 
 
-@needs_dump
-def test_grid_pictures_by_url_patch():
-    """apt-patch version 6 on the user's own chooseF2/3/4: the three picture calls each get the community thumb
-    call, the helper is defined, the copy verifies, and only the action item's pointer changes in place."""
+def test_a_banks_picture_file_is_the_fighters_too():
+    """The .big a bank's picture comes from is opened under the bound fighter's ID as well: the loader looks the
+    movie up in it by name (ticket #265: empty cards on the loading screen and the match summary). Offline only."""
+    manual = (ROOT / "src/recomp_manual.c").read_text(encoding="utf-8")
+    assert "void sub_001E6690_enter(void) { if (MEM32(g_esp) == 0x00181CF5u) fighter_banks_picture_file(" in manual
+    hooks = (ROOT / "src/hooks/fighter_bank_hooks.c").read_text(encoding="utf-8")
+    body = hooks[hooks.index("void fighter_banks_picture_file("):]
+    body = body[:body.index("\n}\n")]
+    assert "ffny_online_locked()" in body and "fighter_banks_picture_name(path, map" in body
+
+
+def test_every_slot_has_its_own_window_request():
+    """Two pads that pick MORE at once each get a window: one request per slot, dropped by the slot's next pick."""
+    hooks = (ROOT / "src/hooks/fighter_bank_hooks.c").read_text(encoding="utf-8")
+    assert "g_window_req[FB_BANKS]" in hooks and "g_window_req[slot] = 1;" in hooks
+    assert hooks.count("g_window_req[slot] = 0;") == 2
+
+
+def test_the_movie_loader_waits_for_the_window():
+    """The last MORE pick leaves the select screen at once: the front end's loader rests until the window's choice,
+    so the next screen never loads (or fights with) the fighter MORE bound first. Both reasons run out."""
+    manual = (ROOT / "src/recomp_manual.c").read_text(encoding="utf-8")
+    body = manual[manual.index("void sub_00181D20(void)\n"):]
+    assert body.index("fighter_banks_window_holds()") < body.index("sub_00181D20_gen();")
+    hooks = (ROOT / "src/hooks/fighter_bank_hooks.c").read_text(encoding="utf-8")
+    holds = hooks[hooks.index("int fighter_banks_window_holds(void)"):]
+    holds = holds[:holds.index("\n}\n")]
+    assert "now - drawn < 500" in holds and "now - g_window_asked < 1500" in holds
+    screen = (ROOT / "src/hooks/online_screen.cpp").read_text(encoding="utf-8")
+    assert screen.count("fighter_banks_window_drawn(1);") == 2 and "fighter_banks_window_drawn(0);" in screen
+
+
+def _apt_patch():
     import importlib.util
     spec = importlib.util.spec_from_file_location("apt_patch", ROOT / "scripts" / "apt-patch.py")
     ap = importlib.util.module_from_spec(spec)
     spec.loader.exec_module(ap)
+    return ap
+
+
+@pytest.mark.parametrize("at", [0x100, 0x101, 0x102, 0x103])
+def test_more_check_code(at):
+    """The inserted check, at every alignment: a multiple of 4 long, and its jump lands behind the statements."""
+    ap = _apt_patch()
+    push = bytes([ap.OP_PUSHCONSTBYTE, 1, ap.OP_GETVARIABLE])
+    code = ap._asm_taken(at, push, 2, at + 21)
+    assert len(code) % 4 == 0
+    buf = bytes(at) + code
+    ins, pos = [], at
+    while len(ins) < 8:
+        ins.append(ap._one(buf, pos))
+        pos = ins[-1].nxt
+    assert [i.op for i in ins] == [ap.OP_PUSHZERO, ap.OP_PUSHCONSTBYTE, ap.OP_GETVARIABLE, ap.OP_PUSHCONSTBYTE,
+                                   ap.OP_CALLMETHOD, ap.OP_PUSHLONG, ap.OP_EQUALS2, ap.OP_IF]
+    assert ins[5].vals[0] == ap.CHOOSEF_MORE_ID == nf.MORE_ID
+    assert ins[7].target == at + len(code) + 21
+
+
+@pytest.mark.parametrize("at", [0x100, 0x101, 0x102, 0x103])
+def test_more_index_code(at):
+    """The Team screen's index: 999999 on the stack becomes 124 - (0 - slot), any other ID stays, and the code is a
+    multiple of 4 long at every alignment."""
+    ap = _apt_patch()
+    push = bytes([ap.OP_PUSHCONSTBYTE, 1, ap.OP_GETVARIABLE])
+    code = ap._asm_index(at, push)
+    assert len(code) % 4 == 0
+    buf = bytes(at) + code
+    for value, slot, want in ((nf.MORE_ID, 0, 124), (nf.MORE_ID, 3, 127), (1010, 2, 1010), (56, 1, 56)):
+        stack, pos = [value], at
+        while pos < len(buf):
+            i = ap._one(buf, pos)
+            pos = i.nxt
+            if i.op == ap.OP_PUSHDUPLICATE:
+                stack.append(stack[-1])
+            elif i.op in (ap.OP_PUSHLONG, ap.OP_PUSHBYTE):
+                stack.append(i.vals[0])
+            elif i.op == ap.OP_PUSHZERO:
+                stack.append(0)
+            elif i.op == ap.OP_PUSHCONSTBYTE:
+                stack.append("nConID")
+            elif i.op == ap.OP_GETVARIABLE:
+                assert stack.pop() == "nConID"
+                stack.append(slot)
+            elif i.op == ap.OP_EQUALS2:
+                stack.append(stack.pop() == stack.pop())
+            elif i.op == ap.OP_NOT:
+                stack.append(not stack.pop())
+            elif i.op == ap.OP_SUBTRACT:
+                b = stack.pop()
+                stack.append(stack.pop() - b)
+            elif i.op == ap.OP_POP:
+                stack.pop()
+            else:
+                assert i.op == ap.OP_IF
+                pos = i.target if stack.pop() else pos
+        assert stack == [want]
+
+
+@needs_dump
+def test_grid_pictures_by_url_patch():
+    """apt-patch on the user's own chooseF2/3/4: the three picture calls each get the community thumb call, the
+    helper is defined, the copy verifies, and only the action item's pointer changes in place. Version 7: a pick of
+    the MORE cell takes no fighter (ticket #265); the game's own two statements stay for every other cell."""
+    ap = _apt_patch()
     from ffnycontent import viv
     screens = viv.Archive(str(GAME / "screens" / "screens.viv"))
-    assert ap.PATCH_VERSION >= 6
+    assert ap.PATCH_VERSION >= 7
     for name in ap.CHOOSEF_ENTRIES:
         new_raw, lines = ap.choosef_patcher(name)(screens.raw(screens.find(name)))
-        assert any("grid pictures by URL: 308 bytes inserted" in line for line in lines), lines
+        team = name == "screens/battle/chooseF4.big"     # its picks go on to the Team screen, as their banks
+        assert any("grid pictures by URL: %d bytes inserted" % (360 if team else 332) in line
+                   and "a pick of MORE takes no fighter" in line
+                   and ("the Team screen gets its bank" in line) == team for line in lines), lines
+
+
+@needs_dump
+def test_more_check_is_verified():
+    """A check for another ID, or one that jumps elsewhere, is refused."""
+    ap = _apt_patch()
+    from ffnycontent import viv
+    screens = viv.Archive(str(GAME / "screens" / "screens.viv"))
+    name = sorted(ap.CHOOSEF_ENTRIES)[0]
+    movie = ap.CHOOSEF_ENTRIES[name][0]
+    files = ap.inner_files(ap.refpack_decode(screens.raw(screens.find(name))))
+    apt, const = files[movie + ".apt"], files[movie + ".const"]
+    new, info = ap.build_choosef_grid(apt, const)
+    ap.verify_choosef_grid(apt, new, info)
+    more = new.index(bytes([ap.OP_PUSHLONG]) + struct.pack("<i", nf.MORE_ID))
+    for at in (more + 1, more + 8):
+        bad = bytearray(new)
+        bad[at] ^= 4
+        with pytest.raises(ap.PatchError):
+            ap.verify_choosef_grid(apt, bytes(bad), info)
 
 
 @needs_dump

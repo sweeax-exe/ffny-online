@@ -321,6 +321,16 @@ void sub_001C6CD0_enter(void)
 void ws_apt_load_begin(uint32_t name);
 void ws_apt_load_done(uint32_t apt);
 void sub_001810B0_enter(void) { ws_apt_load_begin(MEM32(g_esp + 8)); fighter_banks_movie_load(g_esp + 8); }
+/* The APT loader's step (no arguments, once a frame from sub_00068D90): starts the next queued movie file or hands a
+ * loaded one over. It rests while a MORE pick waits for its community window. */
+extern void sub_00181D20_gen(void);
+void sub_00181D20(void)
+{
+    if (fighter_banks_window_holds()) { g_eax = 0; g_esp += 4; return; }
+    sub_00181D20_gen();
+}
+/* The asynchronous file open (cdecl: path, flags); from the APT loader's queue (sub_00181BF0) it opens a picture's .big. */
+void sub_001E6690_enter(void) { if (MEM32(g_esp) == 0x00181CF5u) fighter_banks_picture_file(g_esp + 4); }
 void sub_00056F50_enter(void) { ws_apt_load_done(MEM32(g_esp + 8)); }
 /* DynamicLoader's ELF parser: the input descriptor's +0x10 is the raw header,
  * still before section fixup, relocation and vertex-buffer upload. */

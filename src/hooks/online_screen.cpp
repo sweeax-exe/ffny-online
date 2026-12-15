@@ -7995,6 +7995,7 @@ bool take_community_window_request()
 {
     int slot;
     if (!fighter_banks_take_window(&slot)) return false;
+    fighter_banks_window_drawn(1);
     g_cw.slot = slot;
     const FighterBanksEntry *e = fighter_banks_bound(slot);
     g_cw.sel = 0;
@@ -8012,7 +8013,10 @@ bool draw_community_window(ImVec2 display)
     Pad idle = {};
     Pad pad = GetTickCount64() - g_cw.opened > 300 ? read_pad() : idle;    // not the A that picked MORE
     int r = community_window(ImGui::GetForegroundDrawList(), f, pad, &g_cw.sel);
-    if (!r) return false;
+    if (!r) {
+        fighter_banks_window_drawn(1);
+        return false;
+    }
     if (r == 1) {
         const FighterBanksEntry *e = fighter_banks_at(g_cw.sel);
         if (e) fighter_banks_bind(g_cw.slot, e->id);
@@ -8020,6 +8024,7 @@ bool draw_community_window(ImVec2 display)
     } else {
         fprintf(stderr, "[BANKS] community window: back (slot %d keeps what MORE gave it)\n", g_cw.slot);
     }
+    fighter_banks_window_drawn(0);
     return true;
 }
 

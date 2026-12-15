@@ -10,17 +10,29 @@
 static const int kCommunityCols = 4, kCommunityRows = 3, kCommunityPage = kCommunityCols * kCommunityRows;
 
 // RECOMP_TEST_COMMUNITY_KEYS=<left|right|up|down|lb|rb|a|b>,... (tests): the open window takes these presses, one
-// every 700 ms, as if from a pad (the test copies' virtual pads do not reach the overlay's ImGui).
+// every 700 ms, as if from a pad (the test copies' virtual pads do not reach the overlay's ImGui). Lists separated by
+// '/' are for one opening each (the last one for every later opening): "right,a/down,a" takes two different fighters.
+static const char *last_list(const char *keys)
+{
+    const char *slash = strrchr(keys, '/');
+    return slash ? slash + 1 : keys;
+}
+
 void community_test_keys(Pad &pad, bool opened_now)
 {
     static const char *keys = getenv("RECOMP_TEST_COMMUNITY_KEYS");
     static const char *at;
     static ULONGLONG next;
     if (!keys || !*keys) return;
-    if (opened_now) { at = keys; next = GetTickCount64() + 1200; return; }
-    if (!at || !*at || GetTickCount64() < next) return;
+    if (opened_now) {
+        const char *more = at ? strchr(at, '/') : NULL;
+        at = !at ? keys : more ? more + 1 : last_list(keys);
+        next = GetTickCount64() + 1200;
+        return;
+    }
+    if (!at || !*at || *at == '/' || GetTickCount64() < next) return;
     next = GetTickCount64() + 700;
-    size_t n = strcspn(at, ",");
+    size_t n = strcspn(at, ",/");
     if (!strncmp(at, "left", n)) pad.left = true;
     else if (!strncmp(at, "right", n)) pad.right = true;
     else if (!strncmp(at, "up", n)) pad.up = true;

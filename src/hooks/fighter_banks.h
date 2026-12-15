@@ -113,10 +113,15 @@ void fighter_banks_funccall_after(const char *text);
 /* The APT movie loader (sub_001810B0: archive, name, &apt, &const), name at guest address name_arg: a picture of a
  * bound bank (".._124_.." names) is loaded under its fighter's own ID (the argument re-pointed at a copy). */
 void fighter_banks_movie_load(uint32_t name_arg);
+/* The same for the file that picture comes from (the loader's asynchronous open; offline only). */
+void fighter_banks_picture_file(uint32_t path_arg);
 
 /* MORE on a select screen bound the slot to a first fighter and asks for the community window (the paged list,
  * online_screen.cpp): 1 once per request, with the slot. */
 int fighter_banks_take_window(int *slot);
+/* The window is on screen (each frame) or has closed; and whether the front end's movie loader waits for it. */
+void fighter_banks_window_drawn(int open);
+int fighter_banks_window_holds(void);
 /* The window's choice: bank `slot` holds fighter id from now on (offline; 0 when it cannot). */
 int fighter_banks_bind(int slot, int id);
 

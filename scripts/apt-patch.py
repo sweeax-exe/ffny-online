@@ -61,6 +61,9 @@ every internal pointer there is an absolute offset):
     (front-end ID 1000 and up, past thumbAll's frames): the screen's main action is copied to the end of
     the .apt with a call after each of the grid's three gotoAndStop calls to a function of its own that,
     for such an ID, loads `thumbs/thumb<ID>[off].swf` by URL (see build_choosef_grid);
+    patch version 7 adds a check to that copy: a pick of the MORE cell (ID 999999, which opens the community
+    window for the slot) does not mark the cell as taken, so every slot can open the window (see _asm_taken),
+    and chooseF4 hands the Team screen the slot's bank for it (see _asm_index);
   * the `.apt` is re-laid out in its BIGF (other inner files byte-identical),
     wrapped as a literal-only RefPack stream, appended to the archive copy, and
     its directory record and the header total size are updated.
@@ -106,11 +109,12 @@ NEW_POS = (-61.0, 95.5)           # bottom-left cell: its poster's centre (-62.5
                                   # (+1.5, +1.5) offset every other slot's hit target has
 
 NEW_CLIP_NAME = "mmOnline"
-PATCH_VERSION = 6                 # 1: slot 6 + Focus/Open; 2: + per-frame Online.Tick();
+PATCH_VERSION = 7                 # 1: slot 6 + Focus/Open; 2: + per-frame Online.Tick();
                                   # 3: + the ONLINE poster painted into the poster wall textures;
                                   # 4: + the same per-frame Online.Tick() on battle/cmtype;
                                   # 5: + the community fighters' grid pictures on battle/chooseF2/3/4;
-                                  # 6: + grid pictures by URL for fighters beyond the places (ID 1000 and up)
+                                  # 6: + grid pictures by URL for fighters beyond the places (ID 1000 and up);
+                                  # 7: + the MORE cell of battle/chooseF2/3/4 is never a taken fighter
 CLIP_EVENT_ENTERFRAME = 0x02
 PLACE_HAS_CLIP_ACTIONS = 0x80
 CMD_TICK = "Online.Tick()"
@@ -1113,13 +1117,27 @@ def verify_choosef_apt(apt, new_apt, info):
 # with the cell's clip, its ID and "off" (redraw, deselect) or "" (select): the picture is loaded by its URL, so any ID
 # has one (screens/thumbs/thumb<ID>.big and thumb<ID>off.big, which the composer writes for every such fighter). The
 # function is defined at the end of the screen's main frame action. The action is copied to the end of the .apt with
-# the four insertions (each a multiple of 4 bytes, so every aligned operand keeps its alignment), every branch and
+# the insertions (each a multiple of 4 bytes, so every aligned operand keeps its alignment), every branch and
 # function size that spans one is re-computed, and the frame's action item points at the copy; the original bytes
 # stay where they are.
 
 CHOOSEF_GRID_FUNC = "nfCommunityThumb"
 CHOOSEF_GRID_EMPTY_FRAME = 279          # 1-based: frame 278, after the RemoveObject of frame 249 and no action
 CHOOSEF_GRID_FIRST_ID = 1000
+# Patch version 7. A pick marks its character as taken (keyXHandler: oSelectedChar.iTakenBy = nConID, then
+# showCharTaken(nConID, oSelectedChar)), and the cell then refuses every other slot. MORE is a door, not a fighter:
+# each slot that picks it takes its own from the community window, so for its ID those two statements are skipped:
+#     if (oSelectedChar.getID() != 999999) { oSelectedChar.iTakenBy = nConID; showCharTaken(nConID, oSelectedChar); }
+# Everything else of the pick (the ready mark, ControllerSetup) is as for any cell. Back gives iTakenBy its free
+# value again, which MORE never left.
+CHOOSEF_MORE_ID = 999999                # FB_MORE_ID, src/hooks/fighter_banks.h
+# chooseF4 also tells the Team screen (chsTeam4) each slot's character: _root.ml_CharacterIndex[nConID] = getID(). That
+# screen loads portrait/t_CT/t_CT_<ID> and p_CT/p_CT_<ID + 1> and takes no input before every one is there, so with
+# MORE's ID, which has no picture, it stood still for good. It gets the slot's bank instead (124 + nConID, the feID the
+# window's fighter plays under), whose pictures the host opens as the bound fighter's (fighter_banks_picture_file).
+CHOOSEF_FIRST_BANK = 124                # FB_FIRST_BANK
+CHOOSEF_INDEX_MOVIE = "chooseF4"
+OP_PUSHLONG, OP_PUSHDUPLICATE = 0xB7, 0x4C
 OP_SUBTRACT, OP_LESS2, OP_GETMEMBER_STACK, OP_CALLFUNCPOP, OP_PUSHSHORT = 0x0B, 0x48, 0x4E, 0x5B, 0xB6
 OP_PUSHCONSTWORD, OP_PUSHCONSTBYTE, OP_PUSHVALUEOFVAR, OP_GETNAMEDMEMBER = 0xA3, 0xA2, 0xAE, 0xAF
 OP_DEFINELOCAL = 0x3C
@@ -1196,6 +1214,53 @@ def _grid_sites(apt, ins, strings):
     if len(sites) != 3 or sorted(s[3] for s in sites) != ["", "off", "off"]:
         raise PatchError("the grid's picture calls are not the three expected (%d found)" % len(sites))
     return sites
+
+
+def _taken_site(apt, ins, strings):
+    """The pick's two statements in keyXHandler that mark a character as taken: (their first address, the
+    instructions that push oSelectedChar, getID's operand, the address after the statements)."""
+    slots = pool_slots(apt, ins)
+
+    def name(i):
+        return strings[slots[i.vals[0]]] if i.vals and i.vals[0] < len(slots) else None
+
+    body = [i for i in ins if i.op == OP_DEFFUNC and i.vals[0] and cstr(apt, i.vals[0]) == "keyXHandler"]
+    if len(body) != 1:
+        raise PatchError("keyXHandler is not defined once (%d)" % len(body))
+    b, size = body[0].body
+    code = decode(apt, b, b + size)
+    ops = [OP_PUSHCONSTWORD, OP_GETVARIABLE, OP_PUSHCONSTBYTE, OP_PUSHCONSTWORD, OP_GETVARIABLE, OP_SETMEMBER,
+           OP_PUSHCONSTWORD, OP_GETVARIABLE, OP_PUSHCONSTWORD, OP_GETVARIABLE, OP_PUSHBYTE, OP_PUSHCONSTWORD,
+           OP_CALLFUNCPOP]
+    names = {0: "oSelectedChar", 2: "iTakenBy", 3: "nConID", 6: "oSelectedChar", 8: "nConID", 11: "showCharTaken"}
+    found = []
+    for j in range(len(code) - len(ops) + 1):
+        seq = code[j:j + len(ops)]
+        if [i.op for i in seq] == ops and all(name(seq[k]) == v for k, v in names.items()) and seq[10].vals[0] == 2:
+            found.append(seq)
+    get_id = {i.vals[0] for i in code if i.op == OP_PUSHCONSTBYTE and name(i) == "getID"}
+    if len(found) != 1 or len(get_id) != 1:
+        raise PatchError("the pick's taken mark is not the one expected (%d found)" % len(found))
+    seq = found[0]
+    if any(i.op in (OP_BRANCH, OP_IF) and seq[0].addr < i.target < seq[-1].nxt for i in code):
+        raise PatchError("a branch leads into the pick's taken mark")
+    return seq[0].addr, apt[seq[0].addr:seq[1].nxt], get_id.pop(), seq[-1].nxt
+
+
+def _asm_taken(at, push_char, get_id, after):
+    """if (oSelectedChar.getID() == CHOOSEF_MORE_ID) skip the statements from ``at`` (where this goes in) to
+    ``after``."""
+    a = Asm(at)
+    a.op(OP_PUSHZERO)
+    a.buf += push_char
+    a.op(OP_PUSHCONSTBYTE, get_id, OP_CALLMETHOD, OP_PUSHLONG)
+    a.buf += struct.pack("<i", CHOOSEF_MORE_ID)
+    a.op(OP_EQUALS2)
+    branch = a.op_u32(OP_IF, 0)
+    behind = len(a.buf)
+    a.pad_to_multiple_of_4()
+    a.patch_u32(branch, len(a.buf) - behind + (after - at))      # the two statements follow the insertion
+    return bytes(a.buf)
 
 
 def _relocate(apt, start, ins, inserts):
@@ -1307,9 +1372,10 @@ def _asm_function(at, sp):
     return bytes(a.buf)
 
 
-def build_choosef_grid(apt, const):
-    """The community fighters' grid pictures by URL (patch version 6). `apt` may already carry the places' frame
-    actions (build_choosef_apt). Returns (new .apt, info)."""
+def build_choosef_grid(apt, const, team=False):
+    """The community fighters' grid pictures by URL (patch version 6) and the MORE cell (version 7; ``team``: the
+    screen whose picks go on to the Team screen, chooseF4). `apt` may already carry the places' frame actions
+    (build_choosef_apt). Returns (new .apt, info)."""
     if len(apt) % 4:
         raise PatchError("the .apt length %d is not a multiple of 4" % len(apt))
     item, start, ins, strings = _main_action(apt, const)
@@ -1340,6 +1406,11 @@ def build_choosef_grid(apt, const):
     new_start = pos + len(data)
     inserts = [(after, _asm_site(after, clip, idexpr, sp["off"] if sfx else sp["on"], sp["func"]))
                for after, clip, idexpr, sfx in sites]
+    taken = _taken_site(apt, ins, strings)
+    inserts.append((taken[0], _asm_taken(*taken)))
+    index = _index_site(apt, ins, strings) if team else None
+    if index:
+        inserts.append((index[0], _asm_index(*index)))
     inserts.append((ins[-1].addr, _asm_function(ins[-1].addr, sp)))
     block, moved = _relocate(apt, start, ins, inserts)
     new_apt = bytearray(apt) + data + block
@@ -1347,13 +1418,70 @@ def build_choosef_grid(apt, const):
         new_apt.append(0)
     struct.pack_into("<I", new_apt, item + 4, new_start)
     info = dict(item=item, start=start, end=end, new_start=new_start, sites=[s[0] for s in sites],
-                inserted=sum(len(c) for _, c in inserts), strings=sp, moved=moved)
+                inserted=sum(len(c) for _, c in inserts), strings=sp, moved=moved, taken=taken,
+                index=index)
     return bytes(new_apt), info
+
+
+def _index_site(apt, ins, strings):
+    """Where keyXHandler stores the picked ID for the Team screen: (the address of the SetMember, the instructions
+    that push nConID)."""
+    slots = pool_slots(apt, ins)
+
+    def name(i):
+        return strings[slots[i.vals[0]]] if i.vals and i.vals[0] < len(slots) else None
+
+    body = [i for i in ins if i.op == OP_DEFFUNC and i.vals[0] and cstr(apt, i.vals[0]) == "keyXHandler"]
+    if len(body) != 1:
+        raise PatchError("keyXHandler is not defined once (%d)" % len(body))
+    b, size = body[0].body
+    code = decode(apt, b, b + size)
+    ops = [OP_PUSHVALUEOFVAR, OP_PUSHCONSTWORD, OP_GETMEMBER_STACK, OP_PUSHCONSTWORD, OP_GETVARIABLE, OP_PUSHZERO,
+           OP_PUSHCONSTWORD, OP_GETVARIABLE, OP_PUSHCONSTBYTE, OP_CALLMETHOD, OP_SETMEMBER]
+    names = {0: "_root", 1: "ml_CharacterIndex", 3: "nConID", 6: "oSelectedChar", 8: "getID"}
+    found = [code[j:j + len(ops)] for j in range(len(code) - len(ops) + 1)
+             if [i.op for i in code[j:j + len(ops)]] == ops
+             and all(name(code[j + k]) == v for k, v in names.items())]
+    if len(found) != 1:
+        raise PatchError("the pick's character index is not the one expected (%d found)" % len(found))
+    seq = found[0]
+    if any(i.op in (OP_BRANCH, OP_IF) and seq[0].addr < i.target < seq[-1].nxt for i in code):
+        raise PatchError("a branch leads into the pick's character index")
+    return seq[-1].addr, apt[seq[3].addr:seq[4].nxt]
+
+
+def _asm_index(at, push_slot):
+    """The ID on the stack: CHOOSEF_MORE_ID becomes the slot's bank, CHOOSEF_FIRST_BANK - (0 - nConID) (a number
+    whatever type nConID has)."""
+    a = Asm(at)
+    a.op(OP_PUSHDUPLICATE, OP_PUSHLONG)
+    a.buf += struct.pack("<i", CHOOSEF_MORE_ID)
+    a.op(OP_EQUALS2, OP_NOT)
+    branch = a.op_u32(OP_IF, 0)
+    behind = len(a.buf)
+    a.op(OP_POP, OP_PUSHBYTE, CHOOSEF_FIRST_BANK, OP_PUSHZERO)
+    a.buf += push_slot
+    a.op(OP_SUBTRACT, OP_SUBTRACT)
+    a.patch_u32(branch, len(a.buf) - behind)
+    a.pad_to_multiple_of_4()
+    return bytes(a.buf)
+
+
+def _one(buf, at):
+    """The one instruction at ``at``."""
+    for size in range(1, 24):
+        try:
+            got = decode(buf, at, at + size)
+        except (PatchError, struct.error, IndexError):
+            continue
+        if len(got) == 1:
+            return got[0]
+    raise PatchError("no instruction at 0x%X" % at)
 
 
 def verify_choosef_grid(apt, new_apt, info):
     """The copy decodes to its exact end with every function body to its size and every branch on an instruction;
-    it is the original instruction for instruction (branch offsets and sizes aside) plus the four insertions; the
+    it is the original instruction for instruction (branch offsets and sizes aside) plus the five insertions; the
     only original bytes changed are the action item's pointer."""
     item, start, new_start = info["item"], info["start"], info["new_start"]
     for off in range(0, len(apt), 4):
@@ -1389,8 +1517,33 @@ def verify_choosef_grid(apt, new_apt, info):
             k += 1
     if k != len(a):
         raise PatchError("the copied action lost original instructions (%d of %d matched)" % (k, len(a)))
-    return "grid pictures by URL: %d bytes inserted at 0x%s, main action copied to 0x%X" % (
-        info["inserted"], ", 0x".join("%X" % s for s in info["sites"]), new_start)
+    # the taken mark: for MORE a jump over exactly its two statements
+    at, _, _, after = info["taken"]
+    here = new_start + info["moved"](at, False)
+    ins = []
+    while len(ins) < 8:
+        ins.append(_one(new_apt, ins[-1].nxt if ins else here))
+    ops = [OP_PUSHZERO, OP_PUSHCONSTWORD, OP_GETVARIABLE, OP_PUSHCONSTBYTE, OP_CALLMETHOD, OP_PUSHLONG, OP_EQUALS2,
+           OP_IF]
+    end = new_start + info["moved"](after, True)
+    if ([i.op for i in ins] != ops or ins[5].vals[0] != CHOOSEF_MORE_ID or ins[7].target != end
+            or new_apt[end - (after - at):end] != apt[at:after]):
+        raise PatchError("the MORE cell's check at 0x%X does not skip the taken mark" % here)
+    team = ""
+    if info["index"]:
+        store, _ = info["index"]
+        here = new_start + info["moved"](store, False)
+        ins = []
+        while len(ins) < 12:
+            ins.append(_one(new_apt, ins[-1].nxt if ins else here))
+        if ([i.op for i in ins] != [OP_PUSHDUPLICATE, OP_PUSHLONG, OP_EQUALS2, OP_NOT, OP_IF, OP_POP, OP_PUSHBYTE,
+                                    OP_PUSHZERO, OP_PUSHCONSTWORD, OP_GETVARIABLE, OP_SUBTRACT, OP_SUBTRACT]
+                or ins[1].vals[0] != CHOOSEF_MORE_ID or ins[4].target != ins[-1].nxt
+                or ins[6].vals[0] != CHOOSEF_FIRST_BANK):
+            raise PatchError("the Team screen's character index at 0x%X is not the slot's bank" % here)
+        team = ", the Team screen gets its bank (0x%X)" % store
+    return ("grid pictures by URL: %d bytes inserted at 0x%s, main action copied to 0x%X; a pick of MORE takes no "
+            "fighter (0x%X)%s" % (info["inserted"], ", 0x".join("%X" % s for s in info["sites"]), new_start, at, team))
 
 
 def choosef_patcher(entry_name):
@@ -1407,7 +1560,7 @@ def choosef_patcher(entry_name):
             raise PatchError("%s.apt/.const do not match the expected hashes" % movie)
         places_apt, info = build_choosef_apt(apt, const, sprite)
         lines = ["verify %s.apt: %s" % (movie, verify_choosef_apt(apt, places_apt, info))]
-        new_apt, grid = build_choosef_grid(places_apt, const)
+        new_apt, grid = build_choosef_grid(places_apt, const, movie == CHOOSEF_INDEX_MOVIE)
         lines.append("verify %s.apt: %s" % (movie, verify_choosef_grid(places_apt, new_apt, grid)))
         new_payload = rebuild_bigf(payload, {movie + ".apt": new_apt})
         new_files = inner_files(new_payload)

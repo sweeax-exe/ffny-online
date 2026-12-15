@@ -21,7 +21,10 @@ static uint32_t g_bank_off[FB_BANKS];
 static int g_ready;
 static int g_bound[FB_BANKS] = { -1, -1, -1, -1 };
 static uint32_t g_checked_base;     /* the loaded database whose bank rows were checked */
-static volatile int g_window_req, g_window_slot;
+static volatile int g_window_req[FB_BANKS];     /* slots whose MORE pick waits for the community window (two pads
+                                                 * can pick MORE at once: each gets its window, one after the other) */
+static volatile ULONGLONG g_window_asked;       /* when the last MORE pick asked for its window */
+static volatile ULONGLONG g_window_drawn;       /* when the open window was last drawn, 0: closed */
 static int g_listing;               /* Game.ResetFighterList runs: the bank rows read as themselves */
 static volatile int g_online_lineup;    /* build 86: online, the match being set up (automatch) names community
                                          * fighters: START carried their numbers (CAPS_UNLIMITED), every PC of the
@@ -174,7 +177,8 @@ static int before_select(const char *command, char *out, size_t out_size)
     if (thumb < 0) { g_pick_n = 0; return 0; }                        /* clear all */
     if (g_pick_n >= FB_BANKS) g_pick_n = 0;
     if (id < FB_FIRST_LOGICAL || !fighter_banks_ready()) {
-        g_pick_bank[g_pick_n++] = -1;
+        /* a window pick comes as its bank (apt-patch version 7) and goes to the game as it is */
+        g_pick_bank[g_pick_n++] = id >= FB_FIRST_BANK && id < FB_FIRST_BANK + FB_BANKS ? id - FB_FIRST_BANK : -1;
         if (g_pick_n == FB_BANKS) g_pick_n = 0;
         if (id < FB_FIRST_LOGICAL) return 0;
         replacement = 55;
@@ -207,9 +211,14 @@ int fighter_banks_before_call(const char *command, char *out, size_t out_size)
     g_listing = !strcmp(command, "Game.ResetFighterList()");
     if (!strncmp(command, "Controller.ControllerSelect(", 28)) return before_select(command, out, out_size);
     if (strncmp(command, "Controller.ControllerSetup(", 27)) return 0;
-    if (!strncmp(command, "Controller.ControllerSetup(-1,", 30)) g_pick_n = 0;   /* a new set-up: no picks yet */
+    if (!strncmp(command, "Controller.ControllerSetup(-1,", 30)) {     /* a new set-up: no picks yet */
+        g_pick_n = 0;
+        for (slot = 0; slot < FB_BANKS; slot++) g_window_req[slot] = 0;
+        slot = -1;
+    }
     fighter_banks_rewrite_setup(command, -1, out, out_size, &slot, &id);
     if (slot < 0 || slot >= FB_BANKS) return 0;
+    g_window_req[slot] = 0;             /* the slot's last pick counts */
     if (id < FB_FIRST_LOGICAL) {
         if (g_bound[slot] >= 0 && fighter_banks_index(id) != slot) {
             fprintf(stderr, "[BANKS] slot %d: feID %d, bank %d released (was %d \"%s\")\n", slot, id,
@@ -226,8 +235,8 @@ int fighter_banks_before_call(const char *command, char *out, size_t out_size)
             for (k = 0; k < m && shelf[k] != g_fb[i].id; k++) {}
             if (k == m) { idx = i; break; }
         }
-        g_window_slot = slot;
-        g_window_req = 1;
+        g_window_asked = GetTickCount64();
+        g_window_req[slot] = 1;
         fprintf(stderr, "[BANKS] slot %d: MORE, the community window opens (%d fighters)\n", slot, g_fb_n);
         id = g_fb[idx].id;
     }
@@ -291,10 +300,34 @@ uint32_t fighter_banks_record(uint32_t database, uint32_t record, uint32_t calle
 
 int fighter_banks_take_window(int *slot)
 {
-    if (!g_window_req) return 0;
-    g_window_req = 0;
-    if (slot) *slot = g_window_slot;
-    return 1;
+    int s;
+    for (s = 0; s < FB_BANKS; s++) {
+        if (!g_window_req[s]) continue;
+        g_window_req[s] = 0;
+        if (slot) *slot = s;
+        return 1;
+    }
+    return 0;
+}
+
+void fighter_banks_window_drawn(int open)
+{
+    ULONGLONG now = GetTickCount64();
+    g_window_drawn = open ? now : 0;
+    if (!open) g_window_asked = now;    /* another slot's request waits its turn from here */
+}
+
+/* A MORE pick waits for its window's choice: the front end's movie loader rests meanwhile (sub_00181D20 in
+ * recomp_manual.c). The last pick leaves the select screen at once, and the next one (the Team screen, the venue map
+ * or straight the loading screen) would load the pictures of, and fight with, the fighter MORE bound first. Both
+ * conditions run out by themselves, so a window that never comes cannot keep the loader. */
+int fighter_banks_window_holds(void)
+{
+    ULONGLONG now = GetTickCount64(), drawn = g_window_drawn;
+    int s;
+    if (drawn && now - drawn < 500) return 1;
+    for (s = 0; s < FB_BANKS; s++) if (g_window_req[s]) return now - g_window_asked < 1500;
+    return 0;
 }
 
 int fighter_banks_bind(int slot, int id)
@@ -400,6 +433,34 @@ void fighter_banks_movie_load(uint32_t name_arg)
     if (!fighter_banks_picture_name(name, map, out, sizeof out) || !(buf = name_copy(out))) return;
     if (told++ < 40) fprintf(stderr, "[BANKS] picture %s loads as %s\n", name, out);
     MEM32(name_arg) = buf;
+}
+
+/* The loader's file request: "<root>screens/.../p_ML_125_2p.big". The movie loader below it looks the .apt up in this
+ * .big by name, so the file has to be the bound fighter's too: with only the name mapped it searched the bank's
+ * placeholder file and the card stayed empty (loading screen, match summary; ticket #265). Offline only: an online
+ * match asks for the same files as before. */
+void fighter_banks_picture_file(uint32_t path_arg)
+{
+    static unsigned told;
+    char path[160], out[192];
+    int map[FB_BANKS], k, any = 0;
+    uint32_t p, i, buf;
+    if (!g_ready || ffny_online_locked() || part_off("movies")) return;
+    for (k = 0; k < FB_BANKS; k++) {
+        map[k] = g_bound[k] >= 0 ? g_fb[g_bound[k]].id : -1;
+        any |= map[k] >= 0;
+    }
+    if (!any || (p = MEM32(path_arg)) < 0x10000u) return;
+    for (i = 0; i < sizeof path - 1 && MEM8(p + i); i++) path[i] = (char)MEM8(p + i);
+    path[i] = 0;
+    if (!fighter_banks_picture_name(path, map, out, sizeof out)) return;
+    {   /* the opener copies the path before it returns: one buffer is enough */
+        static uint32_t path_buf;
+        if (!(buf = guest_buffer(&path_buf, 192))) return;
+    }
+    put_guest(buf, out);
+    if (told++ < 40) fprintf(stderr, "[BANKS] picture file %s loads as %s\n", path, out);
+    MEM32(path_arg) = buf;
 }
 
 void fighter_banks_call_done(const char *text)
