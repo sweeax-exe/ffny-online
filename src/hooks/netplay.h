@@ -387,6 +387,8 @@ void netplay_lobby_spectate(const char *code);
 /* Tests: the fights of their START a spectator that came late did not watch (the test knockout's "alt"
  * counts the fights as the players count them). */
 int netplay_fights_skipped(void);
+/* The spectator's ESC (any thread): stop watching the running match, as START on its controller does. */
+void netplay_spectate_stop(void);
 int netplay_spectating(void);   /* 1 while this PC watches a room or one of its matches */
 /* 1 while this PC only listens to the room's voice chat: a spectator, or a watcher in an ordinary room.
  * A hill room's waiting players watch as members and still talk among themselves (build 70). */

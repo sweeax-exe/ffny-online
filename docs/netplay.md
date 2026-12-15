@@ -120,7 +120,7 @@ joining it (relays that take spectators; not King of the Hill or ranked rooms). 
 SPECTATING and the players' cards; the players see "WATCHING: <names>". Every match that starts while
 the spectator is there is run on its PC from the players' inputs (no local fighter) and shown with a
 "SPECTATING" notice; afterwards its game goes through the summary by itself and is back in the room
-for the next match. START during the fight stops watching (then Quit in the pause menu); B leaves the
+for the next match. START on the controller or ESC on the keyboard stops watching the fight (ENTER is the room chat); B leaves the
 room. A match already running is watched from the next one. Design and limits:
 `docs/research/spectator-mode.md`. Tests: `RECOMP_NETPLAY=spectate` (watch the first listed room, or
 `RECOMP_NETPLAY_SPECTATE=<code>`), `RECOMP_TEST_READY_SPECTATORS=<n>` on the players (ready only while

@@ -4860,6 +4860,7 @@ extern "C" int pc_ui_window_message(HWND window, UINT msg, WPARAM wp, LPARAM lp)
             }
         }
         ui_unlock();
+        if ((route & RTS_ROUTE_STOP) && !(lp & (1 << 30))) netplay_spectate_stop();
         return (route & RTS_ROUTE_KEEP) ? 1 : 0;
     }
     if (!g_open.load() && !note) return 0;

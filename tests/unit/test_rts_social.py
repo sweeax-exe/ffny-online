@@ -76,7 +76,10 @@ int main(void)
             { RTS_CHAT_DOCK, 0, RTS_MSG_MOUSEDOWN, 1, 1 }, { RTS_CHAT_DOCK, 1, RTS_MSG_MOUSEDOWN, 1, 0 },
             { RTS_CHAT_DOCK, 1, RTS_MSG_MOUSEUP, 0, 1 }, { RTS_CHAT_DOCK, 0, RTS_MSG_MOUSEMOVE, 0, 0 },
             { RTS_CHAT_DOCK, 0, RTS_MSG_OTHER, 0, 0 }, { RTS_CHAT_BAR, 0, RTS_MSG_KEYDOWN, 0x0D, 0 },
-            { RTS_CHAT_BAR, 1, RTS_MSG_KEYDOWN, 'W', 0 },
+            { RTS_CHAT_BAR, 1, RTS_MSG_KEYDOWN, 'W', 0 }, { RTS_CHAT_BAR, 1, RTS_MSG_KEYDOWN, 0x0D, 0 },
+            { RTS_CHAT_BAR, 0, RTS_MSG_KEYUP, 0x0D, 0 }, { RTS_CHAT_BAR, 0, RTS_MSG_KEYDOWN, 0x1B, 0 },
+            { RTS_CHAT_BAR, 1, RTS_MSG_KEYDOWN, 0x1B, 0 }, { RTS_CHAT_NONE, 0, RTS_MSG_KEYDOWN, 0x1B, 0 },
+            { RTS_CHAT_DOCK, 0, RTS_MSG_KEYDOWN, 0x1B, 0 }, { RTS_CHAT_BAR, 0, RTS_MSG_SYSKEYDOWN, 0x0D, 0 },
         };
         for (i = 0; i < (int)(sizeof cases / sizeof cases[0]); i++)
             printf("route|%d|%d|%d|%d|%d|%d\n", cases[i][0], cases[i][1], cases[i][2], cases[i][3], cases[i][4],
@@ -192,7 +195,7 @@ def test_the_dock_holds_input_through_the_fight_chat():
 # rts_chat_route's values (rts_social_rules.h)
 NONE, BAR, DOCK = 0, 1, 2
 OTHER, KEYDOWN, SYSKEYDOWN, KEYUP, CHAR, MOUSEDOWN, MOUSEUP, MOUSEMOVE = range(8)
-UI, KEEP = 1, 2
+UI, KEEP, STOP = 1, 2, 4
 ENTER, ESC, TAB, W, K = 0x0D, 0x1B, 0x09, ord('W'), ord('K')
 
 
@@ -228,9 +231,18 @@ def test_clicks_on_the_dock_are_the_docks(out):
 
 
 def test_spectator_bar_gets_the_keyboard_too(out):
+    """Ticket #264: ENTER opened the bar and was the game's START too, which stops the watching. It is the chat's alone
+    now, and ESC is the keyboard's way to stop watching (while typing it only closes the bar)."""
     r = out['route']
-    assert r[(BAR, 0, KEYDOWN, ENTER, 0)] == UI             # a spectator's ENTER reaches the bar (and START as before)
+    assert r[(BAR, 0, KEYDOWN, ENTER, 0)] == UI | KEEP and r[(BAR, 1, KEYDOWN, ENTER, 0)] == UI | KEEP
     assert r[(BAR, 1, KEYDOWN, W, 0)] == UI | KEEP
+    assert r[(BAR, 0, KEYUP, ENTER, 0)] == UI and r[(BAR, 0, SYSKEYDOWN, ENTER, 0)] == UI
+    assert r[(BAR, 0, KEYDOWN, ESC, 0)] == KEEP | STOP and r[(BAR, 1, KEYDOWN, ESC, 0)] == UI | KEEP
+    assert r[(NONE, 0, KEYDOWN, ESC, 0)] == 0 and r[(DOCK, 0, KEYDOWN, ESC, 0)] == UI
+    ui, net = read('src/hooks/pc_ui.cpp'), read('src/hooks/netplay.c')
+    assert 'if ((route & RTS_ROUTE_STOP) && !(lp & (1 << 30))) netplay_spectate_stop();' in ui
+    stop = net[net.index('static int spec_stop_pressed(void)'):]
+    assert 'InterlockedExchange(&g_spec_stop_req, 0)' in stop[:stop.index('\n}\n')]
 
 
 def test_window_messages_reach_the_fight_chat():

@@ -472,6 +472,7 @@ void netplay_crowd_update(void) { sub_00081170(); }
                                  * (u16 each, after the search's choice), and ROOMLIST lists each quick room's (server
                                  * relay/ping_sum.go): two players meeting across relays play on the one with the
                                  * smaller sum of their pings (netservers_sum_move) */
+static void netplay_spectate_stop_clear(void);
 /* build 86: a community fighter number (1000 and up; not the select grid's MORE cell) */
 static int is_number(int fighter) { return fighter >= FB_FIRST_LOGICAL && fighter != FB_MORE_ID; }
 /* Build 86: a community fighter beyond the places (fighter_banks.h, 1000 and up) on the wire: READY's byte is its
@@ -4989,6 +4990,7 @@ static void on_start_as(const uint8_t *b, int len, int watching)
         N.hill_leave_why = "a new fight came";
     }
     N.spec_start_down = 1;          /* a START held from before does not stop the watching */
+    netplay_spectate_stop_clear();
     N.delay = LOBBY_DELAY;
     N.delay_fixed = 0;
     for (i = 0; i < MAXP; i++) N.peer_rtt[i] = -1, N.peer_rb[i] = N.peer_rb_cp[i] = N.peer_rb_must[i] = 0, N.peer_results[i] = N.peer_on_results[i] = 0;
@@ -10198,11 +10200,17 @@ static int spec_test_stop(uint32_t s)
     return 1;
 }
 
-/* START pressed on this PC's own controller (an edge): a spectator stops watching with it. */
+static volatile LONG g_spec_stop_req;       /* ESC on the spectator's keyboard: its ENTER is the chat's, not START */
+void netplay_spectate_stop(void) { InterlockedExchange(&g_spec_stop_req, 1); }
+
+static void netplay_spectate_stop_clear(void) { InterlockedExchange(&g_spec_stop_req, 0); }
+
+/* START pressed on this PC's own controller (an edge), or ESC: a spectator stops watching with it. */
 static int spec_stop_pressed(void)
 {
     XBOX_INPUT_STATE st;
     int down;
+    if (InterlockedExchange(&g_spec_stop_req, 0)) return 1;
     memset(&st, 0, sizeof(st));
     down = xbox_HostInputGetLocalState(&st) == ERROR_SUCCESS && (st.Gamepad.wButtons & 0x0010);
     if (down && !N.spec_start_down) { N.spec_start_down = 1; return 1; }
@@ -12027,6 +12035,7 @@ static void spec_tick(void)
         N.spec_rematch = 1;
         N.toast_until = 0;
         N.spec_start_down = 1;
+        netplay_spectate_stop_clear();
         InterlockedExchange(&N.lockstep, 1);     /* netplay_on_match_start counts the rematch as the players do */
         defjam_menu_call("Game.Rematch()");
         N.spec_rematch = 0;
@@ -12120,6 +12129,7 @@ static void hill_leave_tick(void)
  * results themselves (online_screen.cpp hill_results_strip, drawn from netplay_hill_menu) START goes there at
  * once and START held leaves the room; on a watched fight START goes to the room screen (as before) and held
  * leaves the room. A pick the room could not take (this PC fought) counts from its next fight (hill_pick_tick). */
+
 
 int pc_ui_button_icons(void);       /* pc_ui.h: 2, PlayStation button names */
 

@@ -3883,7 +3883,9 @@ bool fight_chat_draw_impl(ImDrawList *dl, ImVec2 display)
         float x = 20;
         if (spectator)
             x += chip(x, std::string("ENTER / ") + fight_pad_name(), back_is_ptt() ? "ROOM CHAT  (BACK IS PUSH-TO-TALK)" : "ROOM CHAT") + 5;
-        if (quick_ok) chip(x, quick_button_name(), "QUICK CHAT");
+        if (quick_ok) x += chip(x, quick_button_name(), "QUICK CHAT") + 5;
+        // ticket #264: ENTER is the chat's alone, so the keyboard's way out is ESC
+        if (spectator && netplay_in_fight()) chip(x, pc_ui_button_icons() == 2 ? "ESC / OPTIONS" : "ESC / START", "STOP WATCHING");
     }
     if (QW.open && QW.where == QW_FIGHT) quick_wheel(dl, f, display);
     return FC.typing || (QW.open && QW.where == QW_FIGHT);
