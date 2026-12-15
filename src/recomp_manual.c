@@ -2417,6 +2417,17 @@ static void fe_custom_ctrl_guard(void)
     sub_000689B0();
 }
 
+/* A fighter's state handler for a throw let go (state table in sub_001B54D0, one stack argument: the fighter): in
+ * the state's first step it takes the left stick's exact angle as the direction, the only code that reads more of it than
+ * eight directions (netplay_feel_rules.h). netplay.c notes it for the step. */
+extern void sub_001DB1B0(void);
+static void throw_angle_hook(void)
+{
+    uint32_t actor = MEM32(g_esp + 4);
+    if (MEM32(actor + 0x34) == 0) netplay_on_stick_angle(actor);
+    sub_001DB1B0();
+}
+
 recomp_func_t recomp_lookup_manual(uint32_t xbox_va)
 {
     if (xbox_va == 0x000766B0u)
@@ -2462,6 +2473,8 @@ recomp_func_t recomp_lookup_manual(uint32_t xbox_va)
         return new_fighters_unlock_list;
     if (xbox_va == 0x000546B0u)         /* Unlock.GetGlobalCharUnlockInfo: the same count */
         return new_fighters_unlock_info;
+    if (xbox_va == 0x001DB1B0u)
+        return throw_angle_hook;
     if (xbox_va == 0x00081170u)         /* the crowd's update: its own generator copy online */
         return netplay_crowd_update;
     if (xbox_va == 0x0011EC80u)         /* the mixer's stream packet callback: released chunks */

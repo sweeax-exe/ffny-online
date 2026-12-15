@@ -684,6 +684,7 @@ void netplay_on_result(uint32_t winners, uint32_t losers, uint32_t code);  /* th
  * host memory only, waits at most 1.5 s, once. */
 void netplay_on_crash(void);
 void netplay_on_pad_read(uint32_t actor);           /* sub_001BAA00: a fighter reads its pad */
+void netplay_on_stick_angle(uint32_t actor);        /* sub_001DB1B0: a fighter lets a throw go and reads the exact stick angle */
 /* Seed arguments on the stack at `esp` (after the return address); `which`
  * names the call site so the two sides derive the same value for it. */
 void netplay_on_seed(uint32_t esp, int words, uint32_t which);

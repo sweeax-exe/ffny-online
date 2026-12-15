@@ -418,6 +418,24 @@ static uint64_t hash_range(uint64_t h, uint32_t lo, uint32_t hi)
 static uint64_t fingerprint(void)
 {
     uint64_t h = 0x9E3779B97F4A7C15ull;
+    static int no_sticks = -1;      /* RECOMP_ROLLBACK_SOAK_STICK (netplay.c): all of it but the raw sticks themselves */
+    if (no_sticks < 0) no_sticks = getenv("RECOMP_ROLLBACK_SOAK_STICK") != NULL;
+    if (no_sticks) {
+        uint32_t i, at = ACTORS;
+        for (i = 0; i < SLOTS; i++) {
+            h = hash_range(h, at, ACTORS + i * STRIDE + F_STICK_X);
+            at = ACTORS + i * STRIDE + F_STICK_X + 16u;
+        }
+        h = hash_range(h, at, ACTORS + SLOTS * STRIDE);
+        h = hash_range(h, 0x003B8F28u, 0x003B8F48u);
+        for (i = 0; i < 4u; i++) {
+            h = hash_range(h, 0x003B8F48u + i * 0x20u, 0x003B8F50u + i * 0x20u);
+            h = hash_range(h, 0x003B8F60u + i * 0x20u, 0x003B8F68u + i * 0x20u);
+        }
+        h = hash_range(h, 0x003B8FC8u, 0x003B9074u);
+        h = hash_range(h, G_RNG_STATE, G_RNG_STATE + 8);
+        return hash_range(h, 0x003BFC70u, 0x003BFC70u + 4 * 0x88u);
+    }
     h = hash_range(h, ACTORS, ACTORS + SLOTS * STRIDE);
     h = hash_range(h, 0x003B8F28u, 0x003B9074u);
     h = hash_range(h, G_RNG_STATE, G_RNG_STATE + 8);

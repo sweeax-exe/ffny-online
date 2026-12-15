@@ -41,6 +41,7 @@
 #include "guest_window.h"
 #include "netplay.h"
 #include "netplay_delay_rules.h"
+#include "netplay_feel_rules.h"
 #include "netplay_lineup_rules.h"
 #include "fighter_modes.h"
 #include "recomp_settings.h"
@@ -275,6 +276,7 @@ extern void sub_00137010(void);
 void netplay_sound_command(void) { sub_00137010(); }
 void *netplay_sound_handler(uint32_t va) { (void)va; return NULL; }
 void netplay_on_pad_read(uint32_t a) { start_countdown_hold(a, start_countdown_offline_step(), 0); }
+void netplay_on_stick_angle(uint32_t a) { (void)a; }
 int netplay_countdown_active(void) { return start_countdown_active(0); }
 int netplay_local_slot(void) { return -1; }
 int netplay_rts_match(void) { return 0; }
@@ -881,6 +883,8 @@ static struct {
     uint32_t used_tag[MAXP][RING];      /* step + 1 */
     uint8_t used_pred[MAXP][RING];      /* 1: a prediction */
     uint8_t used_mixed[MAXP][RING];     /* 1: the step read two different predictions (netplay_on_pad_read) */
+    uint8_t used_exact[MAXP][RING];     /* 1: the step read the stick's exact angle (netplay_on_stick_angle) */
+    uint32_t read_step[MAXP];           /* the step of the fighter's last pad read: its raw sticks are that entry's */
     uint8_t step_runs[RING];            /* tests (RECOMP_NETPLAY_FINALLOG): times the step started, its pad reads */
     uint8_t step_reads[RING];
     uint32_t step_upd[RING];            /* tests (FINALLOG): the update counter as the step started */
@@ -960,7 +964,10 @@ static struct {
               * predicted state and the corrected one, world units), and the frame advantage (this PC's step
               * minus the other's, less the path in frames; window averages over RB_BUDGET_WINDOW_MS) */
              unsigned depth[11], mis_held, mis_edge, mis_stick, mis_other, mis_mixed, snaps;
-             double snap_sum, snap_max, adv_sum, adv_min, adv_max; unsigned adv_n, adv_windows; } rbm;
+             double snap_sum, snap_max, adv_sum, adv_min, adv_max; unsigned adv_n, adv_windows;
+             /* build 117 (netplay_feel_rules.h): wrong guesses that could not change the step, exact angles read on
+              * a guess, clock ticks given back, how far this PC was ahead by both PCs' counts */
+             unsigned same, exact, given, ahead_n; double ahead_sum, ahead_min, ahead_max; } rbm;
     unsigned rb_matches;                /* rollback matches this session (rbm.num) */
     char toast[160];                /* a notice for the fight (netplay_toast), until toast_until */
     ULONGLONG toast_until;
@@ -7479,7 +7486,7 @@ int netplay_files_json(char *json, int size, int n)
 static int net_json(char *json, int size, int n)
 {
     int i;
-    if (n <= 0 || n >= size - 400 || !N.fighting_seen) return n;
+    if (n <= 0 || n >= size - 480 || !N.fighting_seen) return n;
     n += snprintf(json + n, (size_t)(size - n), ",\"net\":{\"rb\":%d,\"path\":%d,\"delay\":%d,\"r0\":%d,\"steps\":%u,"
                   "\"sps\":%d,\"gap95\":%d,\"waited\":%u,\"waited8\":%u", N.rb_match ? 1 : 0, path_ping_ms(), N.delay,
                   N.rb_match ? match_rb_r0() : 0, g_fight_waits.steps,
@@ -7490,8 +7497,13 @@ static int net_json(char *json, int size, int n)
                       N.rbm.steps, N.rbm.deepest);
         for (i = 1; i <= 10; i++) n += snprintf(json + n, (size_t)(size - n), "%s%u", i > 1 ? "," : "", N.rbm.depth[i]);
         n += snprintf(json + n, (size_t)(size - n), "],\"wrong\":{\"held\":%u,\"edge\":%u,\"stick\":%u,\"other\":%u,"
-                      "\"mixed\":%u},\"snap_avg\":%d,\"snap_max\":%d,\"adv\":%d", N.rbm.mis_held, N.rbm.mis_edge,
+                      "\"mixed\":%u},\"same\":%u,\"given\":%u,\"ahead\":%d,\"snap_avg\":%d,\"snap_max\":%d,\"adv\":%d",
+                      N.rbm.mis_held, N.rbm.mis_edge,
                       N.rbm.mis_stick, N.rbm.mis_other, N.rbm.mis_mixed,
+                      /* build 117: wrong guesses that could not change the step, clock ticks given back, hundredths of
+                       * a step this PC was ahead by both PCs' counts */
+                      N.rbm.same, N.rbm.given,
+                      N.rbm.ahead_n ? (int)(N.rbm.ahead_sum * 100.0 / N.rbm.ahead_n + (N.rbm.ahead_sum >= 0 ? 0.5 : -0.5)) : 0,
                       N.rbm.snaps ? (int)(N.rbm.snap_sum * 1000.0 / N.rbm.snaps + 0.5) : 0,
                       (int)(N.rbm.snap_max * 1000.0 + 0.5),
                       N.rbm.adv_windows ? (int)(N.rbm.adv_sum * 100.0 / N.rbm.adv_windows + (N.rbm.adv_sum >= 0 ? 0.5 : -0.5)) : 0);
@@ -9224,6 +9236,11 @@ static void rbm_summary(const char *why)
                 N.rbm.mis_edge, N.rbm.mis_stick, N.rbm.mis_other, N.rbm.mis_mixed,
                 N.rbm.snaps ? N.rbm.snap_sum / N.rbm.snaps : 0.0, N.rbm.snap_max, N.rbm.snaps,
                 N.rbm.adv_windows ? N.rbm.adv_sum / N.rbm.adv_windows : 0.0, N.rbm.adv_windows, N.rbm.adv_min, N.rbm.adv_max);
+        /* build 117 (netplay_feel_rules.h) */
+        fprintf(stderr, "[ROLLBACK] match %u feel: %u wrong guesses could not change the step, %u exact stick angles read on "
+                "a guess; ahead %.2f steps on average (%.1f to %.1f, %u steps), %u clock ticks given back\n", N.rbm.num,
+                N.rbm.same, N.rbm.exact, N.rbm.ahead_n ? N.rbm.ahead_sum / N.rbm.ahead_n : 0.0, N.rbm.ahead_min,
+                N.rbm.ahead_max, N.rbm.ahead_n, N.rbm.given);
     }
 }
 
@@ -11223,6 +11240,52 @@ static uint32_t s_soak_pad[SOAK_PAD_RING][MAXP][8], s_soak_pad_tag[SOAK_PAD_RING
  * to those too, the soak itself spoiled the save of the step it went back to (2026-11-02). */
 static uint32_t s_soak_wrong;
 
+/* RECOMP_ROLLBACK_SOAK_STICK=1 (build 117): in every re-run the sticks are others of the same class
+ * (netfeel_left_class and netfeel_right_class), drawn anew: the steps must come out as in the first pass, or the
+ * rule that leaves such guesses alone is wrong. The exact angle (a throw let go) gets the first pass's stick back,
+ * as online the step then runs again on the real entry; =2 leaves it out, to see that this one does matter;
+ * =3 swaps for a stick of any class, to see that the comparison finds it. */
+static int soak_stick(void)
+{
+    static int v = -1;
+    if (v < 0) v = getenv("RECOMP_ROLLBACK_SOAK_STICK") ? atoi(getenv("RECOMP_ROLLBACK_SOAK_STICK")) : 0;
+    return v;
+}
+
+static unsigned s_stick_swaps, s_stick_angles, s_stick_angles_again;
+static uint32_t s_soak_read[MAXP];      /* the step of the fighter's last pad read, as N.read_step */
+static uint32_t s_soak_angle_step;      /* the step of the last exact angle read in a first pass: gone back over for sure */
+
+static void soak_stick_swap(uint32_t at, int left)
+{
+    static uint32_t rnd = 0x2545F491u;
+    float x = MEMF(at), y = MEMF(at + 4u), nx, ny;
+    int c = left ? netfeel_left_class(x, y) : netfeel_right_class(x, y), tries;
+    if (c < 0 || (!left && c == 8)) return;
+    for (tries = 0; tries < 4000; tries++) {
+        rnd ^= rnd << 13; rnd ^= rnd >> 17; rnd ^= rnd << 5;
+        nx = (float)((double)(rnd & 0xFFFFu) / 32767.5 - 1.0);
+        ny = (float)((double)(rnd >> 16) / 32767.5 - 1.0);
+        if (soak_stick() != 3 && (left ? netfeel_left_class(nx, ny) : netfeel_right_class(nx, ny)) != c) continue;
+        MEMF(at) = nx;
+        MEMF(at + 4u) = ny;
+        s_stick_swaps++;
+        return;
+    }
+}
+
+static void soak_stick_angle(uint32_t actor, uint32_t slot)
+{
+    uint32_t k = s_soak_read[slot] % SOAK_PAD_RING;
+    if (!soak_depth() || !N.rb_on || !soak_stick()) return;
+    s_stick_angles++;
+    if (!N.resim) { s_soak_angle_step = s_soak_read[slot] + 1; return; }
+    s_stick_angles_again++;
+    if (soak_stick() == 2 || s_soak_pad_tag[k][slot] != s_soak_read[slot] + 1) return;
+    MEM32(actor + 0x9FCu) = s_soak_pad[k][slot][2];
+    MEM32(actor + 0xA00u) = s_soak_pad[k][slot][3] ^ 0x80000000u;       /* sub_001BAA00 keeps -Y */
+}
+
 static void soak_pad(uint32_t actor)
 {
     uint32_t slot, base, k, i;
@@ -11231,6 +11294,7 @@ static void soak_pad(uint32_t actor)
     if (slot >= MAXP) return;
     base = PAD_TABLE + slot * 0x20u;
     k = N.step % SOAK_PAD_RING;
+    s_soak_read[slot] = N.step;
     if (!N.resim) {
         for (i = 0; i < 8; i++) s_soak_pad[k][slot][i] = MEM32(base + i * 4u);
         s_soak_pad_tag[k][slot] = N.step + 1;
@@ -11239,6 +11303,10 @@ static void soak_pad(uint32_t actor)
         /* a wrong prediction: the buttons of 23 steps earlier (another press, another stick) */
         if (s_soak_wrong && N.step >= s_soak_wrong && s_soak_pad_tag[(N.step + SOAK_PAD_RING - 23) % SOAK_PAD_RING][slot] == N.step + 1 - 23)
             for (i = 0; i < 7; i++) MEM32(base + i * 4u) = s_soak_pad[(N.step + SOAK_PAD_RING - 23) % SOAK_PAD_RING][slot][i];
+        if (soak_stick()) {
+            soak_stick_swap(base + 8u, 1);
+            soak_stick_swap(base + 16u, 0);
+        }
     }
 }
 
@@ -11258,6 +11326,38 @@ static int fight_online(void)
 }
 
 int netplay_countdown_active(void) { return start_countdown_active(fight_online()); }
+
+/* Build 117: each switch on its own, an environment variable (tests) over settings.ini's [online] line. */
+static int feel_switch(const char *env, const char *key)
+{
+    const char *v = getenv(env);
+    int on = v && *v ? *v != '0' : recomp_settings_get("online", key, 1) != 0;
+    fprintf(stderr, "[ROLLBACK] %s %s ([online] %s)\n", key, on ? "on" : "off", key);
+    return on;
+}
+
+/* Build 117: sub_001DB1B0 is about to read the exact angle of this fighter's left stick (a throw let go; the only
+ * place that does). A step that did so on a guess is wrong with any other angle. */
+void netplay_on_stick_angle(uint32_t actor)
+{
+    uint32_t slot = (actor - ACTORS) / STRIDE, k;
+    if (actor < ACTORS || (actor - ACTORS) % STRIDE || slot >= MAXP) return;
+    if (!N.lockstep) { soak_stick_angle(actor, slot); return; }
+    /* the record of the read the raw stick came from, whether or not the step count has moved on since */
+    k = N.read_step[slot] % RING;
+    if (N.used_tag[slot][k] != N.read_step[slot] + 1) return;
+    N.used_exact[slot][k] = 1;
+    if (N.used_pred[slot][k]) N.rbm.exact++;
+}
+
+/* Build 117: whether step record k of player i, run on a guess, needs no second run though the real entry is
+ * another one: the difference cannot have changed anything (netfeel_same_input). Under g_cs. */
+static int guess_good_enough(int i, uint32_t k)
+{
+    static int on = -1;
+    if (on < 0) on = feel_switch("RECOMP_ROLLBACK_STICK_CLASS", "stick_class");
+    return on && !N.used_mixed[i][k] && netfeel_same_input(N.used[i][k], N.in[i][k], N.used_exact[i][k]);
+}
 
 static void pad_read_body(uint32_t actor);
 void netplay_on_pad_read(uint32_t actor)
@@ -11290,6 +11390,7 @@ static void pad_read_body(uint32_t actor)
         commit_local(N.step + (uint32_t)N.delay);      /* this step's poll: delay steps on, not one more */
     }
     s = N.step;
+    N.read_step[slot] = s;
     memset(entry, 0, sizeof(entry));
     if (s > (uint32_t)N.delay) {
         uint32_t k = s % RING;
@@ -11336,7 +11437,7 @@ static void pad_read_body(uint32_t actor)
                 memcpy(N.used[slot][k], entry, ENTRY);
                 N.used_tag[slot][k] = s + 1;
                 N.used_pred[slot][k] = (uint8_t)predicted;
-                N.used_mixed[slot][k] = 0;
+                N.used_mixed[slot][k] = N.used_exact[slot][k] = 0;
             }
         }
         LeaveCriticalSection(&g_cs);
@@ -12561,6 +12662,11 @@ void netplay_on_update(void)
                 if (!entry_known(i, t)) { all = 0; continue; }
                 if (N.used_tag[i][k] == t + 1 && N.used_pred[i][k] &&
                     (N.used_mixed[i][k] || memcmp(N.used[i][k], N.in[i][k], ENTRY))) {
+                    if (guess_good_enough(i, k)) {      /* told once: the step's record is the real entry from here on */
+                        N.rbm.same++;
+                        N.used_pred[i][k] = 0;
+                        continue;
+                    }
                     if (!wrong) rbm_note_wrong(i, k);   /* build 78: what the guess got wrong */
                     wrong = 1;
                 }
@@ -12617,7 +12723,12 @@ void netplay_on_update(void)
         static unsigned soaks, same, differ;
         long long t = defjam_test_current_step();
         int d = 2 + (int)((N.updates / 5) % (uint32_t)(soak_depth() - 1));
-        if (t > 40 && N.step > (uint32_t)d + 2 && N.updates % 5 == 0) {
+        int angle = s_soak_angle_step && N.step >= s_soak_angle_step + 1;   /* throws are rare: go back over each */
+        if (angle) {
+            if (N.step - s_soak_angle_step <= 3) d = (int)(N.step - s_soak_angle_step) + 3;
+            s_soak_angle_step = 0;
+        }
+        if (t > 40 && N.step > (uint32_t)d + 2 && (angle || N.updates % 5 == 0)) {
             unsigned long long before[16];
             int k;
             static int twice = -1;      /* RECOMP_ROLLBACK_SOAK_TWICE=1: a second re-run, compared with the first */
@@ -12686,7 +12797,8 @@ void netplay_on_update(void)
                             "(%016llX, first %016llX)\n", soaks, t - d + k, d, after, before[k]);
             }
             if (soaks % 100 == 0)
-                fprintf(stderr, "[ROLLBACK] soak: %u times back, %u steps the same, %u otherwise\n", soaks, same, differ);
+                fprintf(stderr, "[ROLLBACK] soak: %u times back, %u steps the same, %u otherwise; %u sticks swapped, %u exact "
+                        "angles read, %u of them in a re-run\n", soaks, same, differ, s_stick_swaps, s_stick_angles, s_stick_angles_again);
         }
     }
     send_hashes(N.final_step + 1 < N.step ? N.final_step + 1 : N.step);
