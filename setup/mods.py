@@ -1622,12 +1622,19 @@ class Manager:
         <data>/mod-manager/own-packs/content-files, which the game serves instead of content-files while the setting
         [content] community_offline is off (pc_content.c), so no community fighter, venue or clothing is in an offline
         game. Nothing is deleted from content-files: turning the setting on again needs no download or compose.
+        Build 118: only while the setting is off (a hundred offline characters take minutes and most of a gigabyte);
+        the launcher composes when it is switched off.
         Called with the runtime lock held, after the composition of everything."""
+        root = self.root / self.OWN_DIR
+        if content_compose.community_offline(self.data):
+            if root.is_dir() and not linked(root):
+                shutil.rmtree(root, ignore_errors=True)
+            return
         try:
             own = [p for p in self.local_packs() if p['composed'] and p['id'] not in off]
             # portraits=False: <data>/online-art is the full composition's (an empty own set removed every
             # community fighter's hub portrait and skin picture, builds 90-91)
-            result = content_compose.compose(self.data, self.game, own, root=self.root / self.OWN_DIR,
+            result = content_compose.compose(self.data, self.game, own, root=root,
                                              log=lambda text: None, portraits=False)
             if own:
                 self.progress('Your own packs ready for offline play without community content: %d applied'

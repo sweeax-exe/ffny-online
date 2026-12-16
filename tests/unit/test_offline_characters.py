@@ -183,13 +183,12 @@ def test_the_online_set_is_composed_only_while_an_offline_only_pack_is_on(tmp_pa
     synced = dict(id='community-fighter', version='1', content_sha256='x', kind='content', order=1, folder=data)
     monkeypatch.setattr(manager, 'composed_packs', lambda: [synced])
     manager.compose()
-    assert composes == [('mod-manager', ['community-fighter', 'my-fighter']), ('own-packs', ['my-fighter']),
-                        ('online-packs', ['community-fighter'])]
+    assert composes == [('mod-manager', ['community-fighter', 'my-fighter']), ('online-packs', ['community-fighter'])]
     composes.clear()
     (data / 'mod-manager' / 'online-packs').mkdir(exist_ok=True)
     manager.switch_own(['my-fighter'], off=True)
     manager.compose()
-    assert composes == [('mod-manager', ['community-fighter']), ('own-packs', [])]
+    assert composes == [('mod-manager', ['community-fighter'])]
     assert not (data / 'mod-manager' / 'online-packs').exists()         # no stale set is ever served
 
 

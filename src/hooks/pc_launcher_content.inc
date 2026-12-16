@@ -51,6 +51,13 @@ static void offline_queue_tick();       // pc_launcher_offline.inc: the picked d
 static void content_compose_tick(bool now)
 {
     offline_queue_tick();
+    {   // the community content switched off for offline play (here or in the settings): the player's own packs alone
+        // are composed only while it is off (mods.py compose_own)
+        static int last = -1;
+        int on = recomp_settings_get("content", "community_offline", 1) != 0;
+        if (last == 1 && !on) g_content_compose_due = ui_ticks() + 1500;
+        last = on;
+    }
     if (g_content_composing && !pcui::mod_busy()) g_content_composing = false;
     if (!g_content_compose_due || pcui::mod_busy() || (!now && ui_ticks() < g_content_compose_due)) return;
     g_content_compose_due = 0;

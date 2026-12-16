@@ -234,8 +234,9 @@ def test_compose_gives_an_own_fighter_its_number_and_keeps_it(tmp_path, monkeypa
 
 def test_compose_also_builds_the_own_packs_alone_for_offline_play_without_community_content(tmp_path, monkeypatch):
     """Build 90: [content] community_offline=0 serves <data>/mod-manager/own-packs/content-files (only the player's
-    own packs), built by the same compose run that builds content-files."""
+    own packs), built by the same compose run that builds content-files. Build 118: only while the setting is off."""
     data = tmp_path / 'data'
+    monkeypatch.delenv('RECOMP_CONTENT_OFFLINE', raising=False)
     own_pack(data, 'my-on', install=install_json(entries=[dict(ENTRY, entry='V2BG_03A.xsh', base_entry='V2BG_03A.xsh')]))
     monkeypatch.delenv('RECOMP_SETTINGS', raising=False)
     calls = []
@@ -247,6 +248,12 @@ def test_compose_also_builds_the_own_packs_alone_for_offline_play_without_commun
     manager = mods.Manager(data)
     monkeypatch.setattr(manager, 'composed_packs', lambda: [dict(id='community-fighter', version='1', content_sha256='x',
                                                                   kind='content', order=1, folder=data)])
+    (data / 'mod-manager' / 'own-packs' / 'content-files').mkdir(parents=True)
+    manager.compose()                                                   # the default: on
+    assert calls == [('mod-manager', ['community-fighter', 'my-on'], True)]
+    assert not (data / 'mod-manager' / 'own-packs').exists()
+    calls.clear()
+    (data / 'settings.ini').write_text('[content]\ncommunity_offline = false\n', encoding='utf-8')
     manager.compose()
     # the own-packs pass leaves <data>/online-art alone (builds 90-91: its empty set removed every community
     # fighter's hub portrait and skin picture the full pass had just drawn)
@@ -263,6 +270,7 @@ def test_compose_leaves_out_the_own_packs_in_own_off_txt(tmp_path, monkeypatch):
     off = ids[::2]
     (data / 'mod-manager').mkdir(exist_ok=True)
     (data / 'mod-manager' / 'own-off.txt').write_text('\n'.join(off) + '\n', encoding='utf-8')
+    (data / 'settings.ini').write_text('[content]\ncommunity_offline = 0\n', encoding='utf-8')
     monkeypatch.delenv('RECOMP_SETTINGS', raising=False)
     calls = []
 

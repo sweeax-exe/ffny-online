@@ -310,7 +310,8 @@ game build.
 - **Off:** the game starts with the original data plus the player's own packs and the language packs. The synced
   community packs (fighters, clothing, venues, skins, official maps, retextures) are not mounted: `pc_content_list`
   leaves them out, the composed files come from `<data>/mod-manager/own-packs/content-files` (`mods.py compose` builds
-  that composition of the player's own packs alone next to `content-files`), and offline Battle and Story show the
+  that composition of the player's own packs alone next to `content-files`; since build 118 only while the setting is
+  off, so the launcher composes when it is switched off), and offline Battle and Story show the
   standard roster and venues. Nothing is deleted or re-downloaded; the sync keeps running, so turning it on needs
   nothing. Run the Streets needs its official map, so it is not offered offline while the content is off.
 - **Online needs it on.** With the setting off the game never connects (`netplay.c start()` refuses). ONLINE on the main

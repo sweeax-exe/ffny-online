@@ -167,26 +167,37 @@ def read_install(folder):
     return info
 
 
-def read_off(data):
-    """The player's switches: [content] off in $RECOMP_SETTINGS (``none``: no file) or <data>/settings.ini."""
+def read_setting(data, name):
+    """[content] <name> in $RECOMP_SETTINGS (``none``: no file) or <data>/settings.ini; '' when it is not there."""
     env = os.environ.get('RECOMP_SETTINGS', '')
     if env.lower() == 'none':
-        return set()
+        return ''
     path = Path(env) if env else Path(data) / 'settings.ini'
     try:
         text = path.read_text(encoding='utf-8-sig', errors='replace')
     except OSError:
-        return set()
-    section, off = '', set()
+        return ''
+    section, found = '', ''
     for line in text.splitlines():
         line = line.strip()
         if line.startswith('[') and line.endswith(']'):
             section = line[1:-1].strip().lower()
         elif section == 'content' and '=' in line:
             key, value = line.split('=', 1)
-            if key.strip().lower() == 'off':
-                off = {p.strip() for p in value.split(',') if p.strip()}
-    return off
+            if key.strip().lower() == name:
+                found = value.strip()
+    return found
+
+
+def read_off(data):
+    """The player's switches: [content] off."""
+    return {p.strip() for p in read_setting(data, 'off').split(',') if p.strip()}
+
+
+def community_offline(data):
+    """Build 118: [content] community_offline (default on; RECOMP_CONTENT_OFFLINE goes first, as in the game)."""
+    value = os.environ.get('RECOMP_CONTENT_OFFLINE', '').strip() or read_setting(data, 'community_offline')
+    return value.lower() not in ('0', 'false', 'off', 'no')
 
 
 def read_own_off(data):

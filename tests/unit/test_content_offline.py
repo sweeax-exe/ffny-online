@@ -299,6 +299,8 @@ def test_launcher_has_the_switch():
 def test_own_packs_are_composed_apart():
     m = src('setup/mods.py')
     assert 'self.compose_own(off)' in m and "OWN_DIR = 'own-packs'" in m
+    # build 118: only while the setting is off, so the launcher composes when it is switched off
+    assert 'if (last == 1 && !on) g_content_compose_due = ' in src('src/hooks/pc_launcher_content.inc')
     assert 'COMPOSED_OWN_DIR "mod-manager" HOST_SEP "own-packs" HOST_SEP "content-files"' in src('src/hooks/pc_content.c')
 
 
