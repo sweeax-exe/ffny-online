@@ -1824,6 +1824,43 @@ static LONG64 fc_steer(uint64_t target, uint64_t now)
     return shift;
 }
 
+/* Build 117, online rollback (netplay.c, sync_step): the PC that is ahead of the other one lets one tick of the
+ * frame clock go by: the next tick comes a whole period later, kept in the title's stored delay like the steering
+ * above, so the phase to the frames stays and no tick is made up for. One frame then runs no step and shows the
+ * picture before once more; the steps themselves are the same. At most one tick at a time. */
+static volatile LONG s_fc_give_back;
+void defjam_frame_clock_give_back(void) { InterlockedExchange(&s_fc_give_back, 1); }
+
+/* Tests: RECOMP_TEST_FRAME_CLOCK_PPM=<n> makes the clock's period n millionths longer (1000: a 59.94 Hz clock), as
+ * two PCs whose displays do not run alike; use it with the steering off, which ties the clock to the display. */
+static int fc_test_ppm(void)
+{
+    static int ppm, read;
+    if (!read) {
+        const char *e = getenv("RECOMP_TEST_FRAME_CLOCK_PPM");
+        ppm = e ? atoi(e) : 0;
+        read = 1;
+    }
+    return ppm;
+}
+
+static LONG64 fc_hold(void)
+{
+    uint32_t clock = MEM32(FRAME_CLOCK_OBJ);
+    LONG64 period, shift = 0;
+    uint64_t stored;
+    if (!clock) return 0;
+    period = (LONG64)(((uint64_t)MEM32(clock + 0x1A84) << 32) | MEM32(clock + 0x1A80));
+    if (period <= 0) return 0;
+    if (InterlockedExchange(&s_fc_give_back, 0)) shift = period;
+    shift += period * fc_test_ppm() / 1000000;
+    if (!shift) return 0;
+    stored = (((uint64_t)MEM32(clock + 0x1A94) << 32) | MEM32(clock + 0x1A90)) + (uint64_t)shift;
+    MEM32(clock + 0x1A90) = (uint32_t)stored;
+    MEM32(clock + 0x1A94) = (uint32_t)(stored >> 32);
+    return shift;
+}
+
 /* Direct3D's timer callback (0x00216410, D3DDevice_SetTimerCallback's body:
  * time in TSC ticks, callback, context), with one change: a time already
  * past is armed at once instead of refused.
@@ -1857,6 +1894,8 @@ void sub_00216410(void)
         uint64_t now = xbox_ReadTimeStampCounter();
         if (cb == FRAME_CLOCK_CB && fc_lock_on())
             target += (uint64_t)fc_steer(target, now);   /* issue #140, above */
+        if (cb == FRAME_CLOCK_CB)
+            target += (uint64_t)fc_hold();               /* online, above */
         if (target <= now + 0x28) {
             static unsigned late;
             if (late++ < 8 || (late & (late - 1)) == 0)
@@ -2417,6 +2456,17 @@ static void fe_custom_ctrl_guard(void)
     sub_000689B0();
 }
 
+/* A fighter's state handler for a throw let go (state table in sub_001B54D0, one stack argument: the fighter): in
+ * the state's first step it takes the left stick's exact angle as the direction, the only code that reads more of it than
+ * eight directions (netplay_feel_rules.h). netplay.c notes it for the step. */
+extern void sub_001DB1B0(void);
+static void throw_angle_hook(void)
+{
+    uint32_t actor = MEM32(g_esp + 4);
+    if (MEM32(actor + 0x34) == 0) netplay_on_stick_angle(actor);
+    sub_001DB1B0();
+}
+
 recomp_func_t recomp_lookup_manual(uint32_t xbox_va)
 {
     if (xbox_va == 0x000766B0u)
@@ -2462,6 +2512,8 @@ recomp_func_t recomp_lookup_manual(uint32_t xbox_va)
         return new_fighters_unlock_list;
     if (xbox_va == 0x000546B0u)         /* Unlock.GetGlobalCharUnlockInfo: the same count */
         return new_fighters_unlock_info;
+    if (xbox_va == 0x001DB1B0u)
+        return throw_angle_hook;
     if (xbox_va == 0x00081170u)         /* the crowd's update: its own generator copy online */
         return netplay_crowd_update;
     if (xbox_va == 0x0011EC80u)         /* the mixer's stream packet callback: released chunks */
