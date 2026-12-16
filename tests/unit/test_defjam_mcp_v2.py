@@ -179,6 +179,32 @@ def test_a_content_root_gives_each_copy_its_packs(fake_data, tmp_path, monkeypat
     assert (content / "mod-manager" / "content-files" / "assets" / "v2ip.viv").read_bytes() == b"BIGF composed"
 
 
+def test_a_linked_pack_in_the_content_root_is_linked_not_copied(fake_data, tmp_path, monkeypatch):
+    """The HD texture packs of a content root are junctions to <data>'s: each disposable root copied their 6 GB.
+    Destroying the root takes the link out and leaves the pack it points at alone."""
+    hd = tmp_path / "real" / "hd-pack"
+    (hd / "textures").mkdir(parents=True)
+    (hd / "textures" / "a.png").write_bytes(b"png")
+    content = tmp_path / "content"
+    (content / "mods" / "studio-a").mkdir(parents=True)
+    (content / "mods" / "studio-a" / "manifest.json").write_text("{}")
+    (content / "mod-manager").mkdir()
+    (content / "mod-manager" / "content.ini").write_text("[content]\n")
+    roots.make_junction(str(content / "mods" / "hd-pack"), str(hd))
+    root = roots.create("hd", content=str(content))
+    link = os.path.join(root, "mods", "hd-pack")
+    assert roots.is_link(link) and os.path.samefile(link, hd)
+    assert os.path.realpath(link) == os.path.realpath(hd)                            # the pack itself, not the link to it
+    assert os.path.isfile(os.path.join(link, "textures", "a.png"))
+    pack = os.path.join(root, "mods", "studio-a")
+    assert not roots.is_link(pack) and os.path.isfile(os.path.join(pack, "manifest.json"))     # a real folder: a copy
+    roots.destroy(root)
+    assert not os.path.exists(root)
+    assert (hd / "textures" / "a.png").read_bytes() == b"png"
+    assert roots.is_link(str(content / "mods" / "hd-pack"))                          # and the content root as it was
+    roots.remove_link(str(content / "mods" / "hd-pack"))
+
+
 def test_destroy_refuses_unmanaged_folders(fake_data, tmp_path):
     with pytest.raises(PermissionError):
         roots.destroy(str(fake_data))

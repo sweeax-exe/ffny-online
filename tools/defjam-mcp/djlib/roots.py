@@ -88,11 +88,17 @@ def content_for(i):
 
 def _content(root, content):
     """A content root's packs in the copy's root: mods/ and mod-manager/ copied (small: manifests, PNGs,
-    deltas, content.ini), the composed files (mod-manager/content-files, hundreds of MB) as a junction."""
+    deltas, content.ini), the composed files (mod-manager/content-files, hundreds of MB) as a junction. A pack that
+    is a link there (the HD texture packs, 6 GB) is a junction to the same folder here: copytree would copy it whole."""
     for n in ("mods", "mod-manager"):
         if not os.path.isdir(os.path.join(content, n)):
             raise FileNotFoundError("no %s in the content root %s (run setup/mods.py sync)" % (n, content))
-    shutil.copytree(os.path.join(content, "mods"), os.path.join(root, "mods"))
+    mods = os.path.join(content, "mods")
+    links = [n for n in os.listdir(mods) if is_link(os.path.join(mods, n))]
+    shutil.copytree(mods, os.path.join(root, "mods"),
+                    ignore=lambda d, names: [n for n in names if n in links] if os.path.samefile(d, mods) else [])
+    for n in links:
+        make_junction(os.path.join(root, "mods", n), os.path.realpath(os.path.join(mods, n)))
     skip = ("content-files", "content-files.new", "downloads", "staging", "rollback", "runtime.lock", "writer.lock")
     shutil.copytree(os.path.join(content, "mod-manager"), os.path.join(root, "mod-manager"),
                     ignore=lambda d, names: [n for n in names if n in skip] if os.path.samefile(
