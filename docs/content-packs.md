@@ -164,15 +164,13 @@ the folder and composes again. The `my-` prefix never takes a community pack's i
   only how things look: no `install.json` (a texture pack through the texture loader; a language pack, whose
   rebuilt fight files would change the fight-files print anyway), or an `install.json` with no ops whose every
   entry replaces a `*.xsh` (texture) entry of a `.viv` with its own base (`local_online_safe`). Everything else
-  (new clothing, venues, fighters; models, collision, placements, lights) is offline only: while one is on,
-  `netplay.c`'s start refuses every online start (hub, room, code) with `PC_CONTENT_LOCAL_LINE`, "Your own packs
-  are on: they work offline only. Turn them off in the launcher (Content) to play online.", and logs
-  `[NETPLAY] refused: the player's own packs are on (<names>)`. No silent mismatch: the PC never meets others with
-  files they lack. Retextures may stay on online: textures never reach the simulation, and the fight files
-  (`k_fight_files`) are printed separately anyway.
+  (new clothing, venues, fighters; models, collision, placements, lights) is offline only: ONLINE restarts the
+  game without it ("Online with offline-only packs on", below); a run that has one on never connects
+  (`netplay.c`'s start, `PC_CONTENT_LOCAL_LINE`, `[NETPLAY] refused: the player's own packs are on (<names>)`). No
+  silent mismatch: the PC never meets others with files they lack. Retextures may stay on online: textures never
+  reach the simulation, and the fight files (`k_fight_files`) are printed separately anyway.
 - Launcher, Content page, Installed tab: **MY PACKS** below the community packs, one card each with Offline only /
-  Online too and an On/Off switch (composes again at once); while an offline-only pack is on, the line above and
-  **Turn them off**, which switches every offline-only pack off.
+  Online too and an On/Off switch (composes again a moment after the last switch; PLAY waits for it).
 - New fighters (build 98): an own new fighter takes no place. It plays through the four per-slot banks like a
   community fighter beyond the places (`docs/research/unlimited-fighters-phase1.md`), under an **own number** in
   60000..99999 (`setup/ffnycontent/unlimited.py` `own_number`, the same file as Studio's `ffnystudio/unlimited.py`):
@@ -188,6 +186,50 @@ the folder and composes again. The `my-` prefix never takes a community pack's i
   (from the composition's state, `content_compose.not_in_game`); the Content page's card says
   "Not in game: <reason>" (MY PACKS and the community rows), and Studio's Use in my game says the same after its
   compose. Nothing is left out silently.
+
+## Offline characters (build 118)
+
+Community fighters and skins for offline play only. Each is a folder `<data>/mods/<id>` with a `local.json` whose
+`origin` is `community`, so everything above about the player's own packs holds (own number, offline only, switches in
+`mod-manager/own-off.txt`), and `state.json` does not have it. They come from two places:
+
+- **Kept.** A synced fighter or skin the online catalogue no longer lists stays (`keep_offline`): no download, its
+  folder untouched, switched off at first (`KEPT_START_ON`). A version the catalogue revoked is removed as before;
+  maps, clothing and the rest are removed as before when they are no longer listed.
+- **The offline list**, `offline-v1.json` (+ `.sig`) next to the online index: the same signing key, schema and mod
+  rows as `index-v7.json` plus the top-level key `"list": "offline"`. `verify_index(offline=True)` requires the key and
+  the online index may not have it, so neither passes for the other. It is fetched with each sync and kept in
+  `mod-manager/offline-catalogue.json` with its own revision; a 404 means there is none yet, any other failure is only
+  shown on its tab. Nothing of it is installed by itself: `mods.py offline-install --id <id>` (the tab's Download)
+  makes every check of a synced pack and puts the folder in place (journal `place`). An id the online index lists too
+  is never offered.
+
+The sync keeps those on the PC up to date from the offline list (a newer version, a revoked one; `sync_offline`); one
+that is in neither list stays as it is. When the online index lists one (again), the synced pack takes over: without a
+download when the folder is the signed version (`adopt_kept`), else the signed package replaces it, and an edited
+folder is moved to `mod-manager/replaced/`. The player's own Studio pack of the same id is never touched.
+
+Launcher, Content page, tab **Offline characters** (`pc_launcher_offline.inc`, from `mod-manager/offline-list.ini`):
+name, maker, kind and size, a search, Download, On/Off, Remove, and all on / all off.
+
+### Online with offline-only packs on
+
+`mods.py compose` makes a third composition while an offline-only pack is on: `mod-manager/online-packs/content-files`,
+the synced packs and the player's own looks without any offline-only one (`compose_online`), byte for byte what a PC
+without offline packs has. ONLINE in the main menu then opens "RESTARTING FOR ONLINE" (by itself after
+`CU_ONLINE_AUTO_S` seconds) and goes the way of UPDATE NOW: the launcher syncs, composes and starts the game with
+`--content-update`. Such a run (`pc_content_decide`, `pc_content_online_set`) lists no offline-only pack, serves
+`online-packs` and has the print of a PC that has none; the switches stay, so the next start has them again. STAY
+OFFLINE opens the hub without a connection (towers, Run the Streets). When `online-packs` is missing in such a run,
+online is refused (`PC_CONTENT_BROKEN_LINE`). Tests: `tests/unit/test_offline_characters.py`.
+
+### Community fighters off online
+
+While `GET /api/packs/next-release` says `"community_fighters_off": true` (with `community_note`, one line of at most
+120 characters), the game offers no community fighter or skin online (`content_release_community_off`): the hub's
+COMMUNITY is greyed with the note, rooms are STANDARD only, Five Boroughs and Team Tower's community climb are off.
+The last answer is kept in `mod-manager/community-off.txt`, so a failed fetch changes nothing. Without the keys
+everything is as before.
 
 ## Packs of several mods (bundles)
 
