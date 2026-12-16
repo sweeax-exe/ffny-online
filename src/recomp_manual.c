@@ -47,6 +47,7 @@
 #include "hooks/input_latency.h"
 #include "hooks/input_consumption.h"
 #include "hooks/input_late.h"
+#include "hooks/frame_start.h"
 #include "hooks/fe_inject.h"
 #include "hooks/scene_launcher.h"
 #include "hooks/dev_module.h"
@@ -1762,8 +1763,12 @@ void sub_000D75E0_enter(void)
     LONG64 now, prev, d, f;
     unsigned steps;
     s_fc_calls++;
-    if (MEM32(g_ecx + 0x1A5C) != 0)
+    if (MEM32(g_ecx + 0x1A5C) != 0) {
+        frame_start_stepped();
         return;
+    }
+    frame_start_gate();         /* held here for the previous picture: hooks/frame_start.c */
+    if (input_latency_on()) input_latency_gate();
     now = (LONG64)xbox_ReadTimeStampCounter();
     prev = s_fc_check;
     if (prev && now > prev) {
@@ -2735,6 +2740,14 @@ void sub_0021EB90_enter(void)
     uint32_t dev, sem;
     LARGE_INTEGER t0, t1;
 
+    {       /* Swap (sub_00219AA0): its first fence, and its last, behind the flip */
+        uint32_t from = MEM32(g_esp), d = MEM32(0x234768);
+        if (from == 0x00219A7Fu) frame_start_swap(MEM32(d + 0x2C));
+        if (input_latency_on()) {
+            if (from == 0x00219B23u || from == 0x00219AE3u) input_latency_swap(0, MEM32(d + 0x2C));
+            else if (from == 0x00219A7Fu) input_latency_swap(1, MEM32(d + 0x2C));
+        }
+    }
     if (on < 0) {
         const char *e = getenv("RECOMP_FENCE_HOLD");
         on = !(e && *e == '0');

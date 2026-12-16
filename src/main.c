@@ -778,13 +778,13 @@ static int host_main(void)
     setvbuf(stderr, NULL, _IOFBF, 1 << 16);
     { extern void input_latency_start(void); input_latency_start(); }
     { extern void input_consumption_start(void); input_consumption_start(); }
-    { extern void input_late_start(void); input_late_start(); }
 
     /* Find the game folder, open a log if nothing captures the output, supply
      * the runtime's required switches and load settings.ini -- before anything
      * reads the environment. See src/hooks/pc_settings.c. */
     if (!pc_settings_init())
         return 1;
+    { extern void input_late_start(void); input_late_start(); }     /* [display] low_latency */
     { extern int updater_local_build(void); run_end_begin(updater_local_build()); }  /* how this run ends (run_end.h) */
     account_init();             /* a saved Discord sign-in is checked in the background */
     netplay_data_print_start(); /* the fight files hashed for online play, in the background */

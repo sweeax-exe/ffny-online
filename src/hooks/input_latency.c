@@ -218,6 +218,36 @@ void input_latency_present(int before)
         before ? InterlockedIncrement64(&frame) : (uint64_t)InterlockedCompareExchange64(&frame,0,0),
         (uint64_t)InterlockedCompareExchange64(&step,0,0));
 }
+/* Direct3D's Swap on the game's thread (its fence inserts, src/recomp_manual.c): where 0 the call,
+ * 1 its wait for the frame two back over and the flip written. fence is Direct3D's counter then: the
+ * frame's fences lie between the two, so the present that finds the GPU's semaphore there shows it. */
+void input_latency_swap(int where, uint32_t fence)
+{
+    if (input_latency_on()) xbox_InputTraceEmit(where ? "swap_end" : "swap_begin", -1, NULL, 0,
+        (uint64_t)InterlockedCompareExchange64(&step,0,0), fence);
+}
+/* The main loop asks for this frame's first step. */
+void input_latency_gate(void)
+{
+    if (input_latency_on()) xbox_InputTraceEmit("frame_gate", -1, NULL, 0, 0, 0);
+}
+/* The executor's side of a frame's end, before its Present: the age of the frame's FLIP_STALL (the
+ * frame was complete then; the pacing sleep follows) and the GPU semaphore (the fence above). */
+void input_latency_flip(uint64_t age_ns, uint32_t semaphore)
+{
+    if (input_latency_on()) xbox_InputTraceEmit("flip", -1, NULL, 0, age_ns, semaphore);
+}
+/* After the Present: its DXGI number, and what DXGI last knows to have been shown, and when. */
+void input_latency_shown(unsigned queued, unsigned shown, long long qpc)
+{
+    if (!input_latency_on()) return;
+    xbox_InputTraceEmit("present_id", -1, NULL, 0, queued, 0);
+    if (shown && qpc > origin.QuadPart) {
+        uint64_t ticks = (uint64_t)(qpc - origin.QuadPart), freq = (uint64_t)frequency.QuadPart;
+        xbox_InputTraceEmit("display_shown", -1, NULL, 0, shown,
+            ticks / freq * 1000000000ull + ticks % freq * 1000000000ull / freq);
+    }
+}
 void input_latency_guest(int slot, const uint32_t words[12], int after)
 {
     if (input_latency_on()) xbox_InputTraceEmit(after ? "fighter_after" : "guest_pad_read", slot,

@@ -268,11 +268,16 @@ static RecompSetting g_display_settings[] = {
     { "display", "anisotropy", RECOMP_SETTING_ENUM, 4, 0, 0, k_anisotropy, NULL, 0,
       "Texture filtering for surfaces seen at a slant, such as floors: higher keeps more detail." },
     { "display", "vsync", RECOMP_SETTING_BOOL, 1, 0, 0, NULL, "RECOMP_PRESENT_VSYNC", 0,
-      "Pace frames on the display for even motion. Used when the refresh rate is a multiple of 60 (60, 120, 180, 240 Hz); other displays use the game's own 60 fps timer." },
+      "Pace frames on the display for even motion. Used when the refresh rate is a multiple of 60 (60, 120, 180, 240 Hz); other displays use the game's own 60 fps timer. "
+      "Off shows every frame at once, which can show a tear line." },
     { "display", "frame_clock_lock", RECOMP_SETTING_BOOL, 1, 0, 0, NULL, "RECOMP_FRAME_CLOCK_LOCK",
       RECOMP_SETTING_RESTART,
       "Keep the game's 60 Hz clock between two drawn frames, so fights move evenly instead of running two "
       "steps in one frame and none in the next (upstream issue #140). Off: the game's own timing." },
+    { "display", "low_latency", RECOMP_SETTING_BOOL, 1, 0, 0, NULL, "RECOMP_LOW_LATENCY", RECOMP_SETTING_RESTART,
+      "Show a button press as early as possible in fights: the game reads the controller right before each "
+      "frame instead of one to two frames ahead. Off: the game's original order. Online opponents are not "
+      "affected either way." },
     { "display", "gamma", RECOMP_SETTING_BOOL, 1, 0, 0, NULL, "RECOMP_GAMMA",
       RECOMP_SETTING_RESTART,
       "Apply the game's own brightness curve, as the console does." },

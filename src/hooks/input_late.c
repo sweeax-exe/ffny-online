@@ -1,11 +1,23 @@
-/* Optional experiment: refresh the report, before the title advances its
- * controller history once in DD930. No extra EBBE0 poll, FIFO acknowledgement,
- * device lifecycle, pad-table write, or simulation step is performed here. */
+/* The late report: the title's frame clock reads the pads into a queued record, steered half a frame
+ * away from the step that uses it (issue #140, src/recomp_manual.c), so every press was about 8 ms old
+ * before the fighter saw it. This reads the pad again right before the title advances its controller
+ * history once in DD930. No extra EBBE0 poll, FIFO acknowledgement, device lifecycle, pad-table write,
+ * or simulation step is performed here. On with [display] low_latency; RECOMP_INPUT_LATE_REFRESH=0 turns it
+ * off, shadow only compares. docs/input-latency-tracing.md.
+ *
+ * Rollback runs updates again, DD930 included, with the saves' controller history (netplay.c,
+ * rollback_to). A re-run never reads the live pad: it gets the report the last real update used.
+ * That is what the title's own record (kept out of the saves) gives a re-run without this module, and
+ * it leaves the history as the last real update left it. With the queued record instead, a press only
+ * the late read had seen was missing from it, and the next update counted the held button as pressed
+ * once more. */
 #include "host.h"
 #include "input_late.h"
 #include "input_consumption.h"
 #include "input_host.h"
 #include "input_trace.h"
+#include "netplay.h"
+#include "frame_start.h"
 #include "recomp/gen/recomp_types.h"
 #include <stdlib.h>
 #include <stdio.h>
@@ -20,14 +32,17 @@ static CRITICAL_SECTION lifecycle;
 static RECOMP_TLS uint32_t private_raw;
 static RECOMP_TLS unsigned char captured[4][22];
 static RECOMP_TLS unsigned captured_valid;
+#define REPORT_BYTES 0x94u          /* what DC970 copies to DD930 for a controller */
+static unsigned char used[4][REPORT_BYTES];     /* the last real update's reports; the game thread's */
+static unsigned used_valid;
 
 void input_late_start(void)
 {
     const char *e = getenv("RECOMP_INPUT_LATE_REFRESH");
-    mode = e && *e == '1' ? 1 : e && *e == 's' ? 2 : 0;
+    mode = !e || !*e ? low_latency_on() : *e == 's' ? 2 : *e != '0';
     if (mode) InitializeCriticalSection(&lifecycle);
     fprintf(stderr, "[INPUT] late report refresh: %s\n",
-        mode == 1 ? "experimental" : mode == 2 ? "shadow" : "off");
+        mode == 1 ? "on" : mode == 2 ? "shadow" : "off");
 }
 int input_late_on(void) { return mode; }
 void input_late_lock(void) { if (mode) EnterCriticalSection(&lifecycle); }
@@ -103,14 +118,29 @@ static void restore_context(const guest_context *c)
     memcpy(g_fp_stack,c->fp,sizeof c->fp);
 }
 
+static void refresh(uint32_t device, uint32_t report, uint32_t port);
 void input_late_refresh(uint32_t device, uint32_t report)
 {
-    guest_context c;
-    uint32_t port, handle, state, raw, call_stack, status;
-    if (mode != 1 || !input_consumption_on() || !xbox_HostInputConsumedEdges() ||
-        MEM32(0x3B8F30u) != 1 || !device || !report || MEM32(device+0xCu) != 2) return;
+    uint32_t port;
+    if (mode != 1 || !device || !report || MEM32(device+0xCu) != 2) return;
     port = MEM32(device+8u);
     if (port >= 4) return;
+    if (netplay_rerunning()) {
+        if (used_valid & (1u << port)) memcpy((void *)XBOX_PTR(report), used[port], REPORT_BYTES);
+        xbox_InputTraceEmit("late_rerun",port,NULL,0,device,used_valid);
+        return;
+    }
+    /* Online too, where no transitions are retained (xbox_HostInputConsumedEdges is 0): the report read
+     * here is the XDK's latest, latched and held like the poller's, and there is nothing to acknowledge. */
+    if (input_consumption_on() && MEM32(0x3B8F30u) == 1)
+        refresh(device, report, port);
+    memcpy(used[port], (const void *)XBOX_PTR(report), REPORT_BYTES);     /* refreshed or not */
+    used_valid |= 1u << port;
+}
+static void refresh(uint32_t device, uint32_t report, uint32_t port)
+{
+    guest_context c;
+    uint32_t handle, state, raw, call_stack, status;
     xbox_InputTraceEmit("late_refresh_begin",port,NULL,0,device,0);
     /* Both acquisitions are opportunistic. The XDK API's own raise is
      * recursive inside the acquired dispatch exclusion. Never park this

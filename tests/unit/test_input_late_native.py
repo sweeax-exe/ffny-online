@@ -37,8 +37,13 @@ double g_fp_stack[8];
 static unsigned reads,converts,status,irql,skips,dispatch_busy;
 static HANDLE locked,release;
 #define CHECK(x) do { if(!(x)) { fprintf(stderr,"line %d: %s\n",__LINE__,#x);exit(1); } } while(0)
-int input_consumption_on(void) { return 1; }
-int xbox_HostInputConsumedEdges(void) { return 1; }
+static int consumption=1;
+int input_consumption_on(void) { return consumption; }
+static int rerun;
+int netplay_rerunning(void) { return rerun; }
+static int setting=1;
+int low_latency_on(void) { return setting; }
+/* no xbox_HostInputConsumedEdges: online play turns the retained transitions off, not the late read */
 void xbox_InputTraceEmit(const char *s,int p,const void *d,unsigned n,uint64_t a,uint64_t b)
 { if(!strcmp(s,"late_skip_busy")) skips++; }
 int xbox_DispatchExclusionTryEnter(void) { if(dispatch_busy) return 0;irql++;return 1; }
@@ -82,14 +87,33 @@ int main(void)
     MEM8(0x3100)=16;input_late_refresh(0x800,0x22000);CHECK(reads==3);MEM8(0x3100)=18;
     MEM32(0x800+8)=4;input_late_refresh(0x800,0x22000);CHECK(reads==3);MEM32(0x800+8)=0;
     MEM32(0x3B8F30)=0;input_late_refresh(0x800,0x22000);CHECK(reads==3);MEM32(0x3B8F30)=1;
+    consumption=0;input_late_refresh(0x800,0x22000);CHECK(reads==3);consumption=1;
     locked=CreateEvent(NULL,FALSE,FALSE,NULL);release=CreateEvent(NULL,FALSE,FALSE,NULL);
     thread=CreateThread(NULL,0,hold_lock,NULL,0,NULL);CHECK(WaitForSingleObject(locked,2000)==WAIT_OBJECT_0);
     input_late_refresh(0x800,0x22000);CHECK(skips==1 && reads==3 && irql==0);
     SetEvent(release);CHECK(WaitForSingleObject(thread,2000)==WAIT_OBJECT_0);
     dispatch_busy=1;input_late_refresh(0x800,0x22000);CHECK(reads==3 && irql==0);
-    CloseHandle(thread);CloseHandle(locked);CloseHandle(release);
+    CloseHandle(thread);CloseHandle(locked);CloseHandle(release);dispatch_busy=0;
+    /* Rollback's re-run: the report of the last real update, never the live pad, whatever the queued
+     * record says; and the last real update's counts also when it kept the queued record (status 0x22000). */
+    status=0;input_late_refresh(0x800,0x22000);CHECK(reads==4 && MEM32(0x22000)==0x12345678);
+    rerun=1;MEM32(0x22000)=0x0badf00d;MEM32(0x22090)=1;input_late_refresh(0x800,0x22000);
+    CHECK(reads==4 && converts==3 && irql==0 && MEM32(0x22000)==0x12345678 && MEM32(0x22090)==0);
+    MEM32(0x3B8F30)=2;MEM32(0x22000)=0x0badf00d;input_late_refresh(0x800,0x22000);
+    CHECK(MEM32(0x22000)==0x12345678);                  /* a load back across the decision */
+    MEM32(0x800+8)=1;MEM32(0x22000)=0x0badf00d;input_late_refresh(0x800,0x22000);
+    CHECK(MEM32(0x22000)==0x0badf00d);                  /* a port no real update has read */
+    MEM32(0x800+8)=0;rerun=0;MEM32(0x22000)=0x5555;input_late_refresh(0x800,0x22000);
+    CHECK(reads==4 && MEM32(0x22000)==0x5555);          /* not fighting: the queued record stays */
+    rerun=1;MEM32(0x22000)=0;input_late_refresh(0x800,0x22000);CHECK(MEM32(0x22000)==0x5555 && reads==4);
+    rerun=0;MEM32(0x3B8F30)=1;
     puts("late input context and fallback checks passed");return 0;
 }
+'''
+
+MODE=r'''
+#include <stdio.h>
+int main(void) { setting=!getenv("SETTING_OFF");input_late_start();printf("%d",input_late_on());return 0; }
 '''
 
 def test_late_refresh_preserves_context_and_original_on_failure(tmp_path):
@@ -107,3 +131,15 @@ def test_late_refresh_preserves_context_and_original_on_failure(tmp_path):
     assert result.returncode==0,result.stdout+result.stderr
     result=subprocess.run([str(exe)],env=dict(os.environ,RECOMP_INPUT_LATE_REFRESH='1'),capture_output=True,text=True)
     assert result.returncode==0,result.stdout+result.stderr
+    # On unless it is switched off; the comparison mode stays its own.
+    driver.write_text(DRIVER.split('int main(void)')[0]+MODE)
+    result=subprocess.run([cl,'/nologo','/O2','/TC','/I'+str(tmp_path),
+        '/I'+str(ROOT/'src/hooks'),'/I'+str(ROOT/'tools/xboxrecomp/src/input'),
+        '/I'+str(ROOT/'tools/xboxrecomp/src'),str(driver),'/Fe:'+str(exe)],
+        cwd=tmp_path,capture_output=True,text=True)
+    assert result.returncode==0,result.stdout+result.stderr
+    for setting,mode,off in ((None,'1',0),('','1',0),('1','1',0),('0','0',0),('shadow','2',0),(None,'0',1),('1','1',1)):
+        env={k:v for k,v in os.environ.items() if k!='RECOMP_INPUT_LATE_REFRESH'}
+        if off: env['SETTING_OFF']='1'
+        if setting is not None: env['RECOMP_INPUT_LATE_REFRESH']=setting
+        assert subprocess.run([str(exe)],env=env,capture_output=True,text=True).stdout==mode

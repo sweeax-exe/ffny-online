@@ -6,6 +6,7 @@
 #include "input_consumption.h"
 #include "input_trace.h"
 #include "input_host.h"
+#include "netplay.h"
 #include "recomp/gen/recomp_types.h"
 #include <stdlib.h>
 #include <string.h>
@@ -64,6 +65,7 @@ void input_consumption_fighter(uint32_t actor)
     int port;
     uint32_t observed;
     if (!consumption || !xbox_HostInputConsumedEdges() || MEM32(0x003B8F30u)!=1u) return;
+    if (netplay_rerunning()) return;    /* a step run again reads what its own run read: no new receipt */
     port=human_port(actor);
     if (port<0) return;
     observed=MEM32(0x003B8F48u+(uint32_t)port*0x20u)&0x33FFu;
@@ -148,6 +150,12 @@ void input_consumption_xdk_end(uint32_t handle, uint32_t state, uint32_t status)
         }
         LeaveCriticalSection(&pending_lock);
     }
+}
+
+uint32_t input_latency_semaphore(void)
+{
+    uint32_t dev = MEM32(0x00234768u), at = dev >= 0x10000u ? MEM32(dev + 0x30u) : 0;
+    return at >= 0x10000u ? MEM32(at) : 0;
 }
 
 void input_latency_pad_cache(uint32_t base, int after, uint32_t writer)
