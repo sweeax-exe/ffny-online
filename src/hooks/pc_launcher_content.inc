@@ -40,6 +40,23 @@ static bool g_content_play_waiting;
 static bool g_content_play_skip;        // PLAY NOW pressed: the sync is being cancelled
 static UiTick g_content_next_sync;
 static UiTick g_content_sync_started;
+// Build 118: a pack's switch moved: the files are composed again a moment after the last one (a player switches several
+// on, and each compose of a big roster takes a while); PLAY starts it at once and waits for it.
+static UiTick g_content_compose_due;    // 0 none
+static bool g_content_composing;        // the running job is that compose (the switches stay free meanwhile)
+
+static void offline_queue_clear();
+static void offline_queue_tick();       // pc_launcher_offline.inc: the picked downloads, one after the other
+
+static void content_compose_tick(bool now)
+{
+    offline_queue_tick();
+    if (g_content_composing && !pcui::mod_busy()) g_content_composing = false;
+    if (!g_content_compose_due || pcui::mod_busy() || (!now && ui_ticks() < g_content_compose_due)) return;
+    g_content_compose_due = 0;
+    g_content_composing = pcui::mod_start("compose");
+    fprintf(stderr, "[CONTENT] compose %s after a switch\n", g_content_composing ? "started" : "NOT started");
+}
 
 static bool content_sync_allowed()
 {
@@ -52,11 +69,12 @@ static bool content_sync_allowed()
 
 static void content_sync_tick()
 {
+    content_compose_tick(false);
     if (!content_sync_allowed() || pcui::mod_busy() || pcui::mod_recovery_needed()) return;
     if (g_content_synced_once && ui_ticks() < g_content_next_sync) return;
     g_content_synced_once = true;
     g_content_next_sync = ui_ticks() + 5 * 60000;
-    if (pcui::mod_start("sync")) g_content_sync_started = ui_ticks();
+    if (pcui::mod_start("sync")) g_content_sync_started = ui_ticks(), g_content_compose_due = 0;     // it composes too
 }
 
 // PLAY pressed: true when the game may start now.
@@ -64,6 +82,7 @@ static bool content_play_gate(bool pressed)
 {
     if (pressed && g_content_play_waiting) {        // PLAY NOW: without the rest of the new content
         pcui::mod_cancel();
+        offline_queue_clear();
         g_content_play_skip = true;
         return false;
     }
@@ -81,6 +100,7 @@ static bool content_play_gate(bool pressed)
         g_content_synced_once = false;
         content_sync_tick();
     }
+    if (pressed || g_content_play_waiting) content_compose_tick(true);      // build 118: the switched packs go in first
     if (pressed && pcui::mod_busy()) {
         g_content_play_waiting = true;
         return false;
@@ -96,6 +116,7 @@ static bool content_play_gate(bool pressed)
 static const char *content_play_note()
 {
     if (!g_content_play_waiting) return nullptr;
+    if (g_content_composing) return "Preparing the characters you switched. The game starts by itself.";
     if (g_content_play_skip) return "Stopping the download: the game starts in a moment.";
     // build 86: the game's UPDATE NOW opened the launcher, which pressed PLAY itself
     return content_update_restarted() ? "Getting the new community content. The game starts again by itself."
@@ -128,29 +149,32 @@ static float content_tag(ImDrawList *dl, ImVec2 at, const char *text, float s, c
 #include "pc_launcher_community.inc"   // the Community tab: every submitted pack's page, votes
 
 // Build 94: the own packs of packs[] switched off (off) or on, all in one write of the own-off list (a setting holds
-// 1023 characters; a player's own roster is several hundred packs). only_offline: just those that keep the game offline.
-static void own_packs_switch(const PcContentPack *packs, int count, bool off, bool only_offline)
+// 1023 characters; a player's own roster is several hundred packs). characters (build 118): the offline characters
+// (pc_launcher_offline.inc) or the player's own packs.
+static void own_packs_switch(const PcContentPack *packs, int count, bool off, bool characters)
 {
     std::vector<char> csv(MODS_OWN_TEXT);
     std::string ids;
     for (int i = 0; i < count; i++)
-        if (packs[i].local && (!only_offline || !packs[i].online_ok)) ids += (ids.empty() ? "" : ",") + std::string(packs[i].id);
+        if (packs[i].local && (packs[i].origin[0] != 0) == characters) ids += (ids.empty() ? "" : ",") + std::string(packs[i].id);
     if (pc_content_own_off_csv(csv.data(), (int)csv.size()) < 0) return;
     if (off) {
         if (!mods_list_add(csv.data(), csv.size(), ids.c_str())) return;
     } else {
         mods_list_remove(csv.data(), ids.c_str());
-        for (int i = 0; i < count; i++)
-            if (packs[i].local && pc_content_is_off(packs[i].id)) pc_content_set_off(packs[i].id, 0);   // an old [content] off entry
+        for (int i = 0; i < count; i++)     // an old [content] off entry
+            if (packs[i].local && (packs[i].origin[0] != 0) == characters && pc_content_is_off(packs[i].id)) pc_content_set_off(packs[i].id, 0);
     }
     pc_content_own_off_put(csv.data());
 }
 
 // MY PACKS: the player's own packs (FFNY Studio's "Use in my game": <data>/mods/<id> with local.json, content.ini
 // local=1). Each has a switch. One that adds or changes more than textures (clothing, venues, fighters, props)
-// works offline only: while one is on the game refuses online (PC_CONTENT_LOCAL_LINE), so a line here says so,
-// with one button that turns those off. Returns the y below the section.
+// works offline only: build 118, ONLINE restarts the game without it by itself, so there is nothing to turn off here.
+// Returns the y below the section.
 static bool content_test_step(const char *want, bool busy);      // tests (below): RECOMP_TEST_CONTENT
+
+#include "pc_launcher_offline.inc"     // the Offline characters tab (build 118)
 
 template <typename Toggle>
 static float my_packs_view(ImDrawList *ld, PcContentPack *packs, int count, float lx, float y, float inner, float s,
@@ -161,12 +185,11 @@ static float my_packs_view(ImDrawList *ld, PcContentPack *packs, int count, floa
     ld->AddText(ImGui::GetFont(), 13 * s, ImVec2(lx + 120 * s, y + 7 * s), col(k_white, 0.6f),
                 "Made by you in FFNY Studio (Use in my game). Only on this PC.");
     y += 34 * s;
-    int blocking = 0, mine_total = 0, mine_off = 0;
+    int mine_total = 0, mine_off = 0;
     for (int i = 0; i < count; i++) {
-        if (!packs[i].local) continue;
+        if (!packs[i].local || packs[i].origin[0]) continue;
         mine_total++;
         mine_off += packs[i].off != 0;
-        blocking += !packs[i].online_ok && !packs[i].off;
     }
     if (mine_off) {     // build 94: all of them on again in one press (the master switch brings back what was on)
         char line[160];
@@ -185,24 +208,9 @@ static float my_packs_view(ImDrawList *ld, PcContentPack *packs, int count, floa
         }
         y += 62 * s;
     }
-    if (blocking) {
-        ImVec2 ra(lx, y), rb(lx + inner - 14 * s, y + 52 * s);
-        ld->AddRectFilled(ra, rb, col(k_gold, 0.12f), 12 * s);
-        ld->AddRect(ra, rb, col(k_gold, 0.45f), 12 * s);
-        ld->AddText(ImGui::GetFont(), 13.5f * s, ImVec2(ra.x + 16 * s, ra.y + 9 * s), col(k_gold),
-                    PC_CONTENT_LOCAL_LINE, nullptr, inner - 230 * s);
-        if (glass_button("##content_mine_off", "Turn them off", ImVec2(rb.x - 176 * s, ra.y + 9 * s), ImVec2(160 * s, 34 * s), s,
-                         GLASS_RED, bold_font(), 14 * s, !busy)) {
-            own_packs_switch(packs, count, true, true);
-            PcContentPack none{};
-            snprintf(none.id, sizeof none.id, "%s", "-");
-            toggle(none, false);        // saves the settings and composes again ("-" is no pack: switched on, a no-op)
-        }
-        y += 62 * s;
-    }
     for (int i = 0; i < count; i++) {
         PcContentPack &p = packs[i];
-        if (!p.local) continue;
+        if (!p.local || p.origin[0]) continue;
         bool on = !p.off;
         ImVec2 ra(lx, y), rb(lx + inner - 14 * s, y + 76 * s);
         ld->AddRectFilled(ra, rb, col(k_white, on ? 0.05f : 0.025f), 12 * s);
@@ -216,7 +224,7 @@ static float my_packs_view(ImDrawList *ld, PcContentPack *packs, int count, floa
         char line[400];
         snprintf(line, sizeof line, "%s  \xC2\xB7  v%s  \xC2\xB7  %s", content_type_label(p.type), p.version,
                  p.online_ok ? "only changes how things look, so it can stay on online"
-                             : "adds or changes more than looks: online is off while it is on");
+                             : "for offline play; online the game restarts without it");
         ld->AddText(ImGui::GetFont(), 13 * s, ImVec2(ra.x + 18 * s, ra.y + 34 * s), col(ImVec4(0.80f, 0.80f, 0.82f, 1)), line);
         if (p.composed && !p.applied && on) {
             // build 98: the composition's own reason (content.ini not_in_game=), never a silent drop
@@ -421,7 +429,7 @@ static void mods_card_refresh(const std::string &local_ids)
         if (now->graphics) add("graphics pack");
         if (now->language_pack[0]) add("language mod");
         line = "On: " + (on.empty() ? std::string("nothing") : on);
-        if (own_total > 0 && own_on == 0) line += ". All your own packs are off (MY PACKS, below)";
+        if (own_total > 0 && own_on == 0) line += ". All your own packs and offline characters are off (below)";
         line += ". The button turns them all off at once and remembers them.";
     }
     g_mods_card.saved = saved;
@@ -460,7 +468,6 @@ static void content_dialog(ImVec2 o, float w, float h, float s)
     static PcContentPack packs[PC_CONTENT_MAX];
     static int count = -1;
     static bool changed;            // a switch moved
-    static bool composing;          // ... and the launcher composes the packs' files again
     static bool reload_list;        // build 94: read the packs' switches again (own packs' state comes from the list)
     ImVec2 size(std::min(w - 40 * s, 820 * s), std::min(h - 40 * s, 620 * s));
     ImGui::SetNextWindowPos(ImVec2(o.x + (w - size.x) / 2, o.y + (h - size.y) / 2));
@@ -474,9 +481,10 @@ static void content_dialog(ImVec2 o, float w, float h, float s)
     ImGui::PopStyleColor();
     if (!open) { count = -1; return; }
     static bool was_busy;
-    bool busy = pcui::mod_busy();
-    if (count < 0 || reload_list || (was_busy && !busy)) { count = pc_content_list(packs, PC_CONTENT_MAX); reload_list = false; }
-    was_busy = busy;
+    const bool working = pcui::mod_busy();
+    bool busy = working && !g_content_composing;        // build 118: a compose writes no switch: they stay free
+    if (count < 0 || reload_list || (was_busy && !working)) { count = pc_content_list(packs, PC_CONTENT_MAX); reload_list = false; offline_rows_read(packs, count); }
+    was_busy = working;
 
     ImDrawList *dl = ImGui::GetWindowDrawList();
     ImVec2 a = ImGui::GetWindowPos(), b(a.x + size.x, a.y + size.y);
@@ -487,7 +495,7 @@ static void content_dialog(ImVec2 o, float w, float h, float s)
                 "are always on; looks and languages can be switched off here.", nullptr, size.x - 220 * s);
     float lx = a.x + 30 * s, inner = size.x - 60 * s;
     if (glass_button("##content_sync", busy ? "Syncing..." : "Sync now", ImVec2(b.x - 30 * s - 150 * s, a.y + 22 * s),
-                     ImVec2(150 * s, 36 * s), s, GLASS_PLAIN, bold_font(), 14.5f * s, !busy && content_sync_allowed())) {
+                     ImVec2(150 * s, 36 * s), s, GLASS_PLAIN, bold_font(), 14.5f * s, !working && content_sync_allowed())) {
         g_content_next_sync = 0;
         g_content_synced_once = false;
         content_sync_tick();
@@ -499,6 +507,7 @@ static void content_dialog(ImVec2 o, float w, float h, float s)
         static bool asked;
         const char *want = getenv("RECOMP_CONTENT_TAB");
         if (!asked && want && !strcmp(want, "community")) tab = 1;
+        if (!asked && want && !strcmp(want, "offline")) tab = 2;
         asked = true;
     }
     if (glass_button("##content_tab0", "Installed", ImVec2(lx, a.y + 100 * s), ImVec2(130 * s, 34 * s), s,
@@ -507,8 +516,23 @@ static void content_dialog(ImVec2 o, float w, float h, float s)
     if (glass_button("##content_tab1", "Community", ImVec2(lx + 140 * s, a.y + 100 * s), ImVec2(130 * s, 34 * s), s,
                      tab == 1 ? GLASS_RED : GLASS_PLAIN, bold_font(), 14.5f * s))
         tab = 1;
+    if (glass_button("##content_tab2", "Offline characters", ImVec2(lx + 280 * s, a.y + 100 * s), ImVec2(170 * s, 34 * s), s,
+                     tab == 2 ? GLASS_RED : GLASS_PLAIN, bold_font(), 14.5f * s))
+        tab = 2;
     float top = a.y + 148 * s, foot = 64 * s;
-    if (tab == 1) {
+    // a switch moved: the composed files follow (fighter bodies, clothing and venues are composed into the
+    // game's files: again, now)
+    auto toggle = [&](const PcContentPack &p, bool on) {
+        if (p.local) pc_content_own_set_off(p.id, on ? 1 : 0);
+        else pc_content_set_off(p.id, on ? 1 : 0);
+        reload_list = true;             // the list is read again next frame: each pack's switch as it is now
+        pc_settings_save();
+        changed = true;
+        g_content_compose_due = ui_ticks() + 1500;
+    };
+    if (tab == 2) {
+        offline_view(packs, count, lx, top, inner, b.y - foot - top - 8 * s, s, busy, toggle);
+    } else if (tab == 1) {
         community_view(lx, top, inner, b.y - foot - top - 8 * s, s);
     } else {
     // The installed packs, in catalogue order.
@@ -524,8 +548,8 @@ static void content_dialog(ImVec2 o, float w, float h, float s)
         ImGui::Dummy(ImVec2(1, 1));
         if (moved) {
             changed = true;
-            composing = pcui::mod_start("compose");     // the own packs' files follow the switches
-            fprintf(stderr, "[CONTENT] compose %s after the master switch\n", composing ? "started" : "NOT started");
+            g_content_compose_due = ui_ticks();         // the own packs' files follow the switches
+            content_compose_tick(true);
             reload_list = true;
         }
     }
@@ -558,23 +582,14 @@ static void content_dialog(ImVec2 o, float w, float h, float s)
     const char *k_always = comm_off ? "ONLINE ONLY" : "ALWAYS ON";
     const ImVec4 k_always_ink = comm_off ? k_gold : k_green;
     int community = 0, mine = 0;
-    for (int i = 0; i < count; i++) (packs[i].local ? mine : community)++;
+    for (int i = 0; i < count; i++) if (!packs[i].local) community++; else if (!packs[i].origin[0]) mine++;
     if (community == 0) {
         ld->AddText(ImGui::GetFont(), 14 * s, ImVec2(lx + 4 * s, y + 8 * s), col(k_white, 0.7f),
                     busy ? "Checking the catalogue..." : "No community packs yet. They arrive here by themselves once the team "
                                                          "accepts them.", nullptr, inner - 20 * s);
         ImGui::Dummy(ImVec2(inner - 20 * s, 60 * s));
+        y += 60 * s;
     }
-    // a switch moved: the composed files follow (fighter bodies, clothing and venues are composed into the
-    // game's files: again, now)
-    auto toggle = [&](const PcContentPack &p, bool on) {
-        if (p.local) pc_content_own_set_off(p.id, on ? 1 : 0);
-        else pc_content_set_off(p.id, on ? 1 : 0);
-        reload_list = true;             // the list is read again next frame: each pack's switch as it is now
-        pc_settings_save();
-        changed = true;
-        composing = pcui::mod_start("compose");
-    };
     for (int i = 0; i < count; i++) {
         PcContentPack &p = packs[i];
         if (p.local) continue;          // MY PACKS, below
@@ -716,9 +731,10 @@ static void content_dialog(ImVec2 o, float w, float h, float s)
     // The foot: the sync's message, and DONE.
     {
         std::string text = tab == 1 ? community_status() : pcui::mod_status();
-        if (changed && tab == 0)
-            text = composing ? (busy ? "Applying the switched packs..." : "Switched packs are applied; they show when the game starts.")
-                             : "Switched packs apply at the next start.";
+        if (tab == 2 && !working && !g_content_compose_due && !g_offline_said.empty()) text = g_offline_said;
+        else if (changed && tab != 1 && g_offline_job.empty())
+            text = g_content_composing || g_content_compose_due ? "Applying the switched packs..."
+                                                                : "Switched packs are applied; they show when the game starts.";
         if (!text.empty()) {
             float wrap = size.x - 60 * s - 170 * s;
             dl->PushClipRect(a, ImVec2(b.x - 170 * s, b.y), true);

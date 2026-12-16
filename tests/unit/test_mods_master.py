@@ -160,8 +160,8 @@ def test_button_is_wired_to_the_settings():
                  '"language", "pack"', '"content", "off"', '"content", "mods_backup"'):
         assert pair in c
     assert 'Turn all mods off' in c and 'Turn mods back on' in c and 'Mods: OFF' in c
-    # the own packs' files follow (compose), as with a pack's own switch
-    assert c.index('mods_master_card(ld') < c.index('pcui::mod_start("compose")', c.index('mods_master_card(ld'))
+    # the own packs' files follow (content_compose_tick, build 118), as with a pack's own switch
+    assert c.index('mods_master_card(ld') < c.index('g_content_compose_due = ui_ticks();', c.index('mods_master_card(ld'))
     # build 94: the own packs' switches and the backup are files; the button says what it does
     assert 'pc_content_own_off_put(' in c and 'MODS_BACKUP_FILE' in c and 'mods_back_on_default(' in c
     assert 'const bool back = c.saved || c.all_off;' in c

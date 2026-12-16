@@ -16,6 +16,10 @@ struct ModView {
     std::map<std::string, ManagedMod> installed;
 };
 bool mod_start(const std::string &command, const std::string &id = "");
+// Build 118: the signed offline list as the last sync left it (mod-manager/offline-list.ini, mods.py write_offline_list):
+// the community characters that can be downloaded for offline play. problem: why it could not be refreshed, "" none.
+struct OfflineMod { std::string id, name, authors, credits, version; unsigned long long bytes = 0; bool skin = false; };
+std::vector<OfflineMod> offline_list(std::string &problem);
 bool mod_poll(); // true after a job completed; caller refreshes local inventory
 bool mod_busy();
 bool mod_prerelease();

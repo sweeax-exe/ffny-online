@@ -85,6 +85,18 @@ static void read_view() {
     }
     view = std::move(next);
 }
+std::vector<OfflineMod> offline_list(std::string &problem) {
+    std::vector<OfflineMod> out;
+    auto saved = projection(root() / "offline-list.ini");
+    problem = saved["offline"]["problem"];
+    for (auto &entry : saved) {
+        if (entry.first.rfind("pack.",0) != 0 || !pack_name(entry.first.substr(5))) continue;
+        auto &row = entry.second;
+        out.push_back({entry.first.substr(5), row["name"], row["authors"], row["credits"], row["version"],
+                       strtoull(row["bytes"].c_str(), nullptr, 10), row["skin"] == "1"});
+    }
+    return out;
+}
 bool mod_busy() { return running; }
 bool mod_prerelease() { return testing_versions; }
 void mod_set_prerelease(bool enabled) { if (!running) testing_versions = enabled; }
@@ -204,7 +216,7 @@ static pid_t spawn(std::vector<std::string> &args, int, std::string &why) {
 
 bool mod_start(const std::string &command, const std::string &id) {
     if (running) return false;
-    if (command != "status" && command != "refresh" && command != "install" && command != "remove" && command != "rollback" && command != "recover" && command != "sync" && command != "compose") return false;
+    if (command != "status" && command != "refresh" && command != "install" && command != "remove" && command != "rollback" && command != "recover" && command != "sync" && command != "compose" && command != "offline-install") return false;
     if (!id.empty() && !pack_name(id)) return false;
     const char *override_root = getenv("RECOMP_TEXTURE_ROOT");
     if (override_root && *override_root && command != "status" && command != "refresh") {
