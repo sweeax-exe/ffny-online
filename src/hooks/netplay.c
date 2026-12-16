@@ -7291,6 +7291,11 @@ void netplay_lobby_ready_skin(int ready, int fighter, int skin)
     int len = 2, number = is_number(fighter) ? fighter : 0, wide = 0;
     if (skin < 0 || skin > FIGHTER_SKINS_PER) skin = 0;
     InitOnceExecuteOnce(&g_once, init_once, NULL, NULL);
+    if (number >= FB_OWN_FIRST) {       /* build 118: an offline character (the saved pick of an offline run) never goes online */
+        fprintf(stderr, "[NETPLAY] READY: fighter %d is an offline character; it sends Doc (55)\n", number);
+        fighter = 55;
+        number = skin = 0;
+    }
     if (content_release_community_off(NULL, 0)) {
         /* build 118: community fighters are off online: none leaves this PC in any kind of room */
         if (number || fmode_is_community(fighter, 0)) {

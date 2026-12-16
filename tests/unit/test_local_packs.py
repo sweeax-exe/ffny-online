@@ -281,3 +281,12 @@ def test_compose_leaves_out_the_own_packs_in_own_off_txt(tmp_path, monkeypatch):
     calls.clear()
     manager.compose()
     assert calls == [('mod-manager', sorted(ids)), ('own-packs', sorted(ids))]
+
+
+def test_an_offline_character_never_leaves_the_pc():
+    """Build 118: an own number (60000 and up) is turned into Doc in READY before anything of it is written."""
+    net = (Path(__file__).resolve().parents[2] / 'src/hooks/netplay.c').read_text(encoding='utf-8')
+    ready = net.split('void netplay_lobby_ready_skin(int ready, int fighter, int skin)\n{', 1)[1].split('\n}\n', 1)[0]
+    guard = ready.index('if (number >= FB_OWN_FIRST)')
+    assert guard < ready.index('b[0] = (uint8_t)(ready ? 1 : 0);')
+    assert 'number = skin = 0;' in ready[guard:guard + 400]
