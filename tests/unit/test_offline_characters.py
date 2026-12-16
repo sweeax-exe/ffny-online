@@ -4,6 +4,8 @@ serves an online run (setup/mods.py; the game's side is pc_content.c)."""
 import json
 from pathlib import Path
 import sys
+from unittest.mock import patch
+import urllib.error
 
 import pytest
 
@@ -79,6 +81,33 @@ def test_an_unlisted_fighter_stays_for_offline_play_and_a_map_goes(setup, tmp_pa
     unlist(manager, key, rows, 3, keep=())
     assert files(manager.mods / 'studio-anna') == dict(after, **{'local.json': json.dumps(info).encode()}) or \
         json.loads(files(manager.mods / 'studio-anna')['local.json']) == info
+
+
+def test_the_update_to_build_119_keeps_what_an_older_launcher_still_had(setup, tmp_path):
+    """index-v7.json goes on listing the offline characters, so the launcher before had them installed; build 119 reads
+    index-v8.json of the same revision, without them: they are kept, nothing is downloaded or deleted."""
+    manager, key = setup
+    rows, raw, sig, archives = catalogue(key, tmp_path, revision=5)
+    served = {mods.CATALOGUE_URL_V7: raw, mods.CATALOGUE_URL_V7 + '.sig': sig}
+    online, online_sig = sync.publish(key, [r for r in rows if r['id'] == 'studio-map'], 5)
+    served.update({mods.CATALOGUE_URL: online, mods.CATALOGUE_URL + '.sig': online_sig})
+
+    def fetch(url, limit):
+        if url not in served:
+            raise urllib.error.HTTPError(url, 404, 'Not Found', None, None)
+        return served[url]
+    with patch.object(mods, 'fetch_small', fetch), patch.object(mods.Manager, 'download', lambda self, a: archives[a['sha256']]):
+        manager.sync(mods.CATALOGUE_URL_V7)
+    before = files(manager.mods / 'studio-anna')
+    assert set(manager.state()['installed']) == {'studio-anna', 'studio-ben', 'studio-map'}
+
+    def download(self, archive):
+        raise AssertionError('nothing to download')
+    with patch.object(mods, 'fetch_small', fetch), patch.object(mods.Manager, 'download', download):
+        manager.sync()
+    after = files(manager.mods / 'studio-anna')
+    assert json.loads(after.pop('local.json'))['origin'] == 'community' and after == before
+    assert set(manager.state()['installed']) == {'studio-map'} and off(manager) == {'studio-anna', 'studio-ben'}
 
 
 def test_a_revoked_fighter_is_removed_not_kept(setup, tmp_path):

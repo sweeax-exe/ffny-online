@@ -197,7 +197,9 @@ Community fighters and skins for offline play only. Each is a folder `<data>/mod
   folder untouched, switched off at first (`KEPT_START_ON`). A version the catalogue revoked is removed as before;
   maps, clothing and the rest are removed as before when they are no longer listed.
 - **The offline list**, `offline-v1.json` (+ `.sig`) next to the online index: the same signing key, schema and mod
-  rows as `index-v7.json` plus the top-level key `"list": "offline"`. `verify_index(offline=True)` requires the key and
+  rows as `index-v8.json` plus the top-level key `"list": "offline"`. Build 119 reads `index-v8.json`, the online packs
+  alone; `index-v7.json` and older list the offline characters too, for launchers up to build 117 delete what leaves
+  their index. `verify_index(offline=True)` requires the key and
   the online index may not have it, so neither passes for the other. It is fetched with each sync and kept in
   `mod-manager/offline-catalogue.json` with its own revision; a 404 means there is none yet, any other failure is only
   shown on its tab. Nothing of it is installed by itself: `mods.py offline-install --id <id>` (the tab's Download)

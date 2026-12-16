@@ -53,7 +53,10 @@ import content_compose
 # never carry and this one must, so neither passes for the other. Nothing of it is installed by itself: the player
 # picks (install_offline), and an installed one is an offline-only pack (local.json, ORIGIN_COMMUNITY).
 OFFLINE_LIST = 'offline-v1.json'
-CATALOGUE_URL = 'https://play.defjam.online/updates/content/index-v7.json'
+# Build 119: index-v8.json is the online packs alone. index-v7.json and older list the characters of the offline list too:
+# launchers up to build 117 delete a pack that leaves their index.
+CATALOGUE_URL = 'https://play.defjam.online/updates/content/index-v8.json'
+CATALOGUE_URL_V7 = 'https://play.defjam.online/updates/content/index-v7.json'
 CATALOGUE_URL_V6 = 'https://play.defjam.online/updates/content/index-v6.json'
 CATALOGUE_URL_V5 = 'https://play.defjam.online/updates/content/index-v5.json'
 CATALOGUE_URL_V4 = 'https://play.defjam.online/updates/content/index-v4.json'
@@ -503,11 +506,13 @@ def fetch_small(url, limit):
         return data
 
 
-FALLBACK = {CATALOGUE_URL: CATALOGUE_URL_V6, CATALOGUE_URL_V6: CATALOGUE_URL_V5, CATALOGUE_URL_V5: CATALOGUE_URL_V4, CATALOGUE_URL_V4: CATALOGUE_URL_V3}
+FALLBACK = {CATALOGUE_URL: CATALOGUE_URL_V7, CATALOGUE_URL_V7: CATALOGUE_URL_V6,
+            CATALOGUE_URL_V6: CATALOGUE_URL_V5, CATALOGUE_URL_V5: CATALOGUE_URL_V4, CATALOGUE_URL_V4: CATALOGUE_URL_V3}
 
 
 def fetch_index(url):
     """(raw, signature, url) of a catalogue index. An index the server does not have yet (404) falls back one step:
+    index-v8.json (an account service from before build 119) to index-v7.json, which lists the offline characters too;
     index-v7.json (an account service from before build 96) to index-v6.json, the same catalogue without character
     groups; index-v6.json (before build 94) to index-v5.json, the same catalogue without credits;
     index-v5.json (before build 86) to index-v4.json, without official maps; index-v4.json (before build 85) to

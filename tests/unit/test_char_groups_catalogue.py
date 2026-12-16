@@ -67,6 +67,6 @@ def test_groups_from_an_old_catalogue_are_none(setup):
 
 
 def test_index_v7_falls_back_to_v6():
-    assert mods.FALLBACK[mods.CATALOGUE_URL] == mods.CATALOGUE_URL_V6
+    assert mods.FALLBACK[mods.CATALOGUE_URL_V7] == mods.CATALOGUE_URL_V6
     assert mods.FALLBACK[mods.CATALOGUE_URL_V6] == mods.CATALOGUE_URL_V5
     assert mods.one_line(' A \n B ') == 'A B' and len(mods.one_line('x' * 99)) == 60
