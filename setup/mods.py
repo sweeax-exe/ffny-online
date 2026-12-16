@@ -48,6 +48,11 @@ import content_compose
 # and older refuse the key, so they keep reading index-v5.json.
 # Build 96: index-v7.json is index-v6.json plus each new fighter's character group ("character", "version_name",
 # mod_catalogue.character_line); builds 94 and 95 refuse the keys, so they keep reading index-v6.json.
+# Build 118: offline-v1.json, next to it, is the OFFLINE LIST: community characters for offline play only. The same
+# signing key, schema and mod rows as index-v7.json plus the top-level key "list": "offline", which the online index may
+# never carry and this one must, so neither passes for the other. Nothing of it is installed by itself: the player
+# picks (install_offline), and an installed one is an offline-only pack (local.json, ORIGIN_COMMUNITY).
+OFFLINE_LIST = 'offline-v1.json'
 CATALOGUE_URL = 'https://play.defjam.online/updates/content/index-v7.json'
 CATALOGUE_URL_V6 = 'https://play.defjam.online/updates/content/index-v6.json'
 CATALOGUE_URL_V5 = 'https://play.defjam.online/updates/content/index-v5.json'
@@ -524,7 +529,9 @@ def semver(value):
             tuple((0, int(p)) if p.isdigit() else (1, p) for p in pre.split('.')) if pre else ())
 
 
-def verify_index(raw, signature, keys, highest=0, digest=None, now=None, fresh=False):
+def verify_index(raw, signature, keys, highest=0, digest=None, now=None, fresh=False, offline=False):
+    """The signed index as a dict, or ModError. ``offline``: the offline list (build 118): it must say so itself
+    ("list": "offline"), and the online index must not."""
     check(len(raw) <= MAX_INDEX and len(signature) == 64, 'Invalid catalogue/signature length')
     from cryptography.exceptions import InvalidSignature
     from cryptography.hazmat.primitives.asymmetric.ed25519 import Ed25519PublicKey
@@ -538,7 +545,9 @@ def verify_index(raw, signature, keys, highest=0, digest=None, now=None, fresh=F
             pass
     check(verified, 'Catalogue signature is invalid or untrusted')
     index = json.loads(raw, object_pairs_hook=contract.unique_object)
-    contract.fields(index, 'schema game revision issued expires mods')
+    check(isinstance(index, dict) and (index.get('list') == 'offline' if offline else 'list' not in index),
+          'This is not the offline list' if offline else 'This is not the online catalogue')
+    contract.fields(index, 'schema game revision issued expires mods' + (' list' if offline else ''))
     check(index['schema'] == 1 and index['game'] == 'defjam-ffny-recomp', 'Unsupported catalogue')
     # Reuse the exact source contract but do not canonicalize before signature verification.
     contract.build(index['mods'], index['revision'], index['issued'], index['expires'])
@@ -649,11 +658,11 @@ class Manager:
         check(state.get('schema') == 1 and isinstance(state.get('installed'), dict), 'Invalid manager state')
         return state
 
-    def trusted(self, fresh=False):
-        saved = read_json(self.root / 'catalogue.json')
-        check(saved, 'No verified catalogue cached; use Refresh catalogue when online')
+    def trusted(self, fresh=False, offline=False):
+        saved = read_json(self.root / ('offline-catalogue.json' if offline else 'catalogue.json'))
+        check(saved, 'No offline list yet' if offline else 'No verified catalogue cached; use Refresh catalogue when online')
         return verify_index(base64.b64decode(saved['raw'], validate=True), base64.b64decode(saved['signature'], validate=True),
-                            self.keys, saved['revision'], saved['sha256'], fresh=fresh)
+                            self.keys, saved['revision'], saved['sha256'], fresh=fresh, offline=offline)
 
     def refresh(self, url=CATALOGUE_URL):
         check(self.keys, 'Catalogue signing key has not been provisioned; local mods still work')
@@ -665,11 +674,165 @@ class Manager:
         same_file = previous.get('url', CATALOGUE_URL_V1) == url
         index = verify_index(raw, signature, self.keys, previous.get('revision', 0),
                              previous.get('sha256') if same_file else None, fresh=True)
-        atomic_json(self.root / 'catalogue.json', dict(raw=base64.b64encode(raw).decode(),
+        self.save_index('catalogue.json', raw, signature, index, url)
+        self.progress('Catalogue verified and refreshed')
+
+    def save_index(self, name, raw, signature, index, url):
+        atomic_json(self.root / name, dict(raw=base64.b64encode(raw).decode(),
                     signature=base64.b64encode(signature).decode(), revision=index['revision'],
                     sha256=hashlib.sha256(raw).hexdigest(), fetched=dt.datetime.now(dt.timezone.utc).isoformat(),
                     url=url))
-        self.progress('Catalogue verified and refreshed')
+
+    # ---- build 118: the offline list, community characters for offline play only ----
+
+    def refresh_offline(self, online_url):
+        """Fetch and verify the offline list next to the online index; it is kept apart from that (its own revision).
+        "" when it is there or the server has none yet (404), else why not, for the offline tab: never a failure of
+        the sync, the list from before stays."""
+        url = online_url.rsplit('/', 1)[0] + '/' + OFFLINE_LIST
+        try:
+            raw, signature = fetch_small(url, MAX_INDEX), fetch_small(url + '.sig', 64)
+            previous = read_json(self.root / 'offline-catalogue.json', {})
+            index = verify_index(raw, signature, self.keys, previous.get('revision', 0), previous.get('sha256'),
+                                 fresh=True, offline=True)
+            self.save_index('offline-catalogue.json', raw, signature, index, url)
+        except urllib.error.HTTPError as error:
+            return '' if error.code == 404 else plain_network_error(error)
+        except (OSError, urllib.error.URLError) as error:
+            return plain_network_error(error)
+        except (ValueError, KeyError, TypeError) as error:
+            print(json.dumps(dict(event='log', message='Offline list refused: %s' % error)), file=sys.stderr, flush=True)
+            return str(error)
+        return ''
+
+    def offline_mods(self):
+        """The characters (fighters and skins) of the cached offline list that this launcher can use, with the version
+        it would install: {id: (mod, version or None)}; None: every version is revoked or for a newer build. Never one
+        the online catalogue lists too. Empty without a list."""
+        try:
+            index = self.trusted(offline=True)
+        except (ValueError, OSError, KeyError, TypeError):
+            return {}
+        try:
+            online = {m['id'] for m in self.trusted()['mods']}
+        except (ValueError, OSError, KeyError, TypeError):
+            online = set()
+        out = {}
+        for mod in index['mods']:
+            if mod.get('type') != 'new-fighter' or mod.get('kind') != 'content' or mod['id'] in online:
+                continue
+            try:
+                out[mod['id']] = self.choose(mod['id'], index=index)
+            except ValueError:
+                out[mod['id']] = (mod, None)
+        return out
+
+    def offline_info(self, mod, version):
+        """local.json of a character of the offline list."""
+        info = dict(schema=1, source='ffny-online', origin=ORIGIN_COMMUNITY, pack_id=mod['id'], name=mod['name'],
+                    kind='content', type='new-fighter', version=version['version'], author=', '.join(mod['authors']),
+                    description=mod['description'][:500], content_sha256=version['content_sha256'],
+                    credits=credits_line(mod.get('credits', '')), character=one_line(mod.get('character')),
+                    version_name=one_line(mod.get('version_name')))
+        if mod.get('fighter_mode') == 'skin':
+            info.update(fighter_mode='skin', skin_of=mod['skin_of'])
+        return info
+
+    def install_offline(self, mod_id):
+        """Download a character of the offline list (the player picked it, or a newer version of one that is here):
+        the checks of a synced pack, then <data>/mods/<id> with a local.json, never in state.json, so it is offline
+        only. The caller composes."""
+        contract.slug(mod_id)
+        mod, version = self.offline_mods().get(mod_id, (None, None))
+        check(mod, 'This character is not on the offline list any more')
+        check(version, 'This character needs a newer version of the game')
+        check('content_sha256' in version and 'pack_signature' in version and not version['depends'],
+              'This character cannot be installed')
+        check(mod_id not in self.state()['installed'], 'This character is part of the online game already')
+        have = self.kept_info(mod_id)
+        target = self.mods / mod_id
+        check(have or not (target / LOCAL_FILE).exists(),
+              'your own pack in %s uses the same id; it is kept' % target)
+        check(not linked(target), 'the folder %s is a link, not a pack folder; remove the link' % target)
+        self.progress('Downloading ' + mod['name'])
+        package = self.download(version['archive'])
+        stage = self.staging / uuid.uuid4().hex
+        try:
+            self.checked_receipt(mod, version, package, stage, True)
+            check(content_compose.new_fighter_op(stage) is not None, 'This pack adds no character')
+            info = self.offline_info(mod, version)
+            if have and 'fighter_fe_id' in have:        # it keeps its number (remembered picks go by it)
+                info.update(fighter_fe_id=have['fighter_fe_id'])
+            atomic_json(stage / LOCAL_FILE, info)
+            self.cancelled()
+            with file_lock(self.root / 'runtime.lock'):
+                self.recover()
+                atomic_json(self.root / 'journal.json', dict(place=mod_id, stage=stage.name, new=not have))
+                self.finish_place(mod_id, stage.name, not have)
+        finally:
+            if stage.exists() and not (self.root / 'journal.json').exists():
+                shutil.rmtree(stage)
+        (self.cache / (version['archive']['sha256'] + '.zip')).unlink(missing_ok=True)
+        self.progress('%s %s: play it offline' % (mod['name'], 'updated' if have else 'downloaded'))
+
+    def finish_place(self, mod_id, stage, new):
+        """The checked folder staging/<stage> becomes <data>/mods/<id>: what was there goes first (``clear_kept``; a
+        folder nobody owns is moved aside). Gone on with after a stop (the journal names it)."""
+        contract.slug(mod_id)
+        check(re.fullmatch('[0-9a-f]{32}', str(stage)), 'Invalid journal')
+        source, target = self.staging / stage, self.mods / mod_id
+        if (source / LOCAL_FILE).is_file() and not linked(source) and not linked(target):
+            if target.exists():
+                self.clear_kept(mod_id)
+                if target.exists():
+                    self.move_aside(mod_id)
+            durable_rename(source, target)
+            if new:
+                self.switch_own([mod_id], off=False)        # picked by the player: on
+        (self.root / 'journal.json').unlink()
+        sync_directory(self.root)
+
+    def sync_offline(self, problems):
+        """The characters for offline play on this PC follow the offline list: a newer version comes in, a revoked one
+        goes; one the list does not have stays as it is. Never installs one the player does not have."""
+        done = 0
+        for mod_id, (mod, version) in self.offline_mods().items():
+            have = self.kept_info(mod_id)
+            if not have:
+                continue
+            try:
+                if have.get('version') in mod['revoked_versions'] and version is None:
+                    with file_lock(self.root / 'runtime.lock'):
+                        self.drop_folder(self.mods / mod_id)
+                        self.switch_own([mod_id], off=False)
+                    self.note('%s was withdrawn and is removed' % mod['name'])
+                    done += 1
+                elif version is None:
+                    continue
+                elif (have.get('version') in mod['revoked_versions'] or have.get('content_sha256') != version.get('content_sha256')
+                        and semver(version['version']) >= semver(str(have.get('version')))):
+                    self.install_offline(mod_id)
+                    done += 1
+                else:           # the words about it (a new name, its credits) without a download
+                    words = {k: v for k, v in self.offline_info(mod, version).items() if k not in ('version', 'content_sha256')}
+                    if have.get('version') == version['version'] and any(have.get(k) != v for k, v in words.items()):
+                        atomic_json(self.mods / mod_id / LOCAL_FILE, dict(have, **words))
+            except (ValueError, OSError, KeyError, zipfile.BadZipFile, urllib.error.URLError) as error:
+                if isinstance(error, ModError) and 'cancelled' in str(error):
+                    raise
+                problems.append('%s: %s' % (mod['name'], error))
+        return done
+
+    def write_offline_list(self, problem=''):
+        """<data>/mod-manager/offline-list.ini for the launcher's Offline characters tab: what can be downloaded."""
+        lines = ['[offline]', 'problem=' + one_line(problem)]
+        for mod_id, (mod, version) in sorted(self.offline_mods().items(), key=lambda x: (x[1][0]['name'].casefold(), x[0])):
+            if version is None:
+                continue
+            lines += ['[pack.%s]' % mod_id, 'name=' + one_line(mod['name']), 'authors=' + one_line(', '.join(mod['authors'])),
+                      'skin=%d' % (mod.get('fighter_mode') == 'skin'), 'version=' + version['version'],
+                      'bytes=%d' % version['archive']['size'], 'credits=' + credits_line(mod.get('credits', ''))]
+        atomic_bytes(self.root / 'offline-list.ini', ('\n'.join(lines) + '\n').encode('utf-8'))
 
     def choose(self, mod_id, requested=None, prerelease=None, index=None):
         prerelease = self.prerelease if prerelease is None else prerelease
@@ -745,6 +908,18 @@ class Manager:
         path = self.root / 'journal.json'
         journal = read_json(path)
         if not journal:
+            return
+        if 'keep' in journal:       # build 118: packs on their way to offline-only ones: gone on with, never back
+            self.finish_keep(journal['keep'])
+            self.progress('Recovered interrupted mod transaction')
+            return
+        if 'place' in journal:      # build 118: a checked character for offline play on its way into <data>/mods
+            self.finish_place(journal['place'], journal.get('stage'), bool(journal.get('new')))
+            self.progress('Recovered interrupted mod transaction')
+            return
+        if 'adopt' in journal:      # build 118: a kept pack on its way back to a synced one
+            self.finish_adopt(journal['adopt'], journal['new'])
+            self.progress('Recovered interrupted mod transaction')
             return
         contract.slug(journal['id'])
         target, backup = self.mods / journal['id'], self.backups / journal['id']
@@ -822,38 +997,7 @@ class Manager:
         package = Path(archive_path) if archive_path else self.download(version['archive'])
         stage = self.staging / uuid.uuid4().hex
         try:
-            self.progress('Verifying and staging package')
-            receipt = unpack_archive(package, version['archive'], stage, self.cancelled)
-            check(set(receipt['capabilities']) <= self.capabilities, 'Pack requires unsupported runtime features')
-            check(set(receipt['capabilities']) <= set(version['capabilities']), 'Catalogue omits a required pack capability')
-            receipt.update(id=mod_id, folder=mod_id, version=version['version'], name=mod['name'],
-                           archive_sha256=version['archive']['sha256'], conflicts=version['conflicts'])
-            if synced:
-                # FFNY Online's catalogue: the signed content hash must be what was unpacked, and the
-                # pack's own signature must check out with the catalogue key (the index already covers
-                # both; this keeps a pack's identity checkable on its own).
-                if 'content_sha256' in version:
-                    check(content_hash(receipt['files']) == version['content_sha256'], 'Pack content does not match its signed hash')
-                if 'pack_signature' in version:
-                    check(pack_signature_ok(self.keys, mod_id, version, mod.get('kind', 'replacement')),
-                          'Pack signature is invalid')
-                receipt.update(synced=True, kind=mod.get('kind', 'replacement'), type=mod.get('type', ''),
-                               order=mod.get('order', 0), language=mod.get('language', ''),
-                               authors=', '.join(mod['authors']), description=mod['description'][:500],
-                               content_sha256=version.get('content_sha256', content_hash(receipt['files'])),
-                               bytes=version['archive']['unpacked_size'])
-                if 'fighter_fe_id' in mod:
-                    receipt.update(fighter_fe_id=mod['fighter_fe_id'])
-                if mod.get('fighter_mode') == 'skin':
-                    receipt.update(fighter_mode='skin', skin_of=mod['skin_of'])
-                if mod.get('kind') == OFFICIAL_KIND:
-                    # build 86: an official map (always on; content.ini official=1, rts_map, venue_fe_id)
-                    receipt.update(official=True, rts_map=bool(mod.get('rts_map')), venue_fe_id=mod['venue_fe_id'])
-                if 'bundle' in mod:
-                    # one mod of a pack of several: the pack is installed and removed as one unit; its mods at
-                    # this catalogue revision tell an interrupted sync's half pack (drop_broken_bundles)
-                    items = sorted(m['id'] for m in self.trusted()['mods'] if m.get('bundle') == mod['bundle'])
-                    receipt.update(bundle=mod['bundle'], bundle_name=mod['bundle_name'], bundle_items=items)
+            receipt = self.checked_receipt(mod, version, package, stage, synced)
             self.cancelled()
             if synced and self.take_unowned(mod_id, receipt):
                 self.progress('Installed ' + mod['name'])
@@ -866,12 +1010,184 @@ class Manager:
             if stage.exists():
                 shutil.rmtree(stage)
 
+    def checked_receipt(self, mod, version, package, stage, synced):
+        """Unpack ``package`` into ``stage`` after every check of the signed version; its receipt."""
+        self.progress('Verifying and staging package')
+        receipt = unpack_archive(package, version['archive'], stage, self.cancelled)
+        check(set(receipt['capabilities']) <= self.capabilities, 'Pack requires unsupported runtime features')
+        check(set(receipt['capabilities']) <= set(version['capabilities']), 'Catalogue omits a required pack capability')
+        receipt.update(id=mod['id'], folder=mod['id'], version=version['version'], name=mod['name'],
+                       archive_sha256=version['archive']['sha256'], conflicts=version['conflicts'])
+        if synced:
+            # FFNY Online's catalogue: the signed content hash must be what was unpacked, and the
+            # pack's own signature must check out with the catalogue key (the index already covers
+            # both; this keeps a pack's identity checkable on its own).
+            if 'content_sha256' in version:
+                check(content_hash(receipt['files']) == version['content_sha256'], 'Pack content does not match its signed hash')
+            if 'pack_signature' in version:
+                check(pack_signature_ok(self.keys, mod['id'], version, mod.get('kind', 'replacement')),
+                      'Pack signature is invalid')
+            self.synced_receipt(receipt, mod, version)
+        return receipt
+
+    def synced_receipt(self, receipt, mod, version):
+        """The catalogue's part of a synced pack's receipt (install, adopt_kept)."""
+        receipt.update(synced=True, kind=mod.get('kind', 'replacement'), type=mod.get('type', ''),
+                       order=mod.get('order', 0), language=mod.get('language', ''),
+                       authors=', '.join(mod['authors']), description=mod['description'][:500],
+                       content_sha256=version.get('content_sha256', content_hash(receipt['files'])),
+                       bytes=version['archive']['unpacked_size'])
+        if 'fighter_fe_id' in mod:
+            receipt.update(fighter_fe_id=mod['fighter_fe_id'])
+        if mod.get('fighter_mode') == 'skin':
+            receipt.update(fighter_mode='skin', skin_of=mod['skin_of'])
+        if mod.get('kind') == OFFICIAL_KIND:
+            # build 86: an official map (always on; content.ini official=1, rts_map, venue_fe_id)
+            receipt.update(official=True, rts_map=bool(mod.get('rts_map')), venue_fe_id=mod['venue_fe_id'])
+        if 'bundle' in mod:
+            # one mod of a pack of several: the pack is installed and removed as one unit; its mods at
+            # this catalogue revision tell an interrupted sync's half pack (drop_broken_bundles)
+            items = sorted(m['id'] for m in self.trusted()['mods'] if m.get('bundle') == mod['bundle'])
+            receipt.update(bundle=mod['bundle'], bundle_name=mod['bundle_name'], bundle_items=items)
+
+    # ---- build 118: community fighters and skins the catalogue no longer lists stay on this PC, offline only ----
+
+    def keep_offline(self, ids, shown):
+        """The synced fighter and skin packs ``ids``, no longer in the catalogue, become offline-only packs of the
+        player: their folder <data>/mods/<id> stays as it is and gets a local.json ("origin": "community"), and
+        state.json forgets them (the journal first, so a stop in between is gone on with: ``finish_keep``). They
+        start switched off (``KEPT_START_ON``). ``shown``: {id: (credits, character, version_name)} as content.ini
+        had them, for the catalogue does not list them any more. Returns the number kept."""
+        if not ids:
+            return 0
+        installed = self.state()['installed']
+        keep = {}
+        for mod_id in ids:
+            r = installed[mod_id]
+            credits, character, version_name = shown.get(mod_id, ('', '', ''))
+            info = dict(schema=1, source='ffny-online', origin=ORIGIN_COMMUNITY, pack_id=mod_id, name=r.get('name', mod_id),
+                        kind='content', type='new-fighter', version=r.get('version', '0.0.0'), author=r.get('authors', ''),
+                        description=r.get('description', ''), content_sha256=r.get('content_sha256', ''), credits=credits,
+                        character=character, version_name=version_name,
+                        kept=dt.datetime.now(dt.timezone.utc).strftime('%Y-%m-%dT%H:%M:%SZ'))
+            if r.get('fighter_mode') == 'skin':
+                info.update(fighter_mode='skin', skin_of=r.get('skin_of'))
+            keep[mod_id] = info
+        with file_lock(self.root / 'runtime.lock'):
+            self.recover()
+            atomic_json(self.root / 'journal.json', dict(keep=keep))
+            self.finish_keep(keep)
+        self.note('%d community characters and skins left the online game. They stay on this PC for offline play: '
+                  'switch them on in Content, Offline characters' % len(keep))
+        return len(keep)
+
+    def finish_keep(self, keep):
+        if not KEPT_START_ON:
+            self.switch_own([i for i in keep if not (self.mods / i / LOCAL_FILE).exists()], off=True)
+        for mod_id, info in keep.items():
+            contract.slug(mod_id)
+            folder, backup = self.mods / mod_id, self.backups / mod_id
+            if folder.is_dir() and not linked(folder) and not (folder / LOCAL_FILE).exists():
+                atomic_json(folder / LOCAL_FILE, info)
+            if backup.is_dir() and not linked(backup):
+                shutil.rmtree(backup)           # the version before it: a later install starts afresh
+        state = self.state()
+        for mod_id in keep:
+            state['installed'].pop(mod_id, None)
+        atomic_json(self.root / 'state.json', state)
+        (self.root / 'journal.json').unlink()
+        sync_directory(self.root)
+
+    def kept_info(self, mod_id):
+        """The local.json of a community pack kept for offline play in <data>/mods/<id>, else None."""
+        folder = self.mods / mod_id
+        if not folder.is_dir() or linked(folder) or linked(folder / LOCAL_FILE):
+            return None
+        try:
+            info = read_json(folder / LOCAL_FILE, None, 64 * 1024)
+        except (ValueError, OSError):
+            return None
+        return info if isinstance(info, dict) and info.get('origin') == ORIGIN_COMMUNITY else None
+
+    def folder_files(self, folder):
+        """{relative path: sha256} of a pack folder without its local.json; ModError on a link in it."""
+        files = {}
+        for path in sorted(folder.rglob('*')):
+            check(not linked(path), 'Unsafe link in %s' % folder)
+            if path.is_file() and path != folder / LOCAL_FILE:
+                files[path.relative_to(folder).as_posix()] = sha(path)
+        return files
+
+    def adopt_kept(self, mod, version):
+        """The catalogue lists a kept pack again: when the folder still is exactly the signed version, it is the
+        synced pack again, without a download. True when it was taken."""
+        info = self.kept_info(mod['id'])
+        if not info or info.get('version') != version['version'] or 'content_sha256' not in version:
+            return False
+        folder = self.mods / mod['id']
+        files = self.folder_files(folder)
+        if content_hash(files) != version['content_sha256'] or ('pack_signature' in version and not pack_signature_ok(
+                self.keys, mod['id'], version, mod.get('kind', 'replacement'))):
+            return False
+        receipt = dict(files=files, **validate_pack(folder))
+        receipt.update(id=mod['id'], folder=mod['id'], version=version['version'], name=mod['name'],
+                       archive_sha256=version['archive']['sha256'], conflicts=version['conflicts'])
+        self.synced_receipt(receipt, mod, version)
+        with file_lock(self.root / 'runtime.lock'):
+            self.recover()
+            atomic_json(self.root / 'journal.json', dict(adopt=mod['id'], new=receipt))
+            self.finish_adopt(mod['id'], receipt)
+        return True
+
+    def finish_adopt(self, mod_id, receipt):
+        contract.slug(mod_id)
+        folder = self.mods / mod_id
+        if folder.is_dir() and not linked(folder):
+            (folder / LOCAL_FILE).unlink(missing_ok=True)
+        if self.unchanged(folder, receipt):     # else an unowned folder: the sync installs the signed pack
+            state = self.state()
+            state['installed'][mod_id] = receipt
+            atomic_json(self.root / 'state.json', state)
+        self.switch_own([mod_id], off=False)
+        (self.root / 'journal.json').unlink()
+        sync_directory(self.root)
+
+    def drop_folder(self, folder):
+        """Delete a pack folder: out of <data>/mods in one step first, so a stop leaves no half pack there."""
+        trash = self.staging / uuid.uuid4().hex
+        durable_rename(folder, trash)
+        shutil.rmtree(trash)
+
+    def switch_own(self, ids, off):
+        """Switch the player's own packs ``ids`` off or on in <data>/mod-manager/own-off.txt (pc_content.c)."""
+        have = content_compose.read_own_off(self.data)
+        want = have | set(ids) if off else have - set(ids)
+        if want != have:
+            atomic_bytes(self.root / 'own-off.txt', ''.join(i + '\n' for i in sorted(want)).encode('utf-8'))
+
+    def remove_local(self, mod_id):
+        """Remove a community character kept or downloaded for offline play (the caller composes). The player's own
+        Studio packs are Studio's to remove."""
+        contract.slug(mod_id)
+        folder = self.mods / mod_id
+        check(folder.is_dir() and not linked(folder), 'This pack is not on this PC')
+        info = read_json(folder / LOCAL_FILE, {}, 64 * 1024)
+        check(isinstance(info, dict) and info.get('origin') == ORIGIN_COMMUNITY,
+              'Only offline characters can be removed here; remove your own packs in FFNY Studio')
+        with file_lock(self.root / 'runtime.lock'):
+            self.drop_folder(folder)
+            self.switch_own([mod_id], off=False)
+        self.write_content(self.content_revision())
+        self.progress('Removed %s' % one_line(info.get('name') or mod_id))
+
     def take_unowned(self, mod_id, receipt):
         """Build 84, a catalogue pack's folder <data>/mods/<id> is there but state.json does not own it (a copy by
         hand, or a sync cut short, e.g. by the certificate failures before build 83), which used to block the pack
         for good ("A local folder already uses this mod ID"):
           (a) its files are exactly the signed package's: adopted into state.json as installed (True);
-          (c) it has local.json (the player's own pack from FFNY Studio): never touched; refused with its path;
+          (c) it has local.json (the player's own pack from FFNY Studio): never touched; refused with its path.
+              Build 118: not a community pack kept for offline play (``keep_offline``): it makes room for the
+              signed package, deleted when its files are as they came, moved aside as (b) when edited;
           (b) anything else: moved aside, never deleted, to <data>/mod-manager/replaced/<id>-<UTC time>, and the
               signed package is installed as usual (False). The move is logged and named on the Content page."""
         target = self.mods / mod_id
@@ -879,6 +1195,12 @@ class Manager:
             return False
         check(not linked(target), 'the folder %s is a link, not a pack folder; remove the link to get this pack' % target)
         check(not target.is_file(), 'a file %s is in the way of this pack; move it away to get the pack' % target)
+        if self.kept_info(mod_id):
+            with file_lock(self.root / 'runtime.lock'):
+                self.switch_own([mod_id], off=False)
+                self.clear_kept(mod_id)
+                if not target.exists():
+                    return False                    # else it was edited: moved aside below
         check(not (target / LOCAL_FILE).exists(),
               'your own pack in %s uses the same id as this community pack; it is kept (give it another id to get both)'
               % target)
@@ -890,12 +1212,26 @@ class Manager:
                 atomic_json(self.root / 'state.json', state)
                 self.note('%s: the folder %s already held this exact pack; taken over as installed' % (mod_id, target))
                 return True
-            replaced = safe_dir(self.root / 'replaced')
-            aside = replaced / ('%s-%s' % (mod_id, dt.datetime.now(dt.timezone.utc).strftime('%Y%m%dT%H%M%SZ')))
-            check(not aside.exists(), 'Unsafe replaced folder')
-            durable_rename(target, aside)
-            self.note('%s: an old folder %s that was not the signed pack was moved to %s' % (mod_id, target, aside))
+            self.move_aside(mod_id)
         return False
+
+    def clear_kept(self, mod_id):
+        """A pack kept for offline play makes room for a signed package: deleted when its files are as they came; an
+        edited one only loses its local.json, so it counts as an unowned folder and is moved aside."""
+        kept = self.kept_info(mod_id)
+        if kept:
+            target = self.mods / mod_id
+            if content_hash(self.folder_files(target)) == kept.get('content_sha256'):
+                self.drop_folder(target)
+            else:
+                (target / LOCAL_FILE).unlink()
+
+    def move_aside(self, mod_id):
+        target, replaced = self.mods / mod_id, safe_dir(self.root / 'replaced')
+        aside = replaced / ('%s-%s' % (mod_id, dt.datetime.now(dt.timezone.utc).strftime('%Y%m%dT%H%M%SZ')))
+        check(not aside.exists(), 'Unsafe replaced folder')
+        durable_rename(target, aside)
+        self.note('%s: an old folder %s that was not the signed pack was moved to %s' % (mod_id, target, aside))
 
     def note(self, text):
         """Build 84: one line of what a sync did besides installing, for the Content page and the launcher log."""
@@ -911,8 +1247,14 @@ class Manager:
         return sorted(i for i, r in installed.items() if r.get('synced') and r.get('bundle') == bundle)
 
     def remove(self, mod_id):
-        """Remove a managed mod; a pack of several mods (its id or one of its mods' ids) goes whole."""
+        """Remove a managed mod; a pack of several mods (its id or one of its mods' ids) goes whole. Build 118: or
+        an offline-only character (``remove_local``)."""
         installed = self.state()['installed']
+        if mod_id and mod_id not in installed:
+            contract.slug(mod_id)
+            if (self.mods / mod_id / LOCAL_FILE).is_file():
+                self.remove_local(mod_id)
+                return
         members = [] if mod_id in installed and not installed[mod_id].get('synced') else self.bundle_members(mod_id)
         check(mod_id in installed or members, 'Only managed mods can be removed here')
         synced = bool(members) or installed[mod_id].get('synced')
@@ -988,7 +1330,8 @@ class Manager:
     def sync(self, url=None):
         """FFNY Online: every pack of the verified catalogue, installed for everyone in catalogue order.
         Only packs whose version or archive changed are downloaded; synced packs the catalogue no longer lists
-        (or revoked) are removed. A pack that fails is left as it was and the others go on. Writes
+        (or revoked) are removed; build 118: fighters and skins it no longer lists are kept for offline play
+        (``keep_offline``), a revoked version is not. A pack that fails is left as it was and the others go on. Writes
         content.ini for the game and the launcher's Content page, and (build 83) sync-result.ini."""
         url = url or local_catalogue_url() or CATALOGUE_URL
         problems = []
@@ -1010,16 +1353,20 @@ class Manager:
             reason = '; '.join(problems) or str(error)
             self.write_sync_result('failed', [reason])
             raise ModError('; '.join(plain.get(p, p) for p in problems) or str(error)) from error
+        offline_problem = self.refresh_offline(url)
         try:
             done = self.sync_packs(index, problems)
+            done += self.sync_offline(problems)
         except ModError:
             # PLAY cancelled the downloads: the game still gets files that match the packs on disk (and never
             # half of a pack of several mods)
             self.drop_broken_bundles(problems)
+            self.write_offline_list(offline_problem)
             self.write_content(index['revision'])
             self.compose_quietly(problems)
             self.write_sync_result('cancelled', problems, index['revision'])
             raise
+        self.write_offline_list(offline_problem)
         self.write_content(index['revision'])
         self.compose_quietly(problems)
         self.write_sync_result('failed' if problems else 'ok', problems, index['revision'])
@@ -1034,12 +1381,30 @@ class Manager:
         self.progress(message)
 
     def sync_packs(self, index, problems):
-        listed, done = set(), 0
+        done = 0
         ordered = sorted(index['mods'], key=lambda m: (m.get('order', 1 << 30), m['id']))
         wanted, reasons = {}, {}        # the catalogue's version of each mod; why a pack's mod did not install
+        listed = {m['id'] for m in ordered}
+        keep = sorted(i for i, r in self.state()['installed'].items() if r.get('synced') and i not in listed
+                      and r.get('type') == 'new-fighter' and not r.get('official'))
+        not_kept = set()
+        try:                            # before the downloads: cancelling those leaves this done
+            done += self.keep_offline(keep, self.shown_lines())
+        except (ValueError, OSError) as error:
+            not_kept = set(keep)        # still installed: the next sync tries again, nothing is deleted
+            problems.append('Keeping %d character(s) for offline play: %s' % (len(keep), error))
         for mod in ordered:
-            listed.add(mod['id'])
             installed = self.state()['installed'].get(mod['id'])
+            kept = None if installed else self.kept_info(mod['id'])
+            if kept and kept.get('version') in mod['revoked_versions']:     # broken or unsafe: not offline either
+                try:
+                    with file_lock(self.root / 'runtime.lock'):
+                        self.drop_folder(self.mods / mod['id'])
+                        self.switch_own([mod['id']], off=False)
+                    kept = None
+                    done += 1
+                except (ValueError, OSError) as error:
+                    problems.append('%s: %s' % (mod['id'], error))
             try:
                 _, version = self.choose(mod['id'])
                 wanted[mod['id']] = version
@@ -1052,6 +1417,9 @@ class Manager:
                         and installed.get('skin_of') == mod.get('skin_of')
                         and installed.get('bundle') == mod.get('bundle')
                         and installed.get('bundle_name') == mod.get('bundle_name')):
+                    continue
+                if kept and self.adopt_kept(mod, version):
+                    done += 1
                     continue
                 self.progress('Downloading ' + mod['name'])
                 self.install(mod['id'], version['version'], synced=True)
@@ -1068,6 +1436,8 @@ class Manager:
         done += self.sync_bundles(ordered, wanted, reasons, problems)
         for mod_id, receipt in list(self.state()['installed'].items()):
             mod = next((m for m in index['mods'] if m['id'] == mod_id), None)
+            if mod_id in not_kept:
+                continue
             if receipt.get('synced') and (mod is None or receipt.get('version') in mod['revoked_versions']):
                 try:
                     self.commit(mod_id, None, None)
@@ -1075,6 +1445,16 @@ class Manager:
                 except (ValueError, OSError) as error:
                     problems.append('%s: %s' % (mod_id, error))
         return done
+
+    def shown_lines(self):
+        """{pack id: (credits, character, version_name)} of content.ini as it is (before a sync rewrites it)."""
+        c = configparser.ConfigParser(interpolation=None)
+        try:
+            c.read(self.root / 'content.ini', encoding='utf-8')
+        except (OSError, ValueError, configparser.Error):
+            return {}
+        return {name[5:]: tuple(c.get(name, k, fallback='') for k in ('credits', 'character', 'version_name'))
+                for name in c.sections() if name.startswith('pack.')}
 
     def needs_newer(self, mod):
         """Whether a catalogue mod has a stable, unrevoked version that only a newer game or launcher could take
@@ -1158,9 +1538,11 @@ class Manager:
         """The player's own packs (FFNY Studio's "Use in my game"): every folder <data>/mods/<id> with a
         local.json that the mod manager does not own, by id. They apply after the community packs, can be switched
         off like a replacement (settings.ini [content] off), never count in the online content print, and those
-        that are not online-safe (local_online_safe) keep the game offline while they are on."""
+        that are not online-safe (local_online_safe) stay out of an online run. Build 118: among them the characters
+        kept from the community catalogue or downloaded from the offline list (local.json ``origin``)."""
         installed = self.state()['installed']
         out = []
+        hashes = LocalHashes(self.root / 'local-hashes.json')
         for folder in sorted(self.mods.iterdir(), key=lambda p: p.name):
             if not folder.is_dir() or linked(folder) or folder.name in installed:
                 continue
@@ -1171,20 +1553,25 @@ class Manager:
                 continue
             if not isinstance(info, dict):
                 continue
-            files = {}
-            for path in sorted(folder.rglob('*')):
-                if path.is_file() and not linked(path) and path.name != LOCAL_FILE:
-                    files[path.relative_to(folder).as_posix()] = sha(path)
             text = lambda key, limit=80: str(info.get(key, '')).replace('\n', ' ').replace('\r', ' ')[:limit]
             place = info.get('fighter_fe_id', 0)
             # an official map project tried in the player's own game is a content pack there (offline, local)
             kind = 'content' if text('kind') == OFFICIAL_KIND else text('kind') or 'replacement'
-            out.append(dict(id=folder.name, name=text('name') or folder.name, kind=kind,
-                            type=text('type'), version=text('version') or '0.0.0', authors=text('author'),
-                            description=text('description', 500), content_sha256=content_hash(files),
-                            order=LOCAL_ORDER + len(out), folder=folder, local=True,
-                            fighter_fe_id=place if isinstance(place, int) and not isinstance(place, bool) else 0,
-                            composed=(folder / 'install.json').is_file(), online_ok=local_online_safe(folder)))
+            origin = info.get('origin') if info.get('origin') == ORIGIN_COMMUNITY else ''
+            pack = dict(id=folder.name, name=text('name') or folder.name, kind=kind,
+                        type=text('type'), version=text('version') or '0.0.0', authors=text('author', 160 if origin else 80),
+                        description=text('description', 500), content_sha256=hashes.of(folder),
+                        order=LOCAL_ORDER + len(out), folder=folder, local=True,
+                        fighter_fe_id=place if isinstance(place, int) and not isinstance(place, bool) else 0,
+                        composed=(folder / 'install.json').is_file(),
+                        online_ok=not origin and local_online_safe(folder))
+            if origin:
+                pack.update(origin=origin, credits=text('credits', 500), character=one_line(info.get('character')),
+                            version_name=one_line(info.get('version_name')))
+                if info.get('fighter_mode') == 'skin' and isinstance(info.get('skin_of'), int):
+                    pack.update(fighter_mode='skin', skin_of=info['skin_of'])
+            out.append(pack)
+        hashes.save()
         return out
 
     def catalogue_places(self):
@@ -1216,6 +1603,7 @@ class Manager:
                 if 'moved from place' in line or 'left out' in line or 'own new fighter number' in line:
                     self.progress(line.replace('[compose] ', ''))
             self.compose_own(off)
+            self.compose_online(packs)
         skipped = '; '.join('%s: %s' % s for s in result['skipped'] + result.get('lang_skipped', []))
         languages = sorted({i for i, _ in result.get('lang_files', [])})
         with_lang = ' (also with %s)' % ', '.join(languages) if languages else ''
@@ -1247,6 +1635,30 @@ class Manager:
         except (ValueError, OSError, content_compose.ComposeError) as error:
             # the community content stays as composed; offline play without it then has none of the player's own files
             self.progress('Could not prepare your own packs for offline play without community content: %s' % error)
+
+    ONLINE_DIR = 'online-packs'
+
+    def compose_online(self, packs):
+        """Build 118, online while offline-only packs are on: the synced packs and the player's own looks that may
+        stay on online (``online_ok``), without any offline-only one, composed into <data>/mod-manager/online-packs/
+        content-files, which an online run serves instead of content-files (pc_content.c): the same files as on a PC
+        without offline packs. Only while an offline-only pack is on; else content-files is that set already and the
+        folder goes. Called with the runtime lock held."""
+        root = self.root / self.ONLINE_DIR
+        online = [p for p in packs if not p.get('local') or p['online_ok']]
+        try:
+            if len(online) == len(packs):
+                if root.is_dir() and not linked(root):
+                    shutil.rmtree(root)
+                return
+            self.progress('Preparing the content for online play')
+            # portraits=False: the full composition's <data>/online-art has every picture of this set
+            content_compose.compose(self.data, self.game, online, root=root, log=lambda text: None,
+                                    reserved=self.catalogue_places(), portraits=False)
+        except (ValueError, OSError, content_compose.ComposeError) as error:
+            # no online set: the game says so and stays offline (pc_content.c), never with other files than others
+            shutil.rmtree(root, ignore_errors=True)
+            self.progress('Could not prepare the content for online play: %s' % error)
 
     def keep_local_place(self, p):
         """Write a player's own pack's (new) place into its local.json when compose moved it; True when it did."""
@@ -1329,6 +1741,10 @@ class Manager:
                         'fighter_fe_id'):
                 lines.append(key + '=' + str(p[key]))
             lines += ['local=1', 'online_ok=%d' % p['online_ok']]
+            if p.get('origin'):     # build 118: a community character for offline play
+                lines += [key + '=' + p[key] for key in ('origin', 'credits', 'character', 'version_name')]
+            if p.get('fighter_mode') == 'skin':
+                lines += ['fighter_mode=skin', 'skin_of=%d' % p['skin_of']]
             if p['composed']:
                 lines.append('composed=1')
                 venue = new_venue_fe_id(p['folder'] / 'install.json')
@@ -1592,6 +2008,9 @@ def new_fighter_template_fe_id(install_json):
 
 LOCAL_FILE = 'local.json'          # FFNY Studio's "Use in my game" marks the player's own pack folders with it
 LOCAL_ORDER = 1 << 20              # the player's own packs apply after every community pack
+ORIGIN_COMMUNITY = 'community'     # build 118, local.json "origin": a community character for offline play only (kept when
+                                   # the online catalogue stopped listing it, or downloaded from the offline list)
+KEPT_START_ON = False              # kept community packs start switched off (the offline tab has one press for all)
 _TEXTURE_ENTRY = re.compile(r'^[A-Za-z0-9_]+\.xsh$')
 
 
@@ -1612,6 +2031,39 @@ def local_online_safe(folder):
         e['mode'] == 'replace' and e['archive'] == e['base_archive'] and e['entry'] == e['base_entry']
         and e['archive'].lower().endswith('.viv') and _TEXTURE_ENTRY.fullmatch(e['entry'])
         for e in info.get('entries', []))
+
+
+class LocalHashes:
+    """The content hashes of the player's own packs, kept in mod-manager/local-hashes.json by every file's size and
+    times, so a compose does not read a hundred kept packs again each time."""
+    def __init__(self, path):
+        self.path, self.used = path, {}
+        try:
+            known = read_json(path, {})
+        except (ValueError, OSError):
+            known = {}
+        self.known = known if isinstance(known, dict) else {}
+
+    def of(self, folder):
+        rows = []
+        for path in sorted(folder.rglob('*')):
+            if path.is_file() and not linked(path) and path.name != LOCAL_FILE:
+                s = path.stat()
+                rows.append((path.relative_to(folder).as_posix(), s.st_size, s.st_mtime_ns, s.st_ctime_ns))
+        stamp = hashlib.sha256(json.dumps(rows).encode('utf-8')).hexdigest()
+        row = self.known.get(folder.name)
+        if not (isinstance(row, list) and len(row) == 2 and row[0] == stamp and re.fullmatch('[0-9a-f]{64}', str(row[1]))):
+            row = [stamp, content_hash({r[0]: sha(folder / r[0]) for r in rows})]
+        self.used[folder.name] = row
+        return row[1]
+
+    def save(self):
+        if self.used != self.known:
+            try:
+                atomic_json(self.path, self.used)
+            except (ValueError, OSError):
+                pass
+            self.known = dict(self.used)
 
 
 def content_hash(files):
@@ -1640,7 +2092,7 @@ def pack_signature_ok(keys, mod_id, version, kind):
 def main():
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument('command', choices=('status', 'refresh', 'install', 'remove', 'rollback', 'recover', 'sync',
-                                            'compose', 'check'))
+                                            'compose', 'check', 'offline-install'))
     parser.add_argument('--data-dir', type=Path, required=True)
     parser.add_argument('--game-dir', type=Path, help="the player's dump (default <data>/extracted, else ./game)")
     parser.add_argument('--runtime', default='0.0.0')
@@ -1686,6 +2138,9 @@ def main():
                     manager.compose()
                 elif args.command == 'install':
                     manager.install(args.id, args.version, args.prerelease)
+                elif args.command == 'offline-install':
+                    manager.install_offline(args.id)
+                    manager.write_content(manager.content_revision())
                 elif args.command == 'remove':
                     manager.remove(args.id)
                 elif args.command == 'rollback':

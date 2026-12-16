@@ -313,6 +313,8 @@ def single_item(key, tmp_path, archives):
 
 def sync_v3(manager, raw, sig, archives, url=V3):
     def fetch(fetched, limit):
+        if fetched.endswith('/' + mods.OFFLINE_LIST):           # build 118: no offline list yet
+            raise mods.urllib.error.HTTPError(fetched, 404, 'not found', {}, None)
         assert fetched in (url, url + '.sig')
         return sig if fetched.endswith('.sig') else raw
 
