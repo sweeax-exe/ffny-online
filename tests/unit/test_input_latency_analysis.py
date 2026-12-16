@@ -114,3 +114,29 @@ def test_entire_refresh_includes_pre_api_wait_and_fallback():
     assert health['entire_refresh']['max_ms']==477
     assert health['entire_refresh']['count']==2 and health['dispatch_fallbacks']==1
     assert health['unpaired_refresh_boundaries']==0
+
+def test_picture_path_follows_a_frame_by_its_fences_not_by_the_next_present():
+    """The present right after a read is the frame before's: the fences say which one carries the step."""
+    rows=[]
+    def add(ms,stage,aux0=0,aux1=0): rows.append(dict(t_ns=int(ms*1e6),stage=stage,aux0=aux0,aux1=aux1))
+    for n in range(4):
+        base=100+n*16                   # each frame's Swap comes 2 ms after the previous one's present
+        add(base-15,'guest_pad_read');add(base,'swap_begin',n,1000+n*50);add(base+1,'swap_end',n,1002+n*50)
+        add(base+14,'flip',13*10**6,1000+n*50);add(base+14,'present_begin');add(base+14.5,'present_end')
+        add(base+14.6,'present_id',7+n);add(base+15,'display_shown',7+n,int((base+20)*1e6))
+    rows.sort(key=lambda r:r['t_ns'])
+    frames=module.picture_path(rows)
+    assert [f['id'] for f in frames]==[7,8,9,10]
+    press=(frames[2]['read']-5*10**6,frames[2]['read'])
+    result=module.picture_latency(frames,[press])
+    assert result['stages']['read -> present']['p50_ms']==29 and result['stages']['stall -> present']['p50_ms']==13
+    assert result['press']['host_to_present']['p50_ms']==34.5 and result['press']['host_to_shown']['p50_ms']==40
+    assert result['shown_interval']['p50_ms']==16 and result['shown_interval_over_25ms']==0
+
+def test_picture_path_leaves_out_a_frame_whose_flip_is_not_its_own():
+    rows=[dict(t_ns=t,stage=s,aux0=0,aux1=f) for t,s,f in ((1,'guest_pad_read',0),(2,'swap_begin',10),(3,'swap_end',12),
+        (4,'flip',20),(5,'present_begin',0),(6,'present_end',0))]
+    assert module.picture_path(rows)==[]
+
+def test_a_double_tap_read_in_one_update_gives_no_press():
+    assert module.press_pairs([0,70000000,1000000000],[80000000,1010000000])==[(1000000000,1010000000)]

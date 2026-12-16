@@ -24,6 +24,8 @@ static uint64_t generation=1;
 #define PAD(n) (0x3B8F48u+(n)*0x20u)
 static void put(uint32_t a,uint32_t v) { memcpy(memory+a,&v,4); }
 int input_latency_on(void) { return 0; }
+static int rerun;
+int netplay_rerunning(void) { return rerun; }
 void xbox_InputTraceEmit(const char *s,int p,const void *d,unsigned n,uint64_t a,uint64_t b) {}
 void xbox_HostInputSetEdgeThreshold(unsigned n) { threshold=n; }
 void xbox_HostInputEnableConsumedEdges(int on) { enabled=on; }
@@ -80,6 +82,12 @@ int main(void)
       input_consumption_fighter(ACTOR(0));CHECK(calls==before); /* reset invalidates pending ACK */
       read_pad(1,62,255);read_pad(1,61,0); /* old completion cannot replace pending new press */
       input_consumption_fighter(ACTOR(0));CHECK(calls==before+1 && last_packet==62);
+    }
+    { unsigned before;
+      put(PAD(1),0);read_pad(1,70,0);input_consumption_fighter(ACTOR(0));before=calls;
+      read_pad(1,71,255);put(PAD(1),0x40);
+      rerun=1;input_consumption_fighter(ACTOR(0));CHECK(calls==before); /* a step rollback runs again is no receipt */
+      rerun=0;input_consumption_fighter(ACTOR(0));CHECK(calls==before+1 && last_packet==71);
     }
     puts("guest input consumption checks passed");return 0;
 }

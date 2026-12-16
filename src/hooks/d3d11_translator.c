@@ -46,6 +46,9 @@
 #include "pc_ui.h"
 #include "recomp_settings.h"
 #include "recorder.h"
+#include "input_latency.h"
+#include "d3d8_present.h"
+#include "frame_start.h"
 #include "run_end.h"
 #include "d3d8_readback.h"
 
@@ -321,6 +324,10 @@ static HWND make_window(void)
     if (getenv("RECOMP_WINDOW_BACKGROUND")) {
         x = GetSystemMetrics(SM_XVIRTUALSCREEN) - w - 64;
         y = GetSystemMetrics(SM_YVIRTUALSCREEN);
+        /* RECOMP_TEST_WINDOW_AT=<x>,<y>[,full]: on the desktop after all, still without the focus, for a
+         * run that measures what the display shows (latency, pacing); full: borderless on that monitor. */
+        if (getenv("RECOMP_TEST_WINDOW_AT"))
+            sscanf(getenv("RECOMP_TEST_WINDOW_AT"), "%d,%d", &x, &y);
     }
 
     return CreateWindowExW(getenv("RECOMP_WINDOW_BACKGROUND") ? WS_EX_NOACTIVATE : 0, L"DefJamRecompTranslator",
@@ -383,6 +390,9 @@ static DWORD WINAPI window_thread(LPVOID unused)
         pc_settings_on_window_size(window_size_setting_changed);
         pc_ui_set_window(s_window);
         if (pc_display("fullscreen", 0) && !getenv("RECOMP_WINDOW_BACKGROUND"))
+            set_fullscreen(s_window, 1);
+        if (getenv("RECOMP_WINDOW_BACKGROUND") && getenv("RECOMP_TEST_WINDOW_AT") &&
+            strstr(getenv("RECOMP_TEST_WINDOW_AT"), "full"))
             set_fullscreen(s_window, 1);
     }
     SetEvent(s_window_ready);
@@ -717,6 +727,11 @@ void d3d11_translator_frame_end(void)
         return;
     dev = xbox_GetD3DDevice();
     if (dev) {
+#if defined(_WIN32)
+        extern uint64_t g_xbox_nv2a_flip_stall_ns, xbox_HostNowNs(void);
+        uint64_t spare = xbox_HostNowNs() - g_xbox_nv2a_flip_stall_ns;     /* the frame lay finished this long */
+        int drawn = d3d8_present_frame_drawn();
+#endif
         while (InterlockedCompareExchange(&s_present_owner, PRESENT_EXECUTOR, PRESENT_FREE) != PRESENT_FREE)
             Sleep(0);       /* a present_again under way: at most a display refresh */
         test_slow_executor();
@@ -728,9 +743,32 @@ void d3d11_translator_frame_end(void)
             capture_ms = recorder_capture(dev);
             present_at = recorder_now_ms();
         }
-        { extern void input_latency_present(int before); input_latency_present(1); }
+        {
+#if defined(_WIN32)
+            if (input_latency_on())
+                input_latency_flip(xbox_HostNowNs() - g_xbox_nv2a_flip_stall_ns, input_latency_semaphore());
+#endif
+            input_latency_present(1);
+        }
+#if defined(_WIN32)
+        uint64_t presenting = xbox_HostNowNs();
+#endif
         dev->lpVtbl->Present(dev, NULL, NULL, NULL, NULL);
-        { extern void input_latency_present(int before); input_latency_present(0); }
+        input_latency_present(0);
+#if defined(_WIN32)
+        /* A present the display paces waits for it: that is spare time too, and the GPU has until the
+         * blank after it. */
+        if (d3d8_present_display_paced())
+            frame_start_presented(spare + (xbox_HostNowNs() - presenting), 1, 1);
+        else
+            frame_start_presented(spare, drawn, 0);
+        {
+            unsigned queued = 0, shown = 0;
+            long long qpc = 0;
+            if (input_latency_on() && d3d8_present_statistics(&queued, &shown, &qpc))
+                input_latency_shown(queued, shown, qpc);
+        }
+#endif
         if (recording)
             recorder_frame_done(recorder_now_ms() - present_at, capture_ms);
         /* While the display paces the presents (display.vsync on a 60, 120,
@@ -739,7 +777,6 @@ void d3d11_translator_frame_end(void)
          * ceiling just above 60 instead of removing it: a minimised or covered
          * window presents at once, and the title must not run away then. */
         {
-            extern int d3d8_present_display_paced(void);
             extern void xbox_Nv2aSetFlipHz(int hz);
             xbox_Nv2aSetFlipHz(d3d8_present_display_paced() ? 63 : 0);
         }

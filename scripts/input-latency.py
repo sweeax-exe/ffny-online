@@ -136,6 +136,70 @@ def edges(rows,button,slot,guest_bit=None,xdk_slot=None):
         previous[stage]=down
     return rises,raw_guest
 
+def picture_path(rows,begin=0,end=None):
+    """Each frame from its fighter read to the display: which flip and which DXGI present carry it.
+
+    Direct3D's fence counter is written at the start and the end of a Swap on the game's thread, and the
+    executor notes the GPU semaphore at the flip it presents: the first Swap whose last fence is still ahead
+    of that value queued the frame. DXGI then says at which vertical blank a present was shown. Host times throughout;
+    the panel's own delay is not in them."""
+    swaps=[];flips=[];shown={};reads=[];gates=[];step_at=None
+    present=None
+    for r in rows:
+        stage=r['stage'];t=r['t_ns']
+        if stage=='frame_gate': gates.append(t)
+        elif stage=='guest_pad_read': step_at=t
+        elif stage=='swap_begin': swaps.append(dict(begin=t,low=r['aux1'],read=step_at,gate=gates[-1] if gates else None));step_at=None
+        elif stage=='swap_end' and swaps: swaps[-1].update(end=t,high=r['aux1'])
+        elif stage=='flip': present=dict(stall=t-r['aux0'],fence=r['aux1'])
+        elif stage=='present_begin' and present is not None: present['begin']=t
+        elif stage=='present_end' and present is not None and 'begin' in present:
+            present['end']=t;flips.append(present)
+        elif stage=='present_id' and flips: flips[-1]['id']=r['aux0']
+        elif stage=='display_shown': shown.setdefault(r['aux0'],r['aux1'])
+    frames=[];at=0
+    for s in swaps:
+        if 'high' not in s: continue
+        while at<len(flips) and flips[at]['begin']<s['begin']: at+=1
+        if at>=len(flips): break
+        f=flips[at]
+        if not 0<((s['high']-f['fence'])&0xffffffff)<0x80000000: continue
+        at+=1
+        frames.append(dict(s,stall=f['stall'],present=f['begin'],presented=f['end'],id=f.get('id'),
+                           shown=shown.get(f.get('id'))))
+    return [f for f in frames if f['begin']>=begin and (end is None or f['begin']<=end)]
+
+def picture_latency(frames,presses=()):
+    """Where the time goes, over every frame with a fight step, and for each host press."""
+    played=[f for f in frames if f['read'] is not None]
+    def spans(first,last,source): return distribution([f[last]-f[first] for f in source if f.get(first) is not None and f.get(last) is not None])
+    result=dict(frames=len(frames),frames_with_step=len(played),
+        stages={a+' -> '+b:spans(a,b,played) for a,b in (('gate','read'),('read','begin'),('begin','end'),('begin','stall'),
+            ('stall','present'),('present','presented'),('read','present'),('read','presented'),('presented','shown'),('read','shown'))})
+    stamps=[f['shown'] for f in frames if f.get('shown')]
+    result['shown_interval']=distribution([b-a for a,b in zip(stamps,stamps[1:]) if b>a])
+    result['shown_interval_over_25ms']=sum(b-a>25000000 for a,b in zip(stamps,stamps[1:]))
+    result['shown_twice_in_one_blank']=sum(b==a for a,b in zip(stamps,stamps[1:]))
+    hits=[]
+    for host,read in presses:
+        frame=next((f for f in played if f['read']>=read-2000000),None)
+        if frame: hits.append((host,frame))
+    result['press']=dict(count=len(hits),
+        host_to_read=distribution([f['read']-h for h,f in hits]),
+        host_to_present=distribution([f['presented']-h for h,f in hits]),
+        host_to_shown=distribution([f['shown']-h for h,f in hits if f.get('shown')]))
+    return result
+
+def press_pairs(sources,targets,maximum_ns=250000000):
+    """(host, read) of each press whose read is unambiguous: one source since the last target."""
+    pairs=[];i=0
+    for target in targets:
+        mine=[]
+        while i<len(sources) and sources[i]<=target: mine.append(sources[i]);i+=1
+        mine=[s for s in mine if target-s<=maximum_ns]
+        if len(mine)==1: pairs.append((mine[0],target))
+    return pairs
+
 def analyze(path,button='x',slot=0,guest_bit=None,xdk_slot=None):
     path=Path(path); rows,malformed=load_rows(path)
     meta_path=Path(str(path)+'.json')
@@ -194,7 +258,9 @@ def analyze(path,button='x',slot=0,guest_bit=None,xdk_slot=None):
             index=bisect_left(present,t)
             if index<len(present): waits.append(present[index]-t)
         pairs['fighter_after -> next Present end (boundary only)']=distribution(waits)
-        phases.append(dict(start_s=round(start/1e9,4),end_s=round(end/1e9,4),
+        picture=picture_latency(picture_path(rows,start,end),
+            press_pairs(rising.get('host_mapped',[]),rising.get('guest_pad_read',[])))
+        phases.append(dict(picture=picture,start_s=round(start/1e9,4),end_s=round(end/1e9,4),
             guest_bit=hex(calibration) if calibration else None,
             guest_bit_calibration='explicit' if guest_bit else 'inferred only if isolated script varies one action bit; constant modifiers excluded',
             observed_rising_edges={k:len(v) for k,v in rising.items()},cadence=cadence,latency=pairs,
@@ -213,6 +279,7 @@ def analyze(path,button='x',slot=0,guest_bit=None,xdk_slot=None):
         limits=['Software observations only; neither physical actuation nor display scanout is measured.',
             'SDL/raw/host/report/guest stages are separate. Poll cadence is not hardware report rate.',
             'Edge matching is excluded when ambiguous and censored beyond 250ms; unmatched means merged, missing, or later.',
+            'picture: the Present and vertical blank are those of the frame that holds the read; DXGI reports the blank, the panel adds its own delay.',
             'Next Present is a timing boundary and does not prove when an attack animation or pixel responded.',
             'Reported trace loss prevents a claim that unobserved input edges were lost by the game.'])
 

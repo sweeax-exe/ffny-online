@@ -98,7 +98,8 @@ def main():
         'RECOMP_PRESENT_PACING': '1', 'RECOMP_INPUT_TRACE': str(path),
         'RECOMP_INPUT_TRACE_LIMIT': '2000000',
         'RECOMP_INPUT_POLL_MS': str(args.poll_ms), 'RECOMP_INPUT_EDGES': args.edges,
-        'RECOMP_INPUT_LATE_REFRESH': args.late_refresh}
+        'RECOMP_INPUT_LATE_REFRESH': args.late_refresh,
+        'RECOMP_TEST_HELP_CARDS_SEEN': '1'}     # the weapon card stops the steps until A is pressed
     route = 'fight' if args.ai_opponent else 'versus'
     run = harness.run_game('input-' + args.name, stages=harness.ROUTES[route]['stages'], tail=script,
         secs=400, until='game.startgame(', after=after, shots='', env=env, quiet=True, preset=args.preset)

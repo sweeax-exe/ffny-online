@@ -81,14 +81,20 @@ The writer checkpoints metadata roughly once a second and drains when C exit han
 
 See the [measured investigation](research/input-latency-2026-10-30.md#observational-tracing-follow-up-2026-10-30), [transition correction](research/input-transition-fix-2026-10-30.md) and [15-project source survey](research/recomp-controller-input-practices-2026-10-30.md).
 
-## Optional late report refresh
+## Late report refresh
 
-`RECOMP_INPUT_LATE_REFRESH=1` refreshes a connected controller's report through
-the guest XDK API at the manager's existing update, before its button history and
-filters run. It uses the original guest report converter and private scratch;
-it does not repeat the device poller's lifecycle or one-poll edge-latch update.
-The option is off by default. `shadow` only compares the small raw conversion
-against the original poller. See the [experiment record](research/late-input-refresh-2026-10-30.md).
+The title's frame clock reads the controllers into a queued record half a frame before the step that
+uses it. `[display] low_latency` (on by default, Windows) refreshes a connected controller's report
+through the guest XDK API at the manager's existing update, before its button history and filters run.
+It uses the original guest report converter and private scratch; it does not repeat the device
+poller's lifecycle or one-poll edge-latch update. `RECOMP_INPUT_LATE_REFRESH=0` turns it off, `1` on
+whatever the setting says; `shadow` only compares the small raw conversion against the original
+poller. See the [experiment record](research/late-input-refresh-2026-10-30.md).
+
+Rollback runs updates again, the pad manager included. A re-run gets the report the last real update
+used (`late_rerun` in the trace) and never the live controller, and its fighter reads acknowledge
+nothing, so a press keeps the one edge its own update gave it. Online the toolkit retains no transitions
+(latch and minimum hold instead); the late read works there too and has nothing to acknowledge.
 
 `late_report` contains the applied 22-byte guest packet and body; `late_shadow`
 has a byte-difference bitmask in `aux0` (zero means all relevant bytes match).
@@ -107,3 +113,23 @@ candidate with physical controllers, 1 ms acquisition, late refresh enabled and
 input tracing. It keeps its save/settings copy in `logs/input-playtest-data`.
 Use `-LateRefresh 0` for the same build and transition retention without the late
 refresh. The script restores the calling shell's environment when the game exits.
+
+## From the controller to the picture
+
+The analyzer's `picture` block follows every fight frame from its fighter read to the display, by
+Direct3D's fences: `swap_begin`/`swap_end` hold the fence numbers around the frame's Swap, `flip` the
+GPU semaphore at the present, so the present right after a read is not mistaken for the frame's own.
+Stages: `gate` (the frame's first step check), `read`, `begin` (the game's Swap), `stall` (the executor
+has drawn the frame), `present`, `presented`, `shown` (the vertical blank DXGI names for that present;
+the panel's own delay is not in it). `press` pairs each host press with the frame that read it.
+
+`src/hooks/frame_start.c` (`[display] low_latency`, `RECOMP_FRAME_START=0` turns it off) starts a fight's
+frame after the previous picture is out. Before, the game read the controllers, stepped, and then stood
+still until the executor had presented the frame in between: 30 ms from the read to the present, 13 of
+them in front of the drawing and 13 behind it. `frame_hold` in the trace is the time a frame's start was
+held (`aux0`) and how long past the picture it may be (`aux1`, only while the display paces the presents).
+
+The hold gives way on a PC that needs the time: when it leaves a frame under 2 ms before its present three
+times in 64 frames, it is cut by 5 ms and rests. While the display paces the presents it goes on behind the
+previous picture until frames are done about 4 ms before they can be queued. The log says every 3600 fight
+frames how long it held and how often it was too long (`[FRAME-START]`).
