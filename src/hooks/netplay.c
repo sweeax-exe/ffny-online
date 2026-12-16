@@ -6276,6 +6276,12 @@ static int start(const char *server, const char *name, int creating, const char 
             fprintf(stderr, "[NETPLAY] refused: the player's own packs are on (%s)\n", names);
             return -1;
         }
+        if (pc_content_online_broken()) {       /* build 118: no online files without the offline characters */
+            InterlockedExchange(&N.state, NETPLAY_FAILED);
+            set_status("%s", PC_CONTENT_BROKEN_LINE);
+            fprintf(stderr, "[NETPLAY] refused: the online files are not composed on this PC\n");
+            return -1;
+        }
     }
     if (!server || !*server) { InterlockedExchange(&N.state, NETPLAY_FAILED); set_status("Enter the server address first."); return -1; }
     snprintf(N.server_text, sizeof(N.server_text), "%s", server);

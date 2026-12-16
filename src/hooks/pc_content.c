@@ -18,6 +18,7 @@
 #include <windows.h>
 #define HOST_SEP "\\"
 #else
+#include <pthread.h>
 #include <sys/stat.h>
 #define HOST_SEP "/"
 #endif
@@ -72,8 +73,10 @@ static const char *data_root(void)
  * [content] community_offline is 0 and the run was not started for online). Decided once, by the game at its start
  * (pc_content_decide); the launcher never decides, so its Content page keeps listing everything. */
 static int g_community_off;
-static int g_decided;
 static int g_session_on;        /* started for online (--content-update): on for this run, whatever the setting */
+static int g_online_out;        /* build 118: ... and this many offline-only packs stay out of it (their switches stay on) */
+static int g_online_broken;     /* ... and the online files are not there */
+static void decide_online_set(void);
 
 void pc_content_session_online(int forced) { g_session_on = forced != 0; }
 
@@ -93,15 +96,39 @@ static int started_for_online(void)
 
 /* Decided on first use: the game's start (the log header, pc_content_start) or the first online connection, whichever
  * comes first (tests start one before the launcher is done). The launcher's own screens never ask. */
-void pc_content_decide(void)
+static void decide(void)
 {
-    if (g_decided) return;
-    g_decided = 1;
     g_session_on |= started_for_online();
     g_community_off = cu_community_off(recomp_settings_get("content", "community_offline", 1), g_session_on);
+    if (g_session_on) decide_online_set();
 }
 
+/* Build 118: a second thread waits here until it is decided (the online connection's thread and the game's start came
+ * here together in a test run, and one gave the print of the packs before the decision). */
+#if defined(_WIN32)
+static BOOL CALLBACK decide_once(PINIT_ONCE once, PVOID arg, PVOID *ctx)
+{
+    (void)once; (void)arg; (void)ctx;
+    decide();
+    return TRUE;
+}
+
+void pc_content_decide(void)
+{
+    static INIT_ONCE once = INIT_ONCE_STATIC_INIT;
+    InitOnceExecuteOnce(&once, decide_once, NULL, NULL);
+}
+#else
+void pc_content_decide(void)
+{
+    static pthread_once_t once = PTHREAD_ONCE_INIT;
+    pthread_once(&once, decide);
+}
+#endif
+
 int pc_content_community_off(void) { return g_community_off; }
+int pc_content_online_set(void) { return g_online_out; }
+int pc_content_online_broken(void) { return g_online_out && g_online_broken; }
 
 int pc_content_online_allowed(void)
 {
@@ -110,11 +137,16 @@ int pc_content_online_allowed(void)
 }
 
 /* The folder the composed files are served from, relative to the data folder: the one composition of the community
- * packs and the player's own, or, with the community content off, the composition of the player's own packs alone
- * (setup/mods.py compose writes both). */
+ * packs and the player's own, or, with the community content off, the composition of the player's own packs alone,
+ * or, build 118, online while offline-only packs are on, the one without those (setup/mods.py compose writes them). */
 #define COMPOSED_DIR "mod-manager" HOST_SEP "content-files"
 #define COMPOSED_OWN_DIR "mod-manager" HOST_SEP "own-packs" HOST_SEP "content-files"
-static const char *composed_dir(void) { return g_community_off ? COMPOSED_OWN_DIR : COMPOSED_DIR; }
+#define COMPOSED_ONLINE_DIR "mod-manager" HOST_SEP "online-packs" HOST_SEP "content-files"
+#define COMPOSED_ONLINE_STATE "mod-manager" HOST_SEP "online-packs" HOST_SEP "content-compose.json"
+static const char *composed_dir(void)
+{
+    return g_community_off ? COMPOSED_OWN_DIR : g_online_out ? COMPOSED_ONLINE_DIR : COMPOSED_DIR;
+}
 
 static int folder_exists(const char *path)
 {
@@ -512,6 +544,7 @@ static int list_all(PcContentPack *out, int max, int keep_missing)
             else if (!strcmp(k, "venue_fe_id")) p->venue_fe_id = atoi(v);
             else if (!strcmp(k, "local")) p->local = atoi(v) == 1;
             else if (!strcmp(k, "online_ok")) p->online_ok = atoi(v) == 1;
+            CONTENT_TEXT(origin);                                   /* build 118 */
             CONTENT_TEXT(reviewed); CONTENT_TEXT(template_name);
             else if (!strcmp(k, "template_fe_id")) p->template_fe_id = atoi(v);
             else if (!strcmp(k, "fighter_mode")) p->skin = !strcmp(v, "skin");
@@ -551,6 +584,11 @@ static int list_all(PcContentPack *out, int max, int keep_missing)
 int pc_content_list(PcContentPack *out, int max)
 {
     int n = list_all(out, max, 0), i, m = 0;
+    if (g_online_out) {     /* build 118: an online run knows nothing of the offline-only packs */
+        for (i = 0; i < n; i++)
+            if (!out[i].local || out[i].online_ok) out[m++] = out[i];
+        return m;
+    }
     if (!g_community_off) return n;
     /* Build 90: without the community content only the player's own packs and the language packs (the Game language
      * setting; they never clash with a player's own packs) remain: the rest is installed but not used in this run */
@@ -566,6 +604,27 @@ int pc_content_list(PcContentPack *out, int max)
 static PcContentPack *packs_new(void)
 {
     return (PcContentPack *)malloc(sizeof(PcContentPack) * PC_CONTENT_MAX);
+}
+
+/* Build 118: a run started for online: which packs stay out (they are on and offline only), and whether the launcher
+ * composed the files without them (its state file is there even when that set changes no file). */
+static void decide_online_set(void)
+{
+    PcContentPack *packs = packs_new();
+    int n = packs ? list_all(packs, PC_CONTENT_MAX, 0) : 0, i, count = 0;
+    const char *root = data_root();
+    char path[1024];
+    FILE *f;
+    for (i = 0; i < n; i++) if (packs[i].local && !packs[i].off && !packs[i].online_ok) count++;
+    free(packs);
+    if (!count || !root) return;
+    snprintf(path, sizeof path, "%s" HOST_SEP "%s", root, COMPOSED_ONLINE_STATE);
+    f = content_fopen(path, "rb");
+    g_online_broken = f == NULL;
+    if (f) fclose(f);
+    g_online_out = count;
+    fprintf(stderr, "[CONTENT] an online run: %d offline-only pack(s) stay off in it%s\n", count,
+            g_online_broken ? "; THE FILES WITHOUT THEM ARE MISSING: online is refused" : "");
 }
 
 uint32_t pc_content_print(void)
@@ -939,6 +998,7 @@ static void sync_line(char *out, size_t size, const char *prefix)
 /* Build 90: "on", "OFF (setting: ...)" or "on for this run only (restarted for online; the setting is off)". */
 static const char *mode_text(void)
 {
+    if (g_online_out) return "on, the offline-only packs off in this run (the game restarted for online)";
     if (g_community_off) return "OFF in this run (the setting Community content in offline play is off): the standard "
                                 "fighters, venues and looks only; online is refused until a restart with it on";
     if (!recomp_settings_get("content", "community_offline", 1))

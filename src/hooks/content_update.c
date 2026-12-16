@@ -126,8 +126,10 @@ static int request(const char *where, char *why, int size, int force)
     g_requested_at = now_ms();
     InterlockedExchange(&g_requested, 1);
     if (force)
-        fprintf(stderr, "[CONTENT] restart for online (%s): the community content is off in this run; the game closes, the "
-                        "launcher syncs and starts it again with the content on (this run only)\n", where ? where : "?");
+        fprintf(stderr, "[CONTENT] restart for online (%s): %s in this run; the game closes, the "
+                        "launcher syncs and starts it again %s (this run only)\n", where ? where : "?",
+                pc_content_community_off() ? "the community content is off" : "offline-only packs are on",
+                pc_content_community_off() ? "with the content on" : "without them");
     else
         fprintf(stderr, "[CONTENT] UPDATE NOW (%s): %d pack(s) waiting; the game closes, the launcher gets them and starts "
                         "it again\n", where ? where : "?", content_update_news(NULL, 0));

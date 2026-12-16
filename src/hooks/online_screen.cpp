@@ -7981,8 +7981,12 @@ long long g_exit_chip_ms = 0;       // when it was last drawn
 struct ExitPrompt { int sel = 1; long long opened = 0; } X;     // sel 0 YES, 1 NO
 // build 86: the UPDATE NOW prompt (sel 0 UPDATE NOW, 1 LATER)
 struct UpdatePrompt { bool open = false, test_done = false; int sel = 0; long long opened = 0; char where[64] = "";
-                      char refused[160] = ""; bool online = false; } UP;     // online: build 90, the content prompt (YES / NO)
+                      char refused[160] = ""; bool online = false; // online: build 90, the content prompt (YES / NO)
+                      int out = 0; std::string names; } UP;         // build 118: ... because of this many offline characters
 std::atomic<int> g_content_prompt_req{0};
+// build 118: STAY OFFLINE on the restart prompt: the hub opens without a connection, for the towers and Run the Streets
+// with offline characters (the next ONLINE in the main menu asks again)
+bool g_hub_offline = false;
 
 bool exit_wanted()
 {
@@ -8216,7 +8220,13 @@ void update_prompt_begin(const char *where)
     fflush(stderr);
 }
 
-bool take_content_prompt_request() { return g_content_prompt_req.exchange(0) != 0; }
+// build 118: ONLINE pressed in the main menu's first moment waits until the menu stands (exit_wanted), else the prompt
+// would close at once as if the menu had gone
+bool take_content_prompt_request()
+{
+    if (g_menu_up.load() && !exit_wanted()) return false;
+    return g_content_prompt_req.exchange(0) != 0;
+}
 
 void update_prompt_begin_online(const char *where)
 {
@@ -8226,7 +8236,15 @@ void update_prompt_begin_online(const char *where)
     UP.sel = 0;
     UP.opened = now_ms();
     snprintf(UP.where, sizeof(UP.where), "%s", where ? where : "?");
-    fprintf(stderr, "[UI] community content prompt opened (%s): online needs it, it is off in this run\n", UP.where);
+    char names[400] = "";
+    if (!pc_content_community_off()) UP.out = pc_content_local_offline(names, sizeof(names));
+    UP.names = names;
+    if (pc_content_online_broken()) {       // build 118: restarted already, and the launcher could not compose the set
+        snprintf(UP.refused, sizeof(UP.refused), "%s", PC_CONTENT_BROKEN_LINE);
+        UP.sel = 1;
+    }
+    if (UP.out) fprintf(stderr, "[UI] restart for online prompt opened (%s): %d offline character(s) are on in this run\n", UP.where, UP.out);
+    else fprintf(stderr, "[UI] community content prompt opened (%s): online needs it, it is off in this run\n", UP.where);
     fflush(stderr);
 }
 
@@ -8253,17 +8271,26 @@ int draw_update_prompt(ImVec2 display, bool main_menu)
     const float px = 130, py = 140, pw = 380, ph = 200;
     glass(dl, f, px, py, pw, ph, 14, IM_COL32(10, 10, 13, 255), 0.88f);
     rect(dl, f, px, py, 6, ph, RED, 3);
-    text(dl, f, g_title, 22, 320, py + 16, CREAM, online ? "ONLINE NEEDS COMMUNITY CONTENT" : "NEW COMMUNITY CONTENT IS OUT", CENTER, 1.6f);
-    if (online) snprintf(line, sizeof(line), "Community content is off for offline play");
+    // build 118: the restart for online without the player's offline characters: by itself after a few seconds
+    const bool chars = online && UP.out > 0, broken = online && !chars && pc_content_online_broken();
+    const int left = (int)std::max(0ll, (CU_ONLINE_AUTO_S * 1000 - (now_ms() - UP.opened) + 999) / 1000);
+    text(dl, f, g_title, 22, 320, py + 16, CREAM, chars ? CU_OFFLINE_CHARS_TITLE : broken ? "ONLINE IS NOT READY" : online ? "ONLINE NEEDS COMMUNITY CONTENT"
+         : "NEW COMMUNITY CONTENT IS OUT", CENTER, 1.6f);
+    if (chars && UP.out <= 3) snprintf(line, sizeof(line), "Off online: %s", UP.names.c_str());
+    else if (chars) snprintf(line, sizeof(line), "%d offline characters stay off online", UP.out);
+    else if (broken) snprintf(line, sizeof(line), "Your offline characters are still on");
+    else if (online) snprintf(line, sizeof(line), "Community content is off for offline play");
     else snprintf(line, sizeof(line), "%d new pack%s%s%s", n, n == 1 ? "" : "s", names[0] ? ": " : "", names);
     text(dl, f, g_hand, std::max(10.0f, fit_size(f, g_hand, 15, line, 340)), 320, py + 46, ORANGE, line, CENTER, 1.0f, 340);
     const char *say_line = UP.refused[0] ? UP.refused
-        : online ? CU_ONLINE_PROMPT_TEXT : "Update now? The game closes, gets them and comes back by itself.";
-    text(dl, f, g_body, std::max(9.0f, fit_size(f, g_body, 12, say_line, 340)), 320, py + 76,
+        : chars ? CU_OFFLINE_CHARS_TEXT : online ? CU_ONLINE_PROMPT_TEXT : "Update now? The game closes, gets them and comes back by itself.";
+    text(dl, f, g_body, chars && !UP.refused[0] ? 11.0f : std::max(9.0f, fit_size(f, g_body, 12, say_line, 340)), 320, py + (chars ? 70 : 76),
          UP.refused[0] ? RED : with_alpha(CREAM, 0.9f), say_line, CENTER, 0.6f, 340);
     const float by = py + 112, bh = 34, bw = 150;
     const float bx[2] = { 320 - 10 - bw, 320 + 10 };
-    const char *label[2] = { online ? "YES" : "UPDATE NOW", online ? "NO" : "LATER" };
+    char restart[32];
+    snprintf(restart, sizeof(restart), UP.refused[0] ? "RESTART" : "RESTART (%d)", left);
+    const char *label[2] = { chars || broken ? restart : online ? "YES" : "UPDATE NOW", chars ? "STAY OFFLINE" : broken ? "BACK" : online ? "NO" : "LATER" };
     int choose = -1;
     for (int i = 0; i < 2; i++) {
         if (mouse_pick(f, bx[i], by, bw, bh)) UP.sel = i;
@@ -8274,22 +8301,27 @@ int draw_update_prompt(ImVec2 display, bool main_menu)
     }
     float hx = px + 120;
     hx += hint(dl, f, hx, py + ph - 28, "a", "SELECT");
-    hint(dl, f, hx, py + ph - 28, "b", online ? "NO" : "LATER");
+    hint(dl, f, hx, py + ph - 28, "b", chars || broken ? "BACK" : online ? "NO" : "LATER");
 
     auto pressed = [](std::initializer_list<ImGuiKey> keys) {
         for (ImGuiKey k : keys) if (ImGui::IsKeyPressed(k, false)) return true;
         return false;
     };
     bool settled = now_ms() - UP.opened > 400;      // not the press that opened it
+    bool back = false;
     if (settled) {
         if (pressed({ ImGuiKey_GamepadDpadLeft, ImGuiKey_GamepadLStickLeft, ImGuiKey_LeftArrow, ImGuiKey_A })) UP.sel = 0;
         if (pressed({ ImGuiKey_GamepadDpadRight, ImGuiKey_GamepadLStickRight, ImGuiKey_RightArrow, ImGuiKey_D })) UP.sel = 1;
         if (pressed({ ImGuiKey_Tab })) UP.sel ^= 1;
         if (pressed({ ImGuiKey_GamepadFaceDown, ImGuiKey_Enter, ImGuiKey_KeypadEnter, ImGuiKey_Space, ImGuiKey_K }))
             choose = UP.sel;
-        if (pressed({ ImGuiKey_GamepadFaceRight, ImGuiKey_Escape, ImGuiKey_Backspace, ImGuiKey_L })) choose = 1;
+        if (pressed({ ImGuiKey_GamepadFaceRight, ImGuiKey_Escape, ImGuiKey_Backspace, ImGuiKey_L })) choose = 1, back = true;
     } else {
         choose = -1;
+    }
+    if (chars && choose < 0 && !left && !UP.refused[0] && !gallery_on()) {
+        fprintf(stderr, "[UI] restart for online prompt: no answer, it goes by itself\n");
+        choose = 0;
     }
     {   // tests: RECOMP_TEST_UPDATE_ANSWER=now|later
         static const char *test = getenv("RECOMP_TEST_UPDATE_ANSWER");
@@ -8300,6 +8332,12 @@ int draw_update_prompt(ImVec2 display, bool main_menu)
         }
     }
     if (choose < 0) return 0;
+    if (choose == 1 && chars && !back) {
+        fprintf(stderr, "[UI] restart for online prompt: stay offline, the hub opens without a connection\n");
+        g_hub_offline = true;
+        g_open_req = 1;
+        return 1;
+    }
     if (choose == 1) {
         fprintf(stderr, "[UI] %s prompt: %s\n", online ? "community content" : "UPDATE NOW", online ? "no" : "later");
         return 1;
@@ -8687,10 +8725,15 @@ bool take_open_request()
 {
     // build 86: started again by UPDATE NOW: back where the player pressed it, the online hub
     if (!g_open_req.exchange(0) && !(exit_wanted() && content_update_take_open_hub())) return false;
-    if (!gallery_on() && !pc_content_online_allowed()) {
+    const bool offline_hub = g_hub_offline || g_towers_hub.load();      // STAY OFFLINE; back from an offline climb
+    g_hub_offline = false;
+    if (!gallery_on() && (!pc_content_online_allowed() || pc_content_online_broken() ||
+                          (pc_content_local_offline(nullptr, 0) && !offline_hub))) {
         // build 90: the community content is off in this run: no hub, no room; the overlay asks for the restart
+        // build 118: or offline characters are on in this run: it restarts without them
         g_content_prompt_req = 1;
-        fprintf(stderr, "[UI] online refused: the community content is off in this run, asking for a restart\n");
+        fprintf(stderr, "[UI] online refused: %s in this run, asking for a restart\n",
+                pc_content_community_off() ? "the community content is off" : "offline characters are on");
         return false;
     }
     S = State();
@@ -8743,6 +8786,16 @@ bool draw_unguarded(ImVec2 display)
         return keep;
     }
     if (!(net_state() == NETPLAY_CONNECTED && net_in_lobby())) chat_draw(dl, f, display);
+    if (gallery_on()) {     // build 118: the restart prompt's page
+        const bool want = G.page && !strcmp(G.page, "hub-restart-online");
+        if (want && !UP.online) {
+            UP = UpdatePrompt();
+            UP.open = UP.online = true;
+            UP.sel = 0, UP.out = 2, UP.names = "Frozone, Memphis Rework";
+        }
+        if (want) UP.opened = now_ms() - 1500;
+        else if (UP.online) UP = UpdatePrompt();
+    }
     if (UP.open) {      // build 86: over the page and the chat
         int answer = draw_update_prompt(display, false);
         if (answer) {

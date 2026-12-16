@@ -62,6 +62,11 @@ static inline int cu_community_off(int setting_on, int forced_on) { return !sett
 static inline int cu_online_allowed(int community_off) { return !community_off; }
 /* The prompt over the online entry, "Online needs FFNY Online's community content. Restart with it now?" */
 #define CU_ONLINE_PROMPT_TEXT "Online needs FFNY Online's community content. Restart with it now?"
+/* Build 118: the same window when offline characters are on in this run: the restart leaves them out of that run (their
+ * switches stay). It goes by itself after CU_ONLINE_AUTO_S seconds. */
+#define CU_OFFLINE_CHARS_TITLE "RESTARTING FOR ONLINE"
+#define CU_OFFLINE_CHARS_TEXT "Your offline characters stay off online. They are back the next time you start the game. STAY OFFLINE opens the towers without a connection."
+#define CU_ONLINE_AUTO_S 6
 /* Why a client with the content off never reaches a room (the status line of a refused connect). */
 #define CU_ONLINE_REFUSED_TEXT "Online needs FFNY Online's community content: turn it on in the launcher, or restart with it from the online entry."
 

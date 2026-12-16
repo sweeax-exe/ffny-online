@@ -110,7 +110,8 @@ def test_game_keeps_own_packs_offline():
     assert 'out[i].off = out[i].local ? pc_content_own_is_off(out[i].id)' in content
     start = netplay.split('static int start(const char *server')[1].split('\n}\n')[0]
     assert 'pc_content_local_offline(names, sizeof names)' in start and 'PC_CONTENT_LOCAL_LINE' in start
-    assert 'they work offline only. Turn them off in the launcher (Content) to play online.' in header
+    assert 'PC_CONTENT_BROKEN_LINE' in start                        # no online set composed: refused, never other files
+    assert 'the game restarts without them' in header
 
 
 # -- a player's own new fighter whose place a community fighter takes (jackboy66's case, 2026-11-15) ------------------
@@ -211,7 +212,8 @@ def test_compose_gives_an_own_fighter_its_number_and_keeps_it(tmp_path, monkeypa
 
     def compose(d, game, packs, root=None, log=print, reserved=(), portraits=True):
         mods.content_compose.settle_places(packs, reserved, log)
-        seen['packs'] = packs
+        if Path(root) == data / 'mod-manager':          # the full set; the own and the online ones come after it
+            seen['packs'] = packs
         state = {'skipped': [['my-studio-naruto', 'the model V2IP_7AAA is\nanother fighter\'s already']]}
         (Path(root) / mods.content_compose.STATE).write_text(json.dumps(state), encoding='utf-8')
         return {'applied': [], 'skipped': [tuple(s) for s in state['skipped']], 'files': [], 'unchanged': False}

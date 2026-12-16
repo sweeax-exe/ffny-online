@@ -50,6 +50,8 @@ typedef struct PcContentPack {
     int local;              /* the player's own pack (FFNY Studio's "Use in my game", local.json): switchable,
                                never in the online print */
     int online_ok;          /* local: it only changes how things look (textures), so it may stay on online */
+    char origin[16];        /* build 118, local: "community": a community character for offline play (downloaded from the
+                               offline list, or kept when the online one stopped listing it), "" the player's own */
     int template_fe_id;     /* build 83: a new fighter's template (its spot on the select screen), 0 none */
     char template_name[48]; /* ... and that fighter's name ("D-Mob"), "" unknown */
     int skin;               /* build 85: a new fighter the team accepted as a skin (fighter_mode=skin) */
@@ -128,6 +130,14 @@ void pc_content_session_online(int forced);
 void pc_content_decide(void);
 int pc_content_community_off(void);
 int pc_content_online_allowed(void);
+/* Build 118, online with offline-only packs on: a run started for online (--content-update) leaves them out: the list,
+ * the print and the composed files (mod-manager/online-packs, setup/mods.py compose_online) are those of a PC that has
+ * none, for that run only; the switches stay. pc_content_online_set: this run is such a one, and how many stay out.
+ * pc_content_online_broken: such a run whose online files are missing (the launcher could not compose them): online is
+ * refused (PC_CONTENT_BROKEN_LINE), never with other files than the others have. */
+int pc_content_online_set(void);
+int pc_content_online_broken(void);
+#define PC_CONTENT_BROKEN_LINE "The files for online play could not be prepared. Restart, or turn your offline characters off in the launcher (Content)."
 
 /* At game start, after the launcher and before pc_language_start: the synced texture packs
  * (kind content, and replacements that are on) go beneath the player's own texture packs in
@@ -149,11 +159,12 @@ int pc_content_language_files(const char *id, char (*paths)[256], int max);
 /* RECOMP_OFFLINE_ONLY=1 (Studio's Test in a fight with an unreviewed pack): online is refused. */
 int pc_content_offline_only(void);
 
-/* The player's own packs that keep this PC offline: on, installed, and not only textures (new clothing,
- * venues, fighters, venue props or collision: other PCs would not have them). Returns the count; names gets
- * their names (", " between; may be NULL). Online is refused while it is not 0 (PC_CONTENT_LOCAL_LINE). */
+/* The offline-only packs this run uses: on, installed, and not only textures (new clothing, venues, fighters, venue
+ * props or collision, offline characters: other PCs would not have them). Returns the count; names gets their
+ * names (", " between; may be NULL). While it is not 0 this run never goes online (PC_CONTENT_LOCAL_LINE): ONLINE in
+ * the main menu restarts the game without them (build 118, pc_content_online_set; 0 in that run). */
 int pc_content_local_offline(char *names, int size);
-#define PC_CONTENT_LOCAL_LINE "Your own packs are on: they work offline only. Turn them off in the launcher (Content) to play online."
+#define PC_CONTENT_LOCAL_LINE "Your offline characters are on in this run. Choose ONLINE in the main menu: the game restarts without them."
 
 
 /* Build 82: the host path of a game file the launcher composed and this run serves (content-files, e.g.

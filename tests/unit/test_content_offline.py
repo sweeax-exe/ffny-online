@@ -6,6 +6,7 @@ src/hooks/content_update_logic.h, the state in src/hooks/pc_content.c, the resta
 online_screen.cpp and the launcher's switch in pc_ui.cpp / pc_launcher_content.inc. Native parts need MSVC.
 """
 import os
+import re
 import shutil
 import subprocess
 import sys
@@ -212,11 +213,41 @@ def test_off_without_the_own_composition_applies_nothing_of_the_players(tools, t
     assert 'my-venue|local=1|applied=0' in lines
 
 
+def online_set(data):
+    """What mods.py compose writes while an offline-only pack is on: the synced packs alone."""
+    folder = data / 'mod-manager' / 'online-packs'
+    (folder / 'content-files').mkdir(parents=True)
+    (folder / 'content-compose.json').write_text('{}', encoding='utf-8')
+    (folder / 'content-files' / 'files.ini').write_text(files_ini(['studio-d-mob-2']), encoding='utf-8')
+
+
 def test_restart_for_online_turns_it_on_for_that_run_only(tools, tmp_path):
     make_data(tmp_path / 'data')
+    online_set(tmp_path / 'data')
     info, lines = run(tools, tmp_path / 'data', setting=0, forced=1)
     assert info['off'] == '0 allowed 1'
-    assert info['count'] == '4' and info['print'] != '00000000'
+    assert info['count'] == '3' and info['print'] != '00000000'     # build 118: the player's venue stays off in it
+
+
+def test_online_run_has_the_print_of_a_pc_without_own_packs(tools, tmp_path):
+    """Build 118: a PC with offline-only packs on, restarted for online, lists what a PC that never had any lists and
+    has its content print, so they meet in a room; the same files: test_offline_characters.py."""
+    make_data(tmp_path / 'with')
+    online_set(tmp_path / 'with')
+    make_data(tmp_path / 'never')
+    ini = tmp_path / 'never' / 'mod-manager' / 'content.ini'
+    ini.write_text(re.sub(r'\[pack\.my-venue\].*?(?=\[|\Z)', '', ini.read_text(encoding='utf-8'), flags=re.S), encoding='utf-8')
+    (tmp_path / 'never' / 'mod-manager' / 'content-files' / 'files.ini').write_text(files_ini(['studio-d-mob-2']),
+                                                                                    encoding='utf-8')
+    a, lines_a = run(tools, tmp_path / 'with', forced=1)
+    b, lines_b = run(tools, tmp_path / 'never')
+    assert b['count'] == '3' and b['print'] != '00000000'
+    packs = lambda lines: [l for l in lines if '|' in l]
+    assert (a['print'], packs(lines_a)) == (b['print'], packs(lines_b))
+    # without the online set (it could not be composed) the run has no print, and netplay.c refuses to connect
+    for name in ('content-compose.json', 'content-files/files.ini'):
+        (tmp_path / 'with' / 'mod-manager' / 'online-packs' / name).unlink()
+    assert run(tools, tmp_path / 'with', forced=1)[0]['print'] == '00000000'
 
 
 def src(name):
