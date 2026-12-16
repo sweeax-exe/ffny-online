@@ -264,6 +264,10 @@ int tw_card_tower(int k)
     return k < stock ? k + 1 : TWU.team_comm ? TOWER_TEAM_COMMUNITY : TOWER_TEAM;
 }
 
+// Build 118: community fighters are off online for now: the two towers that climb with them do not start (a saved
+// climb goes on while its fighters are still here: towers.c).
+bool tw_locked(int tower, std::string *note = nullptr) { return TOWER_IS_COMMUNITY(tower) && community_locked(note); }
+
 // The page's look at The Weekly, once a frame (the card shows and hides with it).
 void tw_weekly_refresh()
 {
@@ -936,6 +940,8 @@ void draw_towers_page(ImDrawList *dl, const Frame &f, const Pad &pad, ImVec2 dis
         float cx = (cards == 4 ? 95 : 170) + k * 150, base = 326;
         float s = 1.0f + 0.08f * ease_out_cubic(TWU.grow[k]);
         float dim = 0.6f + 0.4f * TWU.grow[k];
+        const bool locked = tw_locked(t);
+        if (locked) dim *= 0.45f;       // build 118: greyed
         if (mouse_pick(f, cx - 80, 80, 160, 300) && TWU.card == 0) TWU.sel = k;
         if (mouse_click(f, cx - 80, 80, 160, 300) && TWU.card == 0) const_cast<Pad &>(pad).a = true;
         // the light behind the chosen one
@@ -972,6 +978,7 @@ void draw_towers_page(ImDrawList *dl, const Frame &f, const Pad &pad, ImVec2 dis
         if (hr) snprintf(line, sizeof line, "FLOOR %d / %d", r.floor, r.floors);
         else if (best > 0) snprintf(line, sizeof line, "BEST %d  -  %d FLOORS", best, floors);
         else snprintf(line, sizeof line, "%d FLOORS", floors);
+        if (locked && !hr) snprintf(line, sizeof line, "OFF FOR NOW");
         if (TOWER_IS_TEAM(t)) {     // build 106: the fighter rule, LB / RB; build 108: in the plate's line (under the
             // plate it ran into the tower's description below), with the LB / RB arrows on the plate's edges
             char rule[96];
@@ -999,6 +1006,10 @@ void draw_towers_page(ImDrawList *dl, const Frame &f, const Pad &pad, ImVec2 dis
         }
     }
     // what the chosen tower is
+    std::string locked_note;
+    const bool locked = tw_locked(tower, &locked_note);
+    if (locked) text(dl, f, g_title, 13, 320, 394, ORANGE, locked_note.c_str(), CENTER, 0.8f, 560);
+    else
     text(dl, f, g_hand, 11, 320, 394, with_alpha(CREAM, 0.95f), tower_desc(tower).c_str(), CENTER, 0.8f, 560);
     if (tower_online_card(dl, f, pad)) return;      // Team Tower Online's host / join card (towers_online_ui.inc)
     if (TWU.rules) {
@@ -1027,6 +1038,7 @@ void draw_towers_page(ImDrawList *dl, const Frame &f, const Pad &pad, ImVec2 dis
             say(why && *why ? why : "That climb could not be resumed.", 8000);
         }
         if (pad.b) TWU.card = 0;
+        else if (pad.x && locked) say(locked_note, 6000);       // build 118: the saved climb goes on, no new one
         else if (pad.x) { TWU.team_stage = TOWER_IS_TEAM(tower) ? 1 : 0; open_fighters_for(true); }
         else if (pad.a && !gallery_on()) {
             int t = tower;
@@ -1105,7 +1117,7 @@ void draw_towers_page(ImDrawList *dl, const Frame &f, const Pad &pad, ImVec2 dis
     }
     TWU.card = 0;
     float hx = 54;
-    hx += hint(dl, f, hx, 424, "a", have ? "CONTINUE" : "CLIMB");
+    if (have || !locked) hx += hint(dl, f, hx, 424, "a", have ? "CONTINUE" : "CLIMB");
     if (tower == TOWER_TEAM) hx += hint(dl, f, hx, 424, "rt", "ONLINE");     // Team Tower Online
     hx += hint(dl, f, hx, 424, "x", "BOARD");
     hx += hint(dl, f, hx, 424, "y", "RULES");
@@ -1127,6 +1139,7 @@ void draw_towers_page(ImDrawList *dl, const Frame &f, const Pad &pad, ImVec2 dis
     if (pad.a) {
         TWU.team_stage = 0;
         if (have) TWU.card = 1;
+        else if (locked) say(locked_note, 6000);        // build 118
         else { if (TOWER_IS_TEAM(tower)) TWU.team_stage = 1; open_fighters_for(true); }
     }
 }
@@ -1574,7 +1587,8 @@ bool towers_gallery(const std::string &p)
     TWU.sel = 0;
     TWU.weekly_on = false;
     tw_weekly_refresh();        // build 108: the gallery's sample Weekly (its card on the page)
-    if (p == "towers-t2") TWU.sel = 1;
+    if (p == "towers-t2" || p == "towers-t2-locked") TWU.sel = 1;
+    else if (p == "towers-team-locked") { TWU.sel = 3; TWU.team_comm = true; }
     else if (p == "towers-weekly") TWU.sel = 2;
     else if (p == "towers-weekly-rules") { TWU.sel = 2; TWU.rules = true; }
     else if (p == "towers-weekly-board") { TWU.sel = 2; TWU.board = true; TWU.board_all = 0; }

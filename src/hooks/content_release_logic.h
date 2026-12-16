@@ -26,6 +26,8 @@ enum CrKind {
 #define CR_AFTER_S 60                   /* the catalogue check after the release time: this long after it ... */
 #define CR_AFTER_SPREAD_S 120           /* ... plus up to this much, different on every PC */
 #define CR_PARTS 4                      /* "3 new fighters, 1 skin, 2 maps, 5 more": at most this many parts */
+#define CR_NOTE_MAX 120                 /* build 118: the service's sentence about community fighters being off online */
+#define CR_NOTE_DEFAULT "Community fighters take a break online. Back by early January 2027 at the latest."
 
 typedef struct CrInfo {
     long long release_at;               /* the server's unix time the scheduled packs go live, 0 none */
@@ -33,11 +35,15 @@ typedef struct CrInfo {
     long long local_time;               /* this PC's clock (unix) when the answer came */
     int count;                          /* scheduled packs */
     int kinds[CR_KINDS];                /* the named ones by kind (the answer names at most 20) */
+    int community_off;                  /* build 118: "community_fighters_off": true (absent: 0, nothing changes) */
+    char community_note[CR_NOTE_MAX + 1];   /* "community_note"; CR_NOTE_DEFAULT when it is missing or no plain line */
 } CrInfo;
 
 /* Reads the service's answer; local_time is this PC's clock now. 1 when it is one (a count and the server's clock);
  * an answer with nothing scheduled is one too (count 0). */
 int cr_parse(const char *json, long long local_time, CrInfo *out);
+/* Build 118: 1 when text is a note the game shows: 1..CR_NOTE_MAX printable ASCII characters. */
+int cr_note_ok(const char *text);
 /* The release on this PC's clock (unix), and the seconds until then at now (this PC's clock). */
 long long cr_local_release(const CrInfo *i);
 long long cr_remaining(const CrInfo *i, long long now);

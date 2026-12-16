@@ -62,6 +62,28 @@ int main(void)
     CHECK(!cr_parse("{\"release_at\":9100,\"count\":-1,\"server_time\":1000}", 0, &i));
     CHECK(!cr_parse("", 0, &i) && !cr_parse(NULL, 0, &i));
 
+    /* build 118: community fighters off online. Without the keys nothing changes */
+    CHECK(e.community_off == 0 && !e.community_note[0]);
+    CHECK(cr_parse("{\"release_at\":0,\"count\":0,\"items\":[],\"next_window\":1,\"server_time\":1000,\"community_fighters_off\":true,\"community_note\":\"Back on 5 January.\"}", 0, &i));
+    CHECK(i.community_off == 1 && !strcmp(i.community_note, "Back on 5 January."));
+    CHECK(cr_parse("{\"release_at\":0,\"count\":0,\"items\":[],\"next_window\":1,\"server_time\":1000,\"community_note\":\"It\\u0027s back soon\",\"community_fighters_off\": true}", 0, &i));
+    CHECK(i.community_off == 1 && !strcmp(i.community_note, "It's back soon"));
+    CHECK(cr_parse("{\"release_at\":0,\"count\":0,\"items\":[],\"next_window\":1,\"server_time\":1000,\"community_fighters_off\":true}", 0, &i));
+    CHECK(i.community_off == 1 && !strcmp(i.community_note, CR_NOTE_DEFAULT));
+    CHECK(cr_parse("{\"release_at\":0,\"count\":0,\"items\":[],\"next_window\":1,\"server_time\":1000,\"community_fighters_off\":true,\"community_note\":\"two\\nlines \\u00e4\"}", 0, &i));
+    CHECK(i.community_off == 1 && !strcmp(i.community_note, CR_NOTE_DEFAULT));      /* no plain line */
+    CHECK(cr_parse("{\"release_at\":0,\"count\":0,\"items\":[],\"next_window\":1,\"server_time\":1000,\"community_fighters_off\":false,\"community_note\":\"Back on 5 January.\"}", 0, &i));
+    CHECK(i.community_off == 0 && !i.community_note[0]);
+    {
+        char line[CR_NOTE_MAX + 2];
+        memset(line, 'x', sizeof line);
+        line[CR_NOTE_MAX] = 0;
+        CHECK(cr_note_ok(line) && cr_note_ok(CR_NOTE_DEFAULT) && !cr_note_ok("") && !cr_note_ok(NULL) && !cr_note_ok("a\nb"));
+        line[CR_NOTE_MAX] = 'x';
+        line[CR_NOTE_MAX + 1] = 0;
+        CHECK(!cr_note_ok(line));
+    }
+
     /* what is coming */
     i = info(4, 3, 1, 0, 0, 0, 0, 0, 0);
     TEXT(cr_kinds_text(&i, _b, sizeof _b), "3 new fighters, 1 skin");
@@ -233,3 +255,16 @@ def test_gallery_page():
     glue = src('src/hooks/content_release.c')
     sample = re.search(r'void content_release_sample_lines\(.*?\n\}\n', glue, re.S).group(0)
     assert 'lines(&i, 1000, 0, 17, 0, 0, head, head_size, detail, detail_size);' in sample
+
+
+def test_community_fighters_off_online_is_asked_where_a_pick_leaves_the_pc():
+    """Build 118: the one state (content_release_community_off) decides the pick, the ready press, the COMMUNITY mode and
+    the community climbs; a failed fetch leaves it alone and it is kept for the next start."""
+    glue, net = src('src/hooks/content_release.c'), src('src/hooks/netplay.c')
+    assert 'pc_content_state_write(OFF_FILE, i->community_note)' in glue
+    assert glue.count('off_take(i);') == 1                              # only an answer that could be read
+    ready = net[net.rindex('int netplay_community_ready(void)'):]
+    assert 'content_release_community_off' in ready[:ready.index('}')]
+    assert net.count('content_release_community_off(NULL, 0)') == 3
+    assert 'TOWER_IS_COMMUNITY(tower) && content_release_community_off(' in src('src/hooks/towers.c')
+    assert 'content_release_community_off(' in src('src/hooks/online_screen.cpp')

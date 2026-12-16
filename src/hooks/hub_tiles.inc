@@ -234,6 +234,9 @@ static bool hub_quick_tile(ImDrawList *dl, const Frame &f, const HubRect &r, boo
     if (mouse_click(f, x + w - 30, my - 4, 26, 36)) { if (can_r) S.quick_mode++; used = true; }
     // build 115: STANDARD | COMMUNITY, who this search meets (LB, or a click on a part)
     if (mode_switch(dl, f, cx, y + h - 30, sel)) used = true;
+    // build 118: community fighters are off online: the service's sentence over the switch, between LT and RT
+    if (community_locked()) rect(dl, f, x + 4, my + 27, w - 8, y + h - 34 - (my + 27), IM_COL32(8, 8, 10, 150));
+    community_note(dl, f, cx, my + 28, w - 46, 10.5f, 2, sel ? ORANGE : with_alpha(ORANGE, 0.7f));
     return used;
 }
 

@@ -64,6 +64,7 @@
 #include "pc_content.h"
 #include "pc_mods.h"
 #include "content_update.h"
+#include "content_release.h"
 #include "fight_hud.h"
 #include "hud_stats.h"
 #include "fighter_skins.h"
@@ -148,6 +149,7 @@ int netplay_pick_for(int kind, int *fighter, int *skin)
 {
     FighterPicks p;
     int how, f, s;
+    if (content_release_community_off(NULL, 0)) kind = FMODE_STANDARD;      /* build 118: in every room */
     picks_read(&p);
     how = fmode_pick(&p, kind, pick_have, &f, &s);
     if (fighter) *fighter = f;
@@ -6490,7 +6492,10 @@ int netplay_room_results_wait(unsigned *slots)
 int netplay_lobby_caps(void) { return N.lobby ? N.relay_caps : 0; }
 int netplay_team_cpu(void) { return N.lobby && N.relay_caps > 0 && (N.relay_ext & EXT_TEAM_CPU) != 0; }
 int netplay_modes(void) { return N.lobby && N.relay_caps > 0 && (N.relay_ext & EXT_MODES) != 0; }
-int netplay_community_ready(void) { return netplay_modes() && pc_content_print() != 0; }
+int netplay_community_ready(void)
+{
+    return netplay_modes() && pc_content_print() != 0 && !content_release_community_off(NULL, 0);
+}
 
 int netplay_quick_kind(int mode)
 {
@@ -7280,6 +7285,17 @@ void netplay_lobby_ready_skin(int ready, int fighter, int skin)
     int len = 2, number = is_number(fighter) ? fighter : 0, wide = 0;
     if (skin < 0 || skin > FIGHTER_SKINS_PER) skin = 0;
     InitOnceExecuteOnce(&g_once, init_once, NULL, NULL);
+    if (content_release_community_off(NULL, 0)) {
+        /* build 118: community fighters are off online: none leaves this PC in any kind of room */
+        if (number || fmode_is_community(fighter, 0)) {
+            int f = -1;
+            if (netplay_pick_for(FMODE_STANDARD, &f, NULL) == FMODE_PICK_CHOOSE) f = 55;
+            fprintf(stderr, "[NETPLAY] READY: community fighters are off online: fighter %d plays instead of %d\n", f, fighter);
+            fighter = f;
+            number = 0;
+        }
+        skin = 0;
+    }
     if (!number && netlineup_ready_fighter(fighter) != fighter) {
         /* build 95: never a fighter byte outside 0..254 (255 is the relay's "no fighter", which START then carried and
          * every PC of the match crashed on: builds 93/94 saved a community fighter's number as 255) */

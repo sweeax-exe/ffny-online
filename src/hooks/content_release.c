@@ -12,6 +12,8 @@
  *   - once the time has passed the notice is gone, and one to three minutes later (spread, so the PCs do not all
  *     ask at once) the catalogue is checked, so the UPDATE NOW notice takes over without waiting for the next
  *     ten-minute check.
+ * Build 118: the same answer says when community fighters are off online ("community_fighters_off", "community_note"):
+ * content_release_community_off. Kept in mod-manager/community-off.txt, so the next start knows before it has asked.
  * Test switch: RECOMP_TEST_NEXT_RELEASE=<file> reads the service's answer from a file instead (its server_time is
  * "now": release_at - server_time seconds from the moment it is read). */
 #include <stdio.h>
@@ -21,6 +23,9 @@
 #include <windows.h>
 #include "content_release.h"
 #include "account.h"
+#include "pc_content.h"
+
+#define OFF_FILE "community-off.txt"    /* the note while community fighters are off online, else empty or no file */
 
 static SRWLOCK g_lock = SRWLOCK_INIT;
 static CrInfo g_info;                   /* the last answer (g_lock) */
@@ -28,11 +33,63 @@ static int g_have;
 static volatile LONG g_busy;            /* a request runs */
 static CrNotice g_notice;               /* render thread */
 static int g_said_failure;
+static INIT_ONCE g_off_once = INIT_ONCE_STATIC_INIT;
+static int g_off;                       /* build 118 (g_lock): community fighters are off online */
+static char g_off_note[CR_NOTE_MAX + 1];
+
+static int test_answer(void)
+{
+    const char *test = getenv("RECOMP_TEST_NEXT_RELEASE");
+    return test && *test;
+}
+
+/* The last run's state, once, until the service answers. */
+static BOOL CALLBACK off_read(PINIT_ONCE once, PVOID arg, PVOID *ctx)
+{
+    char text[CR_NOTE_MAX + 8];
+    (void)once; (void)arg; (void)ctx;
+    if (!test_answer() && pc_content_state_read(OFF_FILE, text, (int)sizeof text) > 0) {
+        text[strcspn(text, "\r\n")] = 0;
+        if (cr_note_ok(text)) {
+            g_off = 1;
+            memcpy(g_off_note, text, strlen(text) + 1);
+            fprintf(stderr, "[CONTENT] community fighters are off online (the last answer): %s\n", g_off_note);
+        }
+    }
+    return TRUE;
+}
+
+static void off_take(const CrInfo *i)
+{
+    int changed;
+    InitOnceExecuteOnce(&g_off_once, off_read, NULL, NULL);
+    AcquireSRWLockExclusive(&g_lock);
+    changed = g_off != i->community_off || strcmp(g_off_note, i->community_note);
+    g_off = i->community_off;
+    memcpy(g_off_note, i->community_note, sizeof g_off_note);
+    ReleaseSRWLockExclusive(&g_lock);
+    if (!changed) return;
+    if (i->community_off) fprintf(stderr, "[CONTENT] community fighters are off online: %s\n", i->community_note);
+    else fprintf(stderr, "[CONTENT] community fighters are back online\n");
+    if (!test_answer()) pc_content_state_write(OFF_FILE, i->community_note);
+}
+
+int content_release_community_off(char *note, int size)
+{
+    int off;
+    InitOnceExecuteOnce(&g_off_once, off_read, NULL, NULL);
+    AcquireSRWLockShared(&g_lock);
+    off = g_off;
+    if (note && size > 0) snprintf(note, (size_t)size, "%s", g_off ? g_off_note : "");
+    ReleaseSRWLockShared(&g_lock);
+    return off;
+}
 
 static void take(const CrInfo *i, const char *from)
 {
     CrInfo old;
     int had;
+    off_take(i);
     AcquireSRWLockExclusive(&g_lock);
     old = g_info;
     had = g_have;

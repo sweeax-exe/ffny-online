@@ -29,6 +29,7 @@ extern "C" {
 #define FB_BANKS 4
 #define FB_FIRST_BANK 124
 #define FB_FIRST_LOGICAL 1000
+#define FB_OWN_FIRST 60000          /* own (offline) fighters from here on: unlimited.py OWN_FIRST */
 #define FB_SIDE_FILE "assets\\ffny_fighters.bin"
 #define FB_ROW_WORDS 26
 #define FB_MORE_ID 999999          /* the select grid's MORE cell: the paged list of every one (no fighter) */

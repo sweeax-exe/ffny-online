@@ -20,6 +20,7 @@
 #include "account.h"
 #include "anticheat.h"
 #include "automatch.h"
+#include "content_release.h"
 #include "fighter_banks.h"
 #include "netplay.h"
 #include "new_fighter_places.h"
@@ -1039,6 +1040,19 @@ static void keep_created(int who, int fighter, const TowerCreated *cp)
             own->key[0] ? own->key : "(none on this PC)", own->crc);
 }
 
+/* Build 118: 1 when one of the fighters this run still needs (the climbers, the floors to climb) is not on this PC. */
+static int run_fighters_gone(const TowerRun *run)
+{
+    int i;
+    if (run->fighter != TOWER_CREATED_FIGHTER && !fighter_here(run->fighter)) return 1;
+    if (TOWER_IS_TEAM(run->tower) && run->fighter2 != TOWER_CREATED_FIGHTER && !fighter_here(run->fighter2)) return 1;
+    for (i = run->floor; i <= run->floors; i++) {
+        int id = towers_opponent(run, i), id2 = towers_opponent2(run, i);
+        if ((id >= 0 && !fighter_here(id)) || (id2 >= 0 && !fighter_here(id2))) return 1;
+    }
+    return 0;
+}
+
 static int start_run(int tower, int fighter, int skin, int fighter2, int skin2, const TowerCreated *cp, const TowerCreated *cp2)
 {
     static int pool[TOWER_MAX_ROSTER];
@@ -1047,6 +1061,10 @@ static int start_run(int tower, int fighter, int skin, int fighter2, int skin2, 
     char run[TOWER_RUN_ID_MAX + 1] = "", why[24] = "";
     g_start_error[0] = 0;
     if (netplay_active()) return 0;
+    if (TOWER_IS_COMMUNITY(tower) && content_release_community_off(g_start_error, (int)sizeof g_start_error)) {
+        fprintf(stderr, "[TOWERS] %s: community fighters are off online for now: no new climb\n", towers_name(tower));
+        return 0;
+    }
     if (!towers_climber_ok(tower, fighter, ONLINE_NEW_FIGHTER(fighter))) {     /* build 98: Uptown, standard fighters only */
         snprintf(g_start_error, sizeof g_start_error, "%s takes standard fighters only: pick one of the game's own fighters.",
                  team ? "The Team Tower" : "Uptown");
@@ -1059,7 +1077,9 @@ static int start_run(int tower, int fighter, int skin, int fighter2, int skin2, 
     g_net_bosses = 0;
     g_start_f2 = fighter2;
     g_start_s2 = skin2;
-    online = n > 0 && vn > 0 ? net_start(tower, fighter, skin, pool, &n, venues, vn, &seed, run, &board, why, (int)sizeof why) : 0;
+    if (fighter >= FB_OWN_FIRST || fighter2 >= FB_OWN_FIRST)    /* build 118: never on the boards */
+        fprintf(stderr, "[TOWERS] %s: an offline character climbs: an offline climb, not reported\n", towers_name(tower));
+    online = n > 0 && vn > 0 && fighter < FB_OWN_FIRST && fighter2 < FB_OWN_FIRST ? net_start(tower, fighter, skin, pool, &n, venues, vn, &seed, run, &board, why, (int)sizeof why) : 0;
     if (online < 0) return 0;      /* this PC's content is behind: g_start_error says so */
     lock();
     {   /* a saved run of this tower is replaced: the service ends it too (it also does at a new start) */
@@ -1242,6 +1262,12 @@ int towers_resume(int tower)
             unlock();
             return 0;
         }
+    }
+    if (TOWER_IS_COMMUNITY(tower) && towers_saved(tower, &check) && content_release_community_off(NULL, 0) && run_fighters_gone(&check)) {
+        /* build 118: the climb stays saved for the day they are back */
+        snprintf(g_start_error, sizeof g_start_error, "This climb needs community fighters that are not on this PC now.");
+        fprintf(stderr, "[TOWERS] %s: the saved climb needs community fighters that are gone: not resumed\n", towers_name(tower));
+        return 0;
     }
     if (towers_saved(tower, &check) && !net_check_missing(&check)) return 0;
     lock();

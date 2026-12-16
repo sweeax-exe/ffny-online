@@ -181,7 +181,9 @@ def test_quick_sends_the_mode():
     kind = NETPLAY_C.rsplit('int netplay_quick_kind(int mode)\n{', 1)[1].split('\n}\n', 1)[0]
     assert 'if (NETPLAY_IS_RTS(mode)) return FMODE_ALL;' in kind        # Run the Streets stays as it was
     assert 'netplay_community_ready() ? FMODE_COMMUNITY : FMODE_STANDARD' in kind
-    assert 'int netplay_community_ready(void) { return netplay_modes() && pc_content_print() != 0; }' in NETPLAY_C
+    ready = NETPLAY_C.rsplit('int netplay_community_ready(void)\n{', 1)[1].split('\n}\n', 1)[0]
+    # build 118: and not while the service says community fighters are off online
+    assert 'netplay_modes() && pc_content_print() != 0 && !content_release_community_off(NULL, 0)' in ready
     assert '(N.relay_ext & EXT_MODES) != 0' in NETPLAY_C and 'getenv("RECOMP_TEST_NO_MODES") ? 0u : EXT_MODES' in NETPLAY_C
 
 

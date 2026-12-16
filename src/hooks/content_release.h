@@ -25,6 +25,11 @@ void content_release_sample_lines(char *head, int head_size, char *detail, int d
  * while it shows. */
 int content_release_toast(char *out, int size, int on_main_menu);
 
+/* Build 118: community fighters are off online for now: 1 and the service's sentence about it (note may be NULL). The
+ * service's answer says so ("community_fighters_off" in next-release); without the keys 0 and everything is as before.
+ * The last answer counts through a failed request and the next start (mod-manager/community-off.txt). Any thread. */
+int content_release_community_off(char *note, int size);
+
 #ifdef __cplusplus
 }
 #endif

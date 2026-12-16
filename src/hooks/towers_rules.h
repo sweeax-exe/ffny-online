@@ -28,6 +28,7 @@ extern "C" {
 #define TOWER_PAGE_TOWERS   4   /* the TOWERS page's cards: Uptown, Five Boroughs, the Weekly, the Team Tower (4 or 5) */
 #define TOWER_ART_COUNT     3   /* towers with a rendered building (scripts/tower-art.py); the Team Tower is drawn */
 #define TOWER_IS_TEAM(t)    ((t) == TOWER_TEAM || (t) == TOWER_TEAM_COMMUNITY)
+#define TOWER_IS_COMMUNITY(t) ((t) == TOWER_FIVE_BOROUGHS || (t) == TOWER_TEAM_COMMUNITY)   /* community fighters climb */
 
 #define TOWER_MAX_ROSTER    600
 #define TOWER_MAX_VENUES    64

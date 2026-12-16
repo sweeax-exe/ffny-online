@@ -27,17 +27,48 @@ static const char *skip_space(const char *p)
     return p;
 }
 
-/* p at a string's opening quote: copies it (plain; an escape gives the character after the backslash, which is
- * enough for the words compared here) and returns the place after its closing quote, NULL when it does not end. */
+static int hex4(const char *p)
+{
+    int i, v = 0;
+    for (i = 0; i < 4; i++) {
+        char c = p[i];
+        int d = c >= '0' && c <= '9' ? c - '0' : c >= 'a' && c <= 'f' ? c - 'a' + 10 : c >= 'A' && c <= 'F' ? c - 'A' + 10 : -1;
+        if (d < 0) return -1;
+        v = v * 16 + d;
+    }
+    return v;
+}
+
+/* p at a string's opening quote: copies it (plain; an escape gives the character after the backslash, \u0026 and
+ * such their ASCII character, anything else 0x7F, which no note may have) and returns the place after its closing
+ * quote, NULL when it does not end. */
 static const char *read_string(const char *p, char *out, int size)
 {
     int n = 0;
     for (p++; *p && *p != '"'; p++) {
-        if (*p == '\\') { if (!*++p) return NULL; }
-        if (out && n < size - 1) out[n++] = *p;
+        char c = *p;
+        if (c == '\\') {
+            if (!*++p) return NULL;
+            c = *p;
+            if (c == 'u') {
+                int v = hex4(p + 1);
+                if (v >= 0) p += 4;
+                c = v >= 0x20 && v < 0x7F ? (char)v : 0x7F;
+            }
+        }
+        if (out && n < size - 1) out[n++] = c;
     }
     if (out && size > 0) out[n] = 0;
     return *p == '"' ? p + 1 : NULL;
+}
+
+int cr_note_ok(const char *text)
+{
+    int n = 0;
+    if (!text) return 0;
+    for (; text[n]; n++)
+        if (n >= CR_NOTE_MAX || text[n] < 0x20 || text[n] > 0x7E) return 0;
+    return n > 0;
 }
 
 int cr_parse(const char *json, long long local_time, CrInfo *out)
@@ -48,7 +79,7 @@ int cr_parse(const char *json, long long local_time, CrInfo *out)
     out->local_time = local_time;
     if (!json) return 0;
     while (*p) {
-        char key[32], word[32];
+        char key[32], word[CR_NOTE_MAX + 8];
         const char *after;
         if (*p != '"') { p++; continue; }
         after = read_string(p, key, (int)sizeof key);
@@ -64,7 +95,13 @@ int cr_parse(const char *json, long long local_time, CrInfo *out)
                 int k;
                 for (k = 0; k < CR_KINDS; k++)
                     if (!strcmp(word, k_kind[k].word)) { out->kinds[k]++; break; }
-            }
+            } else if (!strcmp(key, "community_note") && cr_note_ok(word))
+                memcpy(out->community_note, word, strlen(word) + 1);
+            continue;
+        }
+        if (!strncmp(p, "true", 4)) {
+            if (!strcmp(key, "community_fighters_off")) out->community_off = 1;
+            p += 4;
             continue;
         }
         if ((*p >= '0' && *p <= '9') || *p == '-') {
@@ -76,6 +113,8 @@ int cr_parse(const char *json, long long local_time, CrInfo *out)
     }
     if (out->count < 0 || out->release_at < 0) return 0;
     if (out->count > 9999) out->count = 9999;
+    if (!out->community_off) out->community_note[0] = 0;
+    else if (!out->community_note[0]) memcpy(out->community_note, CR_NOTE_DEFAULT, sizeof CR_NOTE_DEFAULT);
     return have_count && have_clock;
 }
 

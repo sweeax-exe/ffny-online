@@ -1139,6 +1139,7 @@ struct Gallery {
     unsigned original = 0;          // build 86: the sample's "Original fighters only" choices (bit per type; build 115: Ranked's)
     int mode = FMODE_ALL;           // build 115: the sample's Quick Match mode (FMODE_*; ALL: the hub shows STANDARD)
     int offer = -1;                 // build 115: the relay where a player of the other mode waits, -1 none
+    bool com_off = false;           // build 118: community fighters are off online (the "-locked" pages)
     int pick = -2;                  // build 115: the sample player's remembered pick (-1: nothing that fits; -2: the settings')
     bool rts = false;               // build 86: the hub shows RUN THE STREETS (an account with access)
     int rts_rules = 0;              // build 87: VS CPU's round rules on the gallery's pages (never the settings)
@@ -1394,9 +1395,32 @@ bool community_picks_here()
     for (int i = 0; i < n && !have; i++) have = fighter_skins_count(l[i].id) > 0;
     return have;
 }
-bool community_offered() { return gallery_on() || (netplay_community_ready() && community_picks_here()); }
+// Build 118: community fighters are off online for now (content_release.h: the service says so, with a sentence): the
+// COMMUNITY mode shows greyed and cannot be chosen, and online no page offers a community fighter or skin. The
+// remembered mode and picks stay as they are for the day they are back.
+bool community_locked(std::string *note = nullptr)
+{
+    if (gallery_on()) {
+        if (note) *note = G.com_off ? CR_NOTE_DEFAULT : "";
+        return G.com_off;
+    }
+    char line[CR_NOTE_MAX + 1];
+    bool off = content_release_community_off(line, sizeof(line)) != 0;
+    if (note) *note = line;
+    return off;
+}
+// The sentence on up to `rows` rows of width w, as large as fits (at most size): centred on cx.
+void community_note(ImDrawList *dl, const Frame &f, float cx, float y, float w, float size, int rows, ImU32 col)
+{
+    std::string note;
+    if (!community_locked(&note)) return;
+    size = std::max(8.0f, std::min(size, fit_size(f, g_title, size, note.c_str(), rows > 1 ? w * rows * 0.86f : w)));
+    text(dl, f, g_title, size, cx, y, col, note.c_str(), CENTER, 0.8f, w);
+}
+bool community_offered() { return !community_locked() && (gallery_on() || (netplay_community_ready() && community_picks_here())); }
 int search_kind()
 {
+    if (community_locked()) return FMODE_STANDARD;
     if (gallery_on()) return G.mode == FMODE_COMMUNITY ? FMODE_COMMUNITY : FMODE_STANDARD;
     if (netplay_fighter_mode() != FMODE_COMMUNITY) return FMODE_STANDARD;
     return lobby_caps() < 0 || community_offered() ? FMODE_COMMUNITY : FMODE_STANDARD;     // < 0: the relay has not said yet
@@ -1731,6 +1755,8 @@ void say(const std::string &s, unsigned ms = 3500) { S.note = s; S.note_until = 
 // Build 115: STANDARD or COMMUNITY for every Quick Match type, remembered; a line says what it means.
 void search_kind_set(int kind)
 {
+    std::string note;
+    if (kind == FMODE_COMMUNITY && community_locked(&note)) { say(note, 6000); return; }      // build 118
     if (kind == FMODE_COMMUNITY && lobby_caps() >= 0 && !community_offered()) {
         say(!netplay_modes() ? "This server has no COMMUNITY mode yet."
                              : "COMMUNITY needs community fighters or skins, and this PC has none.", 5000);
@@ -1749,13 +1775,19 @@ bool mode_switch(ImDrawList *dl, const Frame &f, float cx, float y, bool bright)
     const int kinds[2] = { FMODE_STANDARD, FMODE_COMMUNITY };
     const float w = 92, h = 20, x = cx - w;
     const int on = search_kind();
+    const bool locked = community_locked();     // build 118: COMMUNITY greyed and struck out
     bool used = false;
     rect(dl, f, x - 2, y - 2, 2 * w + 4, h + 4, IM_COL32(0, 0, 0, 190), 5);
     for (int i = 0; i < 2; i++) {
-        bool lit = kinds[i] == on;
+        bool lit = kinds[i] == on, off = locked && kinds[i] == FMODE_COMMUNITY;
         float px = x + i * w;
         if (lit) rect(dl, f, px, y, w, h, with_alpha(RED, bright ? 0.95f : 0.65f), 4);
-        text(dl, f, g_title, 12, px + w / 2, y + 4, lit ? WHITE : with_alpha(CREAM, bright ? 0.6f : 0.4f), kind_word(kinds[i]), CENTER, 0.8f);
+        text(dl, f, g_title, 12, px + w / 2, y + 4, lit ? WHITE : off ? with_alpha(GREY, bright ? 0.45f : 0.3f)
+             : with_alpha(CREAM, bright ? 0.6f : 0.4f), kind_word(kinds[i]), CENTER, 0.8f);
+        if (off) {
+            float half = text_width(f, g_title, 12, kind_word(kinds[i])) / 2 + 3;
+            rect(dl, f, px + w / 2 - half, y + h / 2 - 0.5f, 2 * half, 1.2f, with_alpha(GREY, bright ? 0.7f : 0.45f));
+        }
         if (mouse_click(f, px, y, w, h)) {
             if (!lit) search_kind_set(kinds[i]);
             used = true;
@@ -1851,6 +1883,10 @@ int cycle_index(const std::vector<int> &cycle, int type)
 static int saved_fighter()
 {
     int id = online_fighter_id(recomp_settings_get("online", "fighter", 55));
+    if (community_locked() && !fmode_is_standard(id)) {     // build 118: the last one of the game's own meanwhile
+        int standard = -1;
+        id = netplay_pick_for(FMODE_STANDARD, &standard, nullptr) == FMODE_PICK_CHOOSE ? 55 : standard;
+    }
     if (id >= FB_FIRST_LOGICAL && !fighter_banks_find(id)) return 55;     // build 86: a community fighter no longer here
     if (id == NETPLAY_CREATED_FIGHTER) return cp_available() ? id : 55;
     if (!netplay_fighter_loadable(id)) {
@@ -2604,7 +2640,7 @@ void draw_hub(ImDrawList *dl, const Frame &f, const Pad &pad)
         S.quick_mode = std::max(0, std::min(mode_count - 1, S.quick_mode + (pad.right ? 1 : -1)));
     // build 115: LB switches STANDARD and COMMUNITY (one choice for every quick type, remembered)
     if (S.hub_sel == 0 && pad.lb && mode_count)
-        search_kind_set(search_kind() == FMODE_COMMUNITY ? FMODE_STANDARD : FMODE_COMMUNITY);
+        search_kind_set(search_kind() == FMODE_COMMUNITY ? FMODE_STANDARD : FMODE_COMMUNITY);     // build 118: locked: says why
 
     page_title(dl, f, "ONLINE");
     online_count(dl, f);    // build 91: no server choice; the hub is on the lowest ping, every room is listed
@@ -2746,6 +2782,7 @@ void draw_hub(ImDrawList *dl, const Frame &f, const Pad &pad)
             text(dl, f, g_hand, 12, 463 + door_dx(), 378, ORANGE, upper(mode_name(type)).c_str(), CENTER, 0.8f, 200);
         // build 115: STANDARD or COMMUNITY, between the text and the mode; LB (or a click) switches
         mode_switch(dl, f, 463 + dx, 352, true);
+        community_note(dl, f, 463 + dx, 394, 200, 11, 2, ORANGE);       // build 118
     }
 
     }   // the list (RECOMP_HUB_LIST=1)
@@ -3431,6 +3468,7 @@ void draw_rooms(ImDrawList *dl, const Frame &f, const Pad &pad)
         const NetServerRoom &e = list[S.rooms_sel];
         const NetRoomInfo &r = e.room;
         if (!((r.phase == 0 || NETPLAY_IS_HILL(r.mode)) && r.players < r.max)) say("That room is not open right now.");
+        else if (std::string note; community_only(r.rules) && community_locked(&note)) say(note, 6000);      // build 118
         else if (e.server < 0 || e.server == here) { netplay_lobby_join(r.code); say("Joining..."); }
         else if (!gallery_on()) {
             netservers_join_on(e.server, r.code, r.mode, hub_name().c_str());
@@ -4013,9 +4051,17 @@ void draw_settings(ImDrawList *dl, const Frame &f, const Pad &pad, const NetRoom
         const char *d = kind == FMODE_COMMUNITY ? "COMMUNITY FIGHTERS AND SKINS ONLY. NORMAL AND COMMUNITY VENUES."
                       : kind == FMODE_STANDARD ? "THE GAME'S FIGHTERS AND CREATED ONES. NO COMMUNITY FIGHTERS, SKINS OR VENUES."
                                                : "EVERYTHING MIXED: THE GAME'S FIGHTERS, CREATED ONES, COMMUNITY FIGHTERS AND SKINS.";
+        std::string note;
+        const bool locked = community_locked(&note);    // build 118: the sentence under it, a little larger a part
+        if (locked && kind == FMODE_ALL) d = "THE GAME'S FIGHTERS AND CREATED ONES, ON NORMAL AND COMMUNITY VENUES.";
         text(dl, f, g_hand, 13, 362 + dx, venues_y, ORANGE, kind_word(kind), LEFT, 1.0f);
         text(dl, f, g_body, 12, 362 + dx, venues_y + 17, WHITE, d, LEFT, 1.0f, 202);
         venues_y += 70;
+        if (locked) {
+            text(dl, f, g_title, std::min(12.0f, fit_size(f, g_title, 12, note.c_str(), 202 * 2.5f)), 362 + dx, venues_y - 12, ORANGE,
+                 note.c_str(), LEFT, 0.8f, 202);
+            venues_y += 40;
+        }
     }
     if (!rts)       // a Run the Streets room plays the relay's map: no venues to show
         venue_showcase(dl, f, s, 356 + dx, venues_y, 214, (g_game_door ? 438 : DOOR_Y + DOOR_H - 6) - venues_y);
@@ -4051,7 +4097,7 @@ bool tset_room(const NetRoom &r, NetTSet *out);       // tset_ui.inc
 // member of the room must have a game that knows them); a pick it cannot keep plays its template.
 bool community_numbers_here(const NetRoom &r)
 {
-    if (fighter_banks_count() <= 0 || (!gallery_on() && !netplay_lobby_unlimited())) return false;
+    if (fighter_banks_count() <= 0 || (!gallery_on() && !netplay_lobby_unlimited()) || community_locked()) return false;
     if (!r.in_room) return !S.ranked_pick;
     NetRankInfo ri;
     NetTSet t;
@@ -4076,8 +4122,13 @@ bool kind_room(const NetRoom &r)
 
 // What CHOOSE FIGHTER offers (FMODE_*): the room's kind, else the search's (Ranked by its own switch, the hub's Quick
 // Match mode); Run the Streets' offline VS CPU everything; a tower everything but Uptown's climber.
+// Build 118: CHOOSE FIGHTER for online play while community fighters are off there: not Run the Streets' VS CPU nor a
+// tower (those go by their own rules).
+bool grid_locked(const NetRoom &r) { return (r.in_room || (!S.rts_pick && !S.towers_pick)) && community_locked(); }
+
 int grid_kind(const NetRoom &r)
 {
+    if (grid_locked(r)) return FMODE_STANDARD;
     if (r.in_room) return fmode_of_rules(r.settings.fighter_rules);
     if (S.rts_pick) return FMODE_ALL;
     if (S.towers_pick) return towers_ui_originals_only() ? FMODE_STANDARD : FMODE_ALL;
@@ -4106,7 +4157,7 @@ const std::vector<OnlineFighter> &grid_fighters()
     lobby_room(&r);
     // build 86: a room for original fighters only (STANDARD ONLY) shows no community fighters at all
     // build 112 (Bearish): a Team Tower Online room too (the climb takes standard fighters only; the relay sets NO CREATED)
-    if (r.in_room && (standard_only(r.settings.fighter_rules) || NETPLAY_IS_TOWER(r.settings.mode)))
+    if (grid_locked(r) || (r.in_room && (standard_only(r.settings.fighter_rules) || NETPLAY_IS_TOWER(r.settings.mode))))
         list.erase(std::remove_if(list.begin(), list.end(), [](const OnlineFighter &o) { return ONLINE_NEW_FIGHTER(o.id) != 0; }),
                    list.end());
     // build 115: COMMUNITY: the community fighters, and of the game's own only those with a skin (they play in one)
@@ -4337,7 +4388,7 @@ void draw_fighters(ImDrawList *dl, const Frame &f, const Pad &pad_in, bool *chos
     const int kind = grid_kind(rules_room);         // build 115: STANDARD has no COMMUNITY tab, COMMUNITY no CREATED one
     auto crew_plate = [&]() {       // over the big portrait, left of the tabs
         if (!crew_side) {       // build 115: the room's mode there
-            int k = rules_room.in_room ? kind : (int)FMODE_ALL;
+            int k = rules_room.in_room ? fmode_of_rules(rules_room.settings.fighter_rules) : (int)FMODE_ALL;
             if (k != FMODE_ALL) room_tag(dl, f, 36 + text_width(f, g_title, 11, kind_word(k)) + 10, 53, kind_word(k), 11);
             return;
         }
@@ -4938,6 +4989,7 @@ int room_pick(const NetRoom &r, bool *own_look = nullptr)
     int kind = kind_room(r) ? fmode_of_rules(r.settings.fighter_rules) : (int)FMODE_ALL, fighter = -1;
     if (own_look) *own_look = false;
     if (gallery_on() && G.pick != -2) return G.pick;
+    if (community_locked()) kind = FMODE_STANDARD;      // build 118: a community pick waits, in every room
     if (kind == FMODE_ALL) return saved_fighter();
     int how = netplay_pick_for(kind, &fighter, nullptr);
     if (how == FMODE_PICK_CHOOSE) return -1;
@@ -4949,13 +5001,14 @@ int room_pick(const NetRoom &r, bool *own_look = nullptr)
 // This PC's fighter as the room has it, when it fits the room: the relay may still have the last room's pick.
 bool room_fighter_fits(const NetRoom &r, int fighter)
 {
-    return fighter != 0xFF && !(kind_room(r) && standard_only(r.settings.fighter_rules) && !fmode_is_standard(fighter));
+    return fighter != 0xFF && !(((kind_room(r) && standard_only(r.settings.fighter_rules)) || community_locked()) &&
+                                !fmode_is_standard(fighter));
 }
 
 // No remembered pick plays in this room: says so in plain words and opens CHOOSE FIGHTER on a tab with fighters for it.
 void choose_for_room(const NetRoom &r)
 {
-    bool com = community_only(r.settings.fighter_rules);
+    bool com = community_only(r.settings.fighter_rules) && !community_locked();
     say(com ? "This is a COMMUNITY room: choose a community fighter or a skin."
             : "This is a STANDARD room: choose one of the game's fighters or a created one.", 6000);
     S.page = FIGHTERS;
@@ -6053,7 +6106,7 @@ void draw_room(ImDrawList *dl, const Frame &f, const Pad &pad, const NetRoom &r)
         offer_told = offer;
     }
     if (offer >= 0) {
-        int other = room_kind == FMODE_COMMUNITY ? FMODE_STANDARD : FMODE_COMMUNITY;
+        int other = room_kind == FMODE_COMMUNITY ? FMODE_STANDARD : FMODE_COMMUNITY;    // never COMMUNITY while it is off
         std::string l = std::string("A player is waiting in ") + kind_word(other) + ".";
         const float lw = text_width(f, g_hand, 16, l.c_str()), bw = text_width(f, g_title, 14, "SWITCH") + 34;
         const float pw = lw + bw + 40, px = 320 - pw / 2, py = my - 36;
@@ -6794,6 +6847,12 @@ void gallery_step()
                                          "create-mode-all", "fighters-com-community", "fighters-com-skins", "fighters-com-look",
                                          "fighters-com-looks", "rooms-modes", "room-mode-community", "room-mode-choose",
                                          "room-quick-community", "room-quick-offer", "room-quick-offer-community",
+                                         // build 118: community fighters are off online (the service's switch): the
+                                         // hub, CREATE A ROOM's FIGHTERS row, CHOOSE FIGHTER, the towers
+                                         "hub-community-locked", "create-mode-locked", "fighters-locked",
+                                         "towers-t2-locked", "towers-team-locked",
+                                         // build 118: ONLINE with offline characters on: the restart prompt
+                                         "hub-restart-online",
                                          // build 83: the hub fighter search (a query; one nothing matches)
                                          "fighters-search", "fighters-search-none",
                                          // build 90: CHOOSE FIGHTER's tabs and style filter (COMMUNITY with an override
@@ -7062,6 +7121,7 @@ void gallery_step()
     for (int &k : S.ftab_sel) k = -1;
     G.rts = false;
     std::string p = page;
+    G.com_off = p.size() > 7 && p.compare(p.size() - 7, 7, "-locked") == 0;     // build 118
     if (p.size() > 5 && p != "hub-news" && p.compare(p.size() - 5, 5, "-news") == 0) p.erase(p.size() - 5);  // the page plus the corner notice
     // the "-long" pages: Ann's first card plays as the widest 16 characters, Ben's as "Brooklyn Bruiser"
     G.cp_long = p.size() > 5 && p.compare(p.size() - 5, 5, "-long") == 0;
@@ -7130,7 +7190,7 @@ void gallery_step()
     else if (p == "rts-dock-global") g_rts_gallery_tab = 1;
     else if (p == "rts-dock-private") g_rts_gallery_tab = 2;
     else if (p == "rts-bubbles") g_rts_gallery_world = true;
-    else if (p == "hub-rollback-restart") { S.page = HUB; S.hub_sel = 0; S.quick_mode = 0; }   // build 46: the restart notice
+    else if (p == "hub-rollback-restart" || p == "hub-restart-online") { S.page = HUB; S.hub_sel = 0; S.quick_mode = 0; }   // build 46: the restart notice
     else if (p == "hub-community" || p == "hub-koth-community") {   // build 115: QUICK MATCH on COMMUNITY
         S.page = HUB;
         S.hub_sel = 0;
@@ -7138,11 +7198,25 @@ void gallery_step()
         S.quick_mode = p == "hub-community" ? 0 : cycle_index(cycle, NETPLAY_MODE_KOTH_RANDOM);
         G.mode = FMODE_COMMUNITY;
     }
+    else if (p == "hub-community-locked") {     // build 118: COMMUNITY chosen before, off online now: STANDARD searches
+        S.page = HUB;
+        S.hub_sel = 0;
+        S.quick_mode = 0;
+        G.mode = FMODE_COMMUNITY;
+    }
+    else if (p == "fighters-locked") {          // build 118: an ALL FIGHTERS room without community fighters
+        S.page = FIGHTERS;
+        G.room = sample_room(0, 2, 2);
+        S.ftab = FTAB_FFNY;
+        S.fighter_sel = -1;
+        S.fighter_top = 0;
+    }
     else if (p.rfind("create-mode-", 0) == 0) {     // build 115: FIGHTERS on each of its values, the cursor on it
         S.page = SETTINGS;
         default_settings(S.settings);
         snprintf(S.settings.name, sizeof(S.settings.name), "Ann's room");
-        set_room_kind(S.settings, p == "create-mode-standard" ? FMODE_STANDARD : p == "create-mode-community" ? FMODE_COMMUNITY : FMODE_ALL);
+        set_room_kind(S.settings, p == "create-mode-standard" || p == "create-mode-locked" ? FMODE_STANDARD
+                                  : p == "create-mode-community" ? FMODE_COMMUNITY : FMODE_ALL);
         S.settings_edit = false;
         S.settings_sel = 3;
         S.room_server = ROOMSERVER_AUTO;
@@ -8996,6 +9070,7 @@ bool draw_pages(ImVec2 display)
             // build 115: remembered for the mode it was picked in (READY's skin goes by it too: netplay.c)
             int pick_kind = room.in_room ? (kind_room(room) ? fmode_of_rules(room.settings.fighter_rules) : (int)FMODE_ALL)
                           : S.rts_pick || S.ranked_pick || S.towers_pick ? (int)FMODE_ALL : search_kind();
+            if (grid_locked(room)) pick_kind = FMODE_STANDARD;      // build 118: the community pick stays remembered
             netplay_remember_pick(pick_kind, fighter, S.pick_skin);
             if (S.rts_pick && !room.in_room) {
                 rts_fighter_chosen(fighter);
@@ -9124,7 +9199,7 @@ bool draw_pages(ImVec2 display)
                 hx += hint(dl, f, hx, 424, "a", "SELECT");
                 hx += hint(dl, f, hx, 424, "b", "BACK");
             }
-            if (S.hub_sel == 0) hx += hint(dl, f, hx, 424, "lb", search_kind() == FMODE_COMMUNITY ? "STANDARD" : "COMMUNITY");    // build 115
+            if (S.hub_sel == 0 && !community_locked()) hx += hint(dl, f, hx, 424, "lb", search_kind() == FMODE_COMMUNITY ? "STANDARD" : "COMMUNITY");    // build 115
             hint(dl, f, hx, 424, "rb", "MY MUSIC");     // build 82: the player's songs, their order
             if (pad.rb && S.page == HUB) open_music();
         }
