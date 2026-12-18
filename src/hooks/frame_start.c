@@ -228,6 +228,23 @@ static int trace_on(void)               /* RECOMP_FRAME_START_TRACE=1: a line pe
     return t;
 }
 
+/* Tests: RECOMP_TEST_FRAME_BURN_MS=<ms>[,<ms>,<every>]: every frame of a fight takes that much longer, as on a PC that
+ * draws slowly, and every so many frames one takes the second time, as when something else takes the PC. */
+static void test_burn(void)
+{
+    static int ms = -1, spike, every;
+    static unsigned n;
+    uint64_t end;
+    if (ms < 0) {
+        const char *e = getenv("RECOMP_TEST_FRAME_BURN_MS");
+        ms = 0;
+        if (e) sscanf(e, "%d,%d,%d", &ms, &spike, &every);
+    }
+    if (ms <= 0 && every <= 0) return;
+    end = xbox_HostNowNs() + (uint64_t)(every > 0 && ++n % (unsigned)every == 0 ? spike : ms) * MS;
+    while (xbox_HostNowNs() < end) Sleep(1);
+}
+
 static void gate(void)
 {
     static frame_start_rule rule;
@@ -241,6 +258,7 @@ static void gate(void)
         rule.seen = 0;
         return;
     }
+    test_burn();
     if (rule.hold > 0) waited = hold(rule.hold, &shown);
     if (rule.past > 0 && shown) hold_until(s_shown_at + rule.past);
     if (input_latency_on()) xbox_InputTraceEmit("frame_hold", 0, NULL, 0, (uint64_t)waited, (uint64_t)rule.past);

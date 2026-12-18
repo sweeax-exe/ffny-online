@@ -2633,6 +2633,7 @@ static struct {
     unsigned idle, scenes;          /* game updates without a fight step since the last step; the scenes */
     double scene_ms;
     frame_counts frames0, frames;   /* the counts at the fight's first step, and since */
+    unsigned late, ahead;           /* ticks let go by with input delay: a second step's entry not there; waitsync_step */
 } g_fight_waits;
 #define SCENE_UPDATES 30u           /* half a second of the game going on without the fight */
 
@@ -2670,6 +2671,9 @@ static void fight_waits_log(void)
     g_fight_waits.told = 1;
     fprintf(stderr, "[NETPLAY] fight waits: %u of 100 ms or more mid-fight, the longest %llu ms\n", g_fight_waits.n,
             (unsigned long long)g_fight_waits.longest);
+    if (g_fight_waits.late || g_fight_waits.ahead)
+        fprintf(stderr, "[NETPLAY] fight pacing: %u ticks let go by, the next step's entries not there, %u after waits\n",
+                g_fight_waits.late, g_fight_waits.ahead);
     if (g_fight_waits.steps > 1)
         fprintf(stderr, "[NETPLAY] fight pacing: %u steps in %.1f s (%.1f a second, delay %d, %s), %u waited (%u of 8 ms "
                 "or more, %.0f ms in all, the longest %.1f ms), step gaps over 20 ms %u, over 33 ms %u, p50/p95/p99 under "
@@ -10527,7 +10531,10 @@ static void step_body(void)
             static WaitSync ws;
             static uint32_t ws_match;
             if (ws_match != N.match) { ws_match = N.match; memset(&ws, 0, sizeof(ws)); }
-            if (waitsync_step(&ws, g_wait_q0.QuadPart ? qpc_ms(g_wait_q0, now) : 0.0)) defjam_frame_clock_give_back();
+            if (waitsync_step(&ws, g_wait_q0.QuadPart ? qpc_ms(g_wait_q0, now) : 0.0)) {
+                g_fight_waits.ahead++;
+                defjam_frame_clock_give_back();
+            }
         }
         if (g_wait_q0.QuadPart) {
             double w = qpc_ms(g_wait_q0, now);
@@ -11428,6 +11435,7 @@ int netplay_step_would_wait(void)
     for (i = 0; i < N.players && i < MAXP; i++)
         if (i != N.pos && !entry_known(i, need)) wait = 1;
     LeaveCriticalSection(&g_cs);
+    g_fight_waits.late += wait;
     return wait;
 }
 
