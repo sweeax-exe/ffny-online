@@ -10,6 +10,9 @@ int low_latency_on(void);
 void frame_start_swap(uint32_t fence);      /* the game's thread: Direct3D's last fence of a frame */
 void frame_start_gate(void);                /* the game's thread: before the frame's first step check */
 void frame_start_stepped(void);             /* the game's thread: at its later checks, behind a step */
+/* Frames since the start, for the fight's pacing (netplay.c): in all, without a game update, with two or more. */
+typedef struct { unsigned all, still, jump; } frame_counts;
+extern frame_counts g_frame_counts;
 /* The executor's thread, after a present: how long the finished frame had waited for it, whether the
  * GPU had finished drawing it (d3d8_present_frame_drawn), and whether the present waited for the
  * display (d3d8_present_display_paced) instead of the executor's timer. */

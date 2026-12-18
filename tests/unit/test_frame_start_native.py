@@ -81,6 +81,11 @@ int main(void)
     MEM32(0x234768)=0x10000;MEM32(0x10000+0x30)=FENCE;
     MEM32(0x3B8F30)=1;
     frame_start_gate();CHECK(s_on==1);
+    /* The frames counted for the pacing: one step each is even; none is a late picture, two are a jump. */
+    { static const unsigned steps[]={1,1,0,2,1,0,4};unsigned k,u;
+      frame_counts was;frame_start_stepped();frame_start_gate();was=g_frame_counts;
+      for(k=0;k<7;k++) { for(u=0;u<steps[k];u++) frame_start_stepped();frame_start_gate(); }
+      CHECK(g_frame_counts.all-was.all==7 && g_frame_counts.still-was.still==2 && g_frame_counts.jump-was.jump==2); }
     MEM32(FENCE)=100;frame_start_swap(102);
     for(i=0;i<60;i++) frame_start_gate();       /* grows while nothing comes out, and always returns */
     { double ms=gate_ms();CHECK(ms>6 && ms<13); }

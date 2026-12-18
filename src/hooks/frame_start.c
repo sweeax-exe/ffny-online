@@ -47,6 +47,23 @@
 #define CALM       1800u
 #define SHORT_OFTEN 3u                  /* of 64 frames */
 
+/* What the player sees of the pacing: every frame since the start, those without a game update (the picture before
+ * it once more) and those with two or more (the motion jumps). Each check behind the frame's first one follows an
+ * update. Counted whatever the setting says. */
+frame_counts g_frame_counts;
+static unsigned s_updates;
+static void count_frame(void)
+{
+    static int begun;
+    if (begun) {
+        g_frame_counts.all++;
+        if (!s_updates) g_frame_counts.still++;
+        else if (s_updates > 1) g_frame_counts.jump++;
+    }
+    begun = 1;
+    s_updates = 0;
+}
+
 int frame_start_short(int64_t spare, int drawn, int display_paced, int64_t step_ns, int64_t past)
 {
     if (display_paced) return past > 0 && spare < PACED_LEAST;
@@ -193,6 +210,7 @@ void frame_start_gate(void)
     static int64_t spent;
     int64_t waited = 0, last, spare;
     int shown = 0, tight, paced;
+    count_frame();
     if (!on()) return;
     if (MEM32(0x003B8F30u) != 1u) {     /* the match's phase: 1 fighting */
         rule.hold = rule.past = 0;
@@ -224,6 +242,7 @@ void frame_start_gate(void)
 
 void frame_start_stepped(void)
 {
+    s_updates++;
     if (s_on > 0 && s_started) s_step = (int64_t)(xbox_HostNowNs() - s_started);
 }
 
@@ -237,7 +256,7 @@ void frame_start_presented(uint64_t spare_ns, int drawn, int display_paced)
 #else
 int low_latency_on(void) { return 0; }
 void frame_start_swap(uint32_t fence) { (void)fence; }
-void frame_start_gate(void) {}
-void frame_start_stepped(void) {}
+void frame_start_gate(void) { count_frame(); }
+void frame_start_stepped(void) { s_updates++; }
 void frame_start_presented(uint64_t spare_ns, int drawn, int display_paced) { (void)spare_ns; (void)drawn; (void)display_paced; }
 #endif

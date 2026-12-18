@@ -29,6 +29,7 @@
 #include <ws2tcpip.h>
 #pragma comment(lib, "ws2_32.lib")
 #endif
+#include "frame_start.h"
 #include "host.h"
 #include <ctype.h>
 #include <stdarg.h>
@@ -2618,14 +2619,28 @@ static void spec_play_summary(void);
  * the longest, logged when the match ends for this PC. */
 /* Build 78: also the fight's pacing (every normal fight step while the phase word says fighting): how many
  * steps waited for another player's entries (any wait, and 8 ms or more), the wait in all, the gaps between
- * two steps over 20 and 33 ms (a frame the player sees late), and the steps per second. */
+ * two steps over 20 and 33 ms, and the steps per second. Build 121: a gap in which the game itself went on
+ * without fight steps (the scene of a fighter going BLAZIN', 4.2 s each, the fight's clock stands too) is a scene and
+ * no part of the pacing: it made "57 steps a second" of fights that ran at 60. And the frames, which are what
+ * a player sees (frame_start.c): shown without a new step, and with two or more at once. */
 static struct {
     unsigned n; ULONGLONG longest; int told;
     unsigned steps, waited, waited8, gap20, gap33;
     double wait_ms, wait_max, span_ms;
     LARGE_INTEGER last;
     unsigned gaph[64];              /* the gaps between two steps by whole ms ([63]: 63 ms or more) */
+    unsigned idle, scenes;          /* game updates without a fight step since the last step; the scenes */
+    double scene_ms;
+    frame_counts frames0, frames;   /* the counts at the fight's first step, and since */
 } g_fight_waits;
+#define SCENE_UPDATES 30u           /* half a second of the game going on without the fight */
+
+/* The fight's steps a second, its scenes left out. */
+static double fight_sps(void)
+{
+    return g_fight_waits.span_ms > 0 && g_fight_waits.steps > g_fight_waits.scenes
+               ? (g_fight_waits.steps - 1 - g_fight_waits.scenes) * 1000.0 / g_fight_waits.span_ms : 0.0;
+}
 
 /* The gap (ms) under which `pct` percent of the fight's step gaps fall. */
 static int fight_gap_pct(int pct)
@@ -2652,12 +2667,12 @@ static void fight_waits_log(void)
     if (g_fight_waits.steps > 1)
         fprintf(stderr, "[NETPLAY] fight pacing: %u steps in %.1f s (%.1f a second, delay %d, %s), %u waited (%u of 8 ms "
                 "or more, %.0f ms in all, the longest %.1f ms), step gaps over 20 ms %u, over 33 ms %u, p50/p95/p99 under "
-                "%d/%d/%d ms\n",
-                g_fight_waits.steps, g_fight_waits.span_ms / 1000.0,
-                g_fight_waits.span_ms > 0 ? (g_fight_waits.steps - 1) * 1000.0 / g_fight_waits.span_ms : 0.0, N.delay,
+                "%d/%d/%d ms; %u scenes (%.1f s) left out; %u frames, %u without a step, %u with two or more\n",
+                g_fight_waits.steps, g_fight_waits.span_ms / 1000.0, fight_sps(), N.delay,
                 N.rb_on ? "rollback" : "lockstep", g_fight_waits.waited, g_fight_waits.waited8, g_fight_waits.wait_ms,
                 g_fight_waits.wait_max, g_fight_waits.gap20, g_fight_waits.gap33, fight_gap_pct(50), fight_gap_pct(95),
-                fight_gap_pct(99));
+                fight_gap_pct(99), g_fight_waits.scenes, g_fight_waits.scene_ms / 1000.0, g_fight_waits.frames.all,
+                g_fight_waits.frames.still, g_fight_waits.frames.jump);
 }
 
 static void end_hub_match(const char *why)
@@ -7524,12 +7539,13 @@ int netplay_files_json(char *json, int size, int n)
 static int net_json(char *json, int size, int n)
 {
     int i;
-    if (n <= 0 || n >= size - 480 || !N.fighting_seen) return n;
+    if (n <= 0 || n >= size - 540 || !N.fighting_seen) return n;
     n += snprintf(json + n, (size_t)(size - n), ",\"net\":{\"rb\":%d,\"path\":%d,\"delay\":%d,\"r0\":%d,\"steps\":%u,"
                   "\"sps\":%d,\"gap95\":%d,\"waited\":%u,\"waited8\":%u", N.rb_match ? 1 : 0, path_ping_ms(), N.delay,
                   N.rb_match ? match_rb_r0() : 0, g_fight_waits.steps,
-                  g_fight_waits.span_ms > 0 ? (int)((g_fight_waits.steps - 1) * 1000.0 / g_fight_waits.span_ms + 0.5) : 0,
-                  fight_gap_pct(95), g_fight_waits.waited, g_fight_waits.waited8);
+                  (int)(fight_sps() + 0.5), fight_gap_pct(95), g_fight_waits.waited, g_fight_waits.waited8);
+    n += snprintf(json + n, (size_t)(size - n), ",\"scenes\":%u,\"frames\":%u,\"still\":%u,\"jump\":%u",
+                  g_fight_waits.scenes, g_fight_waits.frames.all, g_fight_waits.frames.still, g_fight_waits.frames.jump);
     if (N.rbm.on) {
         n += snprintf(json + n, (size_t)(size - n), ",\"rollbacks\":%u,\"rerun\":%u,\"deepest\":%u,\"depth\":[", N.rbm.count,
                       N.rbm.steps, N.rbm.deepest);
@@ -10504,11 +10520,22 @@ static void step_body(void)
         }
         if (g_fight_waits.steps) {
             double gap = qpc_ms(g_fight_waits.last, now);
-            g_fight_waits.span_ms += gap;
-            if (gap > 20.0) g_fight_waits.gap20++;
-            if (gap > 33.4) g_fight_waits.gap33++;
-            g_fight_waits.gaph[gap < 63.0 ? (int)gap : 63]++;
+            if (g_fight_waits.idle >= SCENE_UPDATES) {
+                g_fight_waits.scenes++;
+                g_fight_waits.scene_ms += gap;
+            } else {
+                g_fight_waits.span_ms += gap;
+                if (gap > 20.0) g_fight_waits.gap20++;
+                if (gap > 33.4) g_fight_waits.gap33++;
+                g_fight_waits.gaph[gap < 63.0 ? (int)gap : 63]++;
+            }
+            g_fight_waits.frames.all = g_frame_counts.all - g_fight_waits.frames0.all;
+            g_fight_waits.frames.still = g_frame_counts.still - g_fight_waits.frames0.still;
+            g_fight_waits.frames.jump = g_frame_counts.jump - g_fight_waits.frames0.jump;
+        } else {
+            g_fight_waits.frames0 = g_frame_counts;
         }
+        g_fight_waits.idle = 0;
         g_fight_waits.last = now;
         g_fight_waits.steps++;
     } else if (g_fight_waits.steps > 1 && !g_fight_waits.told && !N.resim && N.fighting_seen && MEM32(G_MATCH_PHASE) >= 2u) {
@@ -11729,6 +11756,7 @@ static void weapon_update(void)
      * per step on every PC. The updates without one ran at each PC's own pace: the results after a fight (a floor's
      * weapons went into the next Team Tower floor apart: step 1 of floor 31 differed after a clean floor 30, desync at
      * step 60) and the fight's own pauses. RECOMP_NETPLAY_WEAPON_UPDATES=all (tests, every copy): every update. */
+    if (!g_stepped && !N.resim) g_fight_waits.idle++;   /* the fight's pacing: the game goes on, the fight does not */
     if (N.lobby && !g_stepped && weapon_steps_only()) {
         g_weapon_idle++;
         g_esp += 8;
