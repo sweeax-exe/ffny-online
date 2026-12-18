@@ -961,6 +961,7 @@ static struct {
              /* where a rollback's time goes: the load, the saves and the created fighters' pose passes of the
               * re-runs; the pose passes of normal steps; passes that left the device holding a texture/palette */
              double ms_load, ms_save, ms_pose, ms_pose_step; unsigned poses, poses_step, pose_binds;
+             double ms_saves, ms_save_max; unsigned saves;     /* build 121: the save of every normal update */
              /* build 78 (rollback-high-ping-study.md section 4): rollbacks by depth (1..9, [10] deeper), what the
               * first wrong step's prediction got wrong (held word, poll-edge word, sticks, the rest; mixed: two
               * different predictions in one step), the snap (the fighters' largest jump in X/Z between the
@@ -2636,6 +2637,11 @@ static struct {
 #define SCENE_UPDATES 30u           /* half a second of the game going on without the fight */
 
 /* The fight's steps a second, its scenes left out. */
+static unsigned fight_step_us(void)      /* the usual length of a step on this PC: the frame's start to the step's end */
+{
+    return g_fight_waits.frames.stepped ? (unsigned)(g_fight_waits.frames.step_us / g_fight_waits.frames.stepped) : 0;
+}
+
 static double fight_sps(void)
 {
     return g_fight_waits.span_ms > 0 && g_fight_waits.steps > g_fight_waits.scenes
@@ -2667,12 +2673,13 @@ static void fight_waits_log(void)
     if (g_fight_waits.steps > 1)
         fprintf(stderr, "[NETPLAY] fight pacing: %u steps in %.1f s (%.1f a second, delay %d, %s), %u waited (%u of 8 ms "
                 "or more, %.0f ms in all, the longest %.1f ms), step gaps over 20 ms %u, over 33 ms %u, p50/p95/p99 under "
-                "%d/%d/%d ms; %u scenes (%.1f s) left out; %u frames, %u without a step, %u with two or more\n",
+                "%d/%d/%d ms; %u scenes (%.1f s) left out; %u frames, %u without a step, %u with two or more; "
+                "a step takes %.1f ms, the frames' start cut back %u times\n",
                 g_fight_waits.steps, g_fight_waits.span_ms / 1000.0, fight_sps(), N.delay,
                 N.rb_on ? "rollback" : "lockstep", g_fight_waits.waited, g_fight_waits.waited8, g_fight_waits.wait_ms,
                 g_fight_waits.wait_max, g_fight_waits.gap20, g_fight_waits.gap33, fight_gap_pct(50), fight_gap_pct(95),
                 fight_gap_pct(99), g_fight_waits.scenes, g_fight_waits.scene_ms / 1000.0, g_fight_waits.frames.all,
-                g_fight_waits.frames.still, g_fight_waits.frames.jump);
+                g_fight_waits.frames.still, g_fight_waits.frames.jump, fight_step_us() / 1000.0, g_fight_waits.frames.cut);
 }
 
 static void end_hub_match(const char *why)
@@ -7539,13 +7546,14 @@ int netplay_files_json(char *json, int size, int n)
 static int net_json(char *json, int size, int n)
 {
     int i;
-    if (n <= 0 || n >= size - 540 || !N.fighting_seen) return n;
+    if (n <= 0 || n >= size - 600 || !N.fighting_seen) return n;
     n += snprintf(json + n, (size_t)(size - n), ",\"net\":{\"rb\":%d,\"path\":%d,\"delay\":%d,\"r0\":%d,\"steps\":%u,"
                   "\"sps\":%d,\"gap95\":%d,\"waited\":%u,\"waited8\":%u", N.rb_match ? 1 : 0, path_ping_ms(), N.delay,
                   N.rb_match ? match_rb_r0() : 0, g_fight_waits.steps,
                   (int)(fight_sps() + 0.5), fight_gap_pct(95), g_fight_waits.waited, g_fight_waits.waited8);
-    n += snprintf(json + n, (size_t)(size - n), ",\"scenes\":%u,\"frames\":%u,\"still\":%u,\"jump\":%u",
-                  g_fight_waits.scenes, g_fight_waits.frames.all, g_fight_waits.frames.still, g_fight_waits.frames.jump);
+    n += snprintf(json + n, (size_t)(size - n), ",\"scenes\":%u,\"frames\":%u,\"still\":%u,\"jump\":%u,\"cut\":%u,\"step_us\":%u",
+                  g_fight_waits.scenes, g_fight_waits.frames.all, g_fight_waits.frames.still, g_fight_waits.frames.jump,
+                  g_fight_waits.frames.cut, fight_step_us());
     if (N.rbm.on) {
         n += snprintf(json + n, (size_t)(size - n), ",\"rollbacks\":%u,\"rerun\":%u,\"deepest\":%u,\"depth\":[", N.rbm.count,
                       N.rbm.steps, N.rbm.deepest);
@@ -9272,6 +9280,9 @@ static void rbm_summary(const char *why)
 {
     if (!N.rbm.on || N.rbm.told) return;
     N.rbm.told = 1;
+    if (N.rbm.saves)
+        fprintf(stderr, "[ROLLBACK] match %u saves: %u, %.2f ms average, %.2f ms longest\n", N.rbm.num, N.rbm.saves,
+                N.rbm.ms_saves / N.rbm.saves, N.rbm.ms_save_max);
     fprintf(stderr, "[ROLLBACK] match %u %s: %u rollbacks, %u steps run again, deepest %u, %.2f ms average, %.2f ms longest, "
             "%u slow; first prediction %s%u\n", N.rbm.num, why, N.rbm.count, N.rbm.steps, N.rbm.deepest,
             N.rbm.count ? N.rbm.ms_total / N.rbm.count : 0.0, N.rbm.ms_max, N.rbm.slow,
@@ -10532,6 +10543,9 @@ static void step_body(void)
             g_fight_waits.frames.all = g_frame_counts.all - g_fight_waits.frames0.all;
             g_fight_waits.frames.still = g_frame_counts.still - g_fight_waits.frames0.still;
             g_fight_waits.frames.jump = g_frame_counts.jump - g_fight_waits.frames0.jump;
+            g_fight_waits.frames.cut = g_frame_counts.cut - g_fight_waits.frames0.cut;
+            g_fight_waits.frames.stepped = g_frame_counts.stepped - g_fight_waits.frames0.stepped;
+            g_fight_waits.frames.step_us = g_frame_counts.step_us - g_fight_waits.frames0.step_us;
         } else {
             g_fight_waits.frames0 = g_frame_counts;
         }
@@ -11976,8 +11990,15 @@ static void snap_save(void)
     memcpy(N.snap[slot].seeds, N.seeds, sizeof(N.snap[slot].seeds));
     LeaveCriticalSection(&g_cs);
     QueryPerformanceCounter(&t1);
-    if (N.resim) N.rbm.ms_save += qpc_ms(t0, t1);
-    else N.rbb_ms += qpc_ms(t0, t1);        /* rb_budget_tick: a re-run's saves count with its rollback */
+    if (N.resim) {
+        N.rbm.ms_save += qpc_ms(t0, t1);
+    } else {
+        double ms = qpc_ms(t0, t1);
+        N.rbb_ms += ms;                     /* rb_budget_tick: a re-run's saves count with its rollback */
+        N.rbm.saves++;
+        N.rbm.ms_saves += ms;
+        if (ms > N.rbm.ms_save_max) N.rbm.ms_save_max = ms;
+    }
 }
 
 static void rollback_to(uint32_t f)
@@ -12682,10 +12703,22 @@ static void rb_budget_tick(void)
     N.rbb_adv_n = 0;
 }
 
+/* Tests: RECOMP_TEST_UPDATE_BURN_MS=<ms> of work in every update of a fight, as on a slower CPU. */
+static void test_burn(void)
+{
+    static int ms = -1;
+    LARGE_INTEGER t0, t1;
+    if (ms < 0) ms = getenv("RECOMP_TEST_UPDATE_BURN_MS") ? atoi(getenv("RECOMP_TEST_UPDATE_BURN_MS")) : 0;
+    if (ms <= 0 || ms > 50 || MEM32(G_MATCH_PHASE) != 1u) return;
+    QueryPerformanceCounter(&t0);
+    do QueryPerformanceCounter(&t1); while (qpc_ms(t0, t1) < ms);
+}
+
 void netplay_on_update(void)
 {
     uint32_t t, f = 0;
     int i, rb_stays;
+    test_burn();
     g_stepped = 0;          /* weapon_update: until this update's fight step runs */
     rollback_check_tables(N.resim ? "a re-run update starts" : "an update starts");
     if (!N.resim) towers_on_update();   /* Towers (offline): the results' Rematch prompt answered by itself (towers.c) */

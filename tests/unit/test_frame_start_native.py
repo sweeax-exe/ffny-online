@@ -25,6 +25,26 @@ static DWORD WINAPI executor(void *ms)
 { uint64_t t=xbox_HostNowNs();while(xbox_HostNowNs()-t<(size_t)ms*1000000u) SwitchToThread();frame_start_presented(9*MS,1,0);MEM32(FENCE)+=2;return 0; }
 static double gate_ms(void)
 { uint64_t t=xbox_HostNowNs();frame_start_gate();return (double)(xbox_HostNowNs()-t)/1e6; }
+/* The title's step gate (src/recomp_manual.c): a queue of ticks, popped one a step, up to four a frame. */
+static uint32_t g_ecx,g_eax,g_esp;
+static int tick_in_step;                /* a tick that comes while the step runs */
+static void step_gate_check(void) {}
+void sub_000D75E0_gen(void)
+{
+    uint32_t q=g_ecx;g_esp+=4;
+    if(!MEM32(q+0x17CC)) { MEM32(q+0x1A5C)=0;g_eax=0;return; }
+    MEM32(q+0x17CC)--;
+    if(++MEM32(q+0x1A5C)<5) { g_eax=0x101;return; }
+    MEM32(q+0x1A5C)=0;g_eax=0x100;
+}
+#include "step_gate.inc"
+static unsigned a_frame(unsigned ticks)
+{
+    unsigned steps=0;
+    g_ecx=0x20000;g_esp=0x30000;MEM32(0x20000+0x17CC)+=ticks;
+    for(;;) { uint32_t sp=g_esp;sub_000D75E0();CHECK(g_esp==sp+4);if(!(g_eax&0xFF)) break;steps++;if(tick_in_step-->0) MEM32(0x20000+0x17CC)++; }
+    CHECK(MEM32(0x20000+0x1A5C)==0);tick_in_step=0;return steps;
+}
 int main(void)
 {
     frame_start_rule r={0};
@@ -86,6 +106,13 @@ int main(void)
       frame_counts was;frame_start_stepped();frame_start_gate();was=g_frame_counts;
       for(k=0;k<7;k++) { for(u=0;u<steps[k];u++) frame_start_stepped();frame_start_gate(); }
       CHECK(g_frame_counts.all-was.all==7 && g_frame_counts.still-was.still==2 && g_frame_counts.jump-was.jump==2); }
+    /* One frame runs what was queued at its start: a tick during its step is the next frame's. */
+    CHECK(a_frame(0)==0 && a_frame(1)==1);
+    for(i=0;i<5;i++) { tick_in_step=1;CHECK(a_frame(i==0)==1); }    /* ends behind the tick every time: one a frame */
+    CHECK(a_frame(0)==1 && a_frame(0)==0);
+    tick_in_step=1;CHECK(a_frame(3)==3 && a_frame(0)==1);           /* a backlog is caught up on */
+    CHECK(a_frame(6)==4 && a_frame(0)==1);                          /* the title drops a fifth */
+    MEM32(0x3B8F30)=2;tick_in_step=1;CHECK(a_frame(1)==2);MEM32(0x3B8F30)=1;    /* outside a fight as the title does it */
     MEM32(FENCE)=100;frame_start_swap(102);
     for(i=0;i<60;i++) frame_start_gate();       /* grows while nothing comes out, and always returns */
     { double ms=gate_ms();CHECK(ms>6 && ms<13); }
@@ -114,6 +141,9 @@ def test_the_hold_is_even_and_leaves_a_slow_pc_its_time(tmp_path):
     inc = tmp_path / 'recomp/gen'; inc.mkdir(parents=True)
     (tmp_path / 'host.h').write_text('#include <windows.h>\n#include <stdint.h>\n')
     (inc / 'recomp_types.h').write_text(TYPES)
+    manual = (ROOT / 'src/recomp_manual.c').read_text(encoding='utf-8')
+    begin = manual.index('extern void sub_000D75E0_gen(void);')
+    (tmp_path / 'step_gate.inc').write_text(manual[begin:manual.index('/* The shift for a frame-clock tick', begin)])
     driver = tmp_path / 'driver.c'; driver.write_text(DRIVER)
     exe = tmp_path / 'start.exe'
     result = subprocess.run([cl, '/nologo', '/O2', '/TC', '/I' + str(tmp_path), '/I' + str(ROOT / 'src/hooks'), str(driver),

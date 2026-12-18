@@ -10,13 +10,18 @@ int low_latency_on(void);
 void frame_start_swap(uint32_t fence);      /* the game's thread: Direct3D's last fence of a frame */
 void frame_start_gate(void);                /* the game's thread: before the frame's first step check */
 void frame_start_stepped(void);             /* the game's thread: at its later checks, behind a step */
-/* Frames since the start, for the fight's pacing (netplay.c): in all, without a game update, with two or more. */
-typedef struct { unsigned all, still, jump; } frame_counts;
+/* Frames since the start, for the fight's pacing (netplay.c): in all, without a game update, with two or more; how often
+ * the hold was cut back because the PC was short of time; and the length of the first step, summed over the frames that had one. */
+typedef struct { unsigned all, still, jump, cut, stepped; unsigned long long step_us; } frame_counts;
 extern frame_counts g_frame_counts;
 /* The executor's thread, after a present: how long the finished frame had waited for it, whether the
  * GPU had finished drawing it (d3d8_present_frame_drawn), and whether the present waited for the
  * display (d3d8_present_display_paced) instead of the executor's timer. */
 void frame_start_presented(uint64_t spare_ns, int drawn, int display_paced);
+
+/* Whether a frame runs only the steps queued at its start (sub_000D75E0, src/recomp_manual.c): while a match is fought.
+ * RECOMP_FRAME_START_BATCH=0: as before build 121 (tests). */
+int frame_start_one_batch(void);
 
 /* The rule, on its own for the tests. Times are in nanoseconds. */
 #define FRAME_START_SEEN 64

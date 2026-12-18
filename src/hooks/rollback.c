@@ -1578,8 +1578,36 @@ void rollback_discover(int fraction)
     }
 }
 
+static ULONG64 copy_clock(void)
+{
+    LARGE_INTEGER t;
+    QueryPerformanceCounter(&t);
+    return (ULONG64)t.QuadPart;
+}
+
+/* The time since `from` in ms. Tests: RECOMP_ROLLBACK_TEST_SLOW_COPY=<n> first spends n - 1 times as long again, as on a
+ * PC with slower memory (players' logs: the copy of a save takes 0.1 to 2.4 ms, on the development PC 0.2). */
+static double copy_done(ULONG64 from)
+{
+    static double per_ms;
+    static int slow = -1;
+    ULONG64 now = copy_clock(), until;
+    if (slow < 0) {
+        const char *v = getenv("RECOMP_ROLLBACK_TEST_SLOW_COPY");
+        LARGE_INTEGER f;
+        QueryPerformanceFrequency(&f);
+        per_ms = (double)f.QuadPart / 1000.0;
+        slow = v && atoi(v) > 1 ? (atoi(v) < 64 ? atoi(v) : 64) : 1;
+        if (slow > 1) fprintf(stderr, "[ROLLBACK] tests: every copy of the save states takes %d times as long\n", slow);
+    }
+    until = from + (now - from) * (ULONG64)slow;
+    while (now < until) { YieldProcessor(); now = copy_clock(); }
+    return (double)(now - from) / per_ms;
+}
+
 int rollback_save(int slot)
 {
+    ULONG64 t0;
     Slot *s;
     unsigned i;
     size_t at;
@@ -1609,10 +1637,12 @@ int rollback_save(int slot)
         s->heap = h;
         s->heap_cap = cap;
     }
+    t0 = copy_clock();
     for (k = 0, at = 0; k < s_ndseg; at += s_dseg[k].hi - s_dseg[k].lo, k++)
         memcpy(s->data + at, XBOX_PTR(s_dseg[k].lo), s_dseg[k].hi - s_dseg[k].lo);
     for (i = 0; i < s_nchange; i++)
         memcpy(s->heap + (size_t)i * PAGE, XBOX_PTR(HEAP_LO + s_change[i] * PAGE), PAGE);
+    copy_done(t0);
     s->npages = s_nchange;
     s->valid = 1;
     return 0;
@@ -1651,6 +1681,7 @@ static void load_page(uint32_t p, const uint8_t *saved)
 
 int rollback_load(int slot)
 {
+    ULONG64 t0;
     Slot *s;
     unsigned i;
     size_t at;
@@ -1672,6 +1703,7 @@ int rollback_load(int slot)
     }
     game_mark();
     forget_frees_since(s->at);
+    t0 = copy_clock();
     for (k = 0, at = 0; k < s_ndseg; at += s_dseg[k].hi - s_dseg[k].lo, k++)
         memcpy(XBOX_PTR(s_dseg[k].lo), s->data + at, s_dseg[k].hi - s_dseg[k].lo);
     for (i = 0; i < s->npages; i++)
@@ -1680,6 +1712,7 @@ int rollback_load(int slot)
     for (; i < s_nchange; i++)      /* found to change after this save: as it was at the reference */
         if (!s_skip[s_change[i]])
             load_page(s_change[i], s_ref + (size_t)s_change[i] * PAGE);
+    copy_done(t0);
     game_mark();
     return 0;
 }
@@ -2637,7 +2670,7 @@ static ULONG64 game_cycles(void)
 static ULONG64 s_mix_tsc, s_mix_own;
 static int s_mix_offcpu = -1;           /* RECOMP_ROLLBACK_MIX_OFFCPU=off: the old rule (A/B tests) */
 static DWORD s_mix_yield = (DWORD)-1;   /* RECOMP_ROLLBACK_TEST_MIX_YIELD=<ms>: the mixer sleeps in its tick (tests) */
-static struct { unsigned watched, clean, words, game, seq, cpu, off, pages; ULONG64 own, clock; } s_mixst;
+static struct { unsigned watched, clean, words, game, seq, cpu, off, pages; ULONG64 own, clock; double ms; } s_mixst;
 
 static ULONG64 mixer_own_cycles(void)
 {
@@ -2662,18 +2695,35 @@ static void mixer_stats(void)
     if (!s_mixst.watched) return;
     fprintf(stderr, "[ROLLBACK] mixer ticks this fight: %u watched, %u clean (%u words %s); left out: "
             "game thread ran %u, saved or loaded %u, other CPU %u, the mixer off its CPU %u, too many pages or words %u; "
-            "the mixer had its CPU for %.1f%% of the watched time\n", s_mixst.watched, s_mixst.clean, s_mixst.words,
+            "the mixer had its CPU for %.1f%% of the watched time; the watch took %.2f ms a tick\n", s_mixst.watched, s_mixst.clean, s_mixst.words,
             mixmask_keep() ? "kept live through loads" : "seen, restored by loads", s_mixst.game, s_mixst.seq, s_mixst.cpu, s_mixst.off, s_mixst.pages,
-            s_mixst.clock ? 100.0 * (double)s_mixst.own / (double)s_mixst.clock : 0.0);
+            s_mixst.clock ? 100.0 * (double)s_mixst.own / (double)s_mixst.clock : 0.0, s_mixst.ms / s_mixst.watched);
     memset(&s_mixst, 0, sizeof(s_mixst));
     s_mix_found = 0;
 }
 
+/* Build 121: the watch is for diagnosis only. It copies every page the fight changes at each tick's start and compares
+ * them at its end, twice: about 10 MB of memory traffic 100 times a second on the one CPU the game's threads share, with
+ * the mixer ahead of the game's thread. Since build 55 nothing follows from what it finds, and a PC with slower memory pays
+ * most for it (1.2 ms a tick where a save's copy takes 1.5 ms).
+ * On with RECOMP_ROLLBACK_MIXWATCH=1, or where its result is used: RECOMP_ROLLBACK_MIXMASK=keep, _WRITERS, _SOAK_DIFF. */
+static int mixer_watch_on(void)
+{
+    static int on = -1;
+    if (on < 0) {
+        const char *v = getenv("RECOMP_ROLLBACK_MIXWATCH");
+        on = v && *v ? *v != '0' : mixmask_keep() || getenv("RECOMP_ROLLBACK_WRITERS") || rollback_soak_diff_on();
+        if (on) fprintf(stderr, "[ROLLBACK] the mixer's ticks are watched (diagnosis: it takes time from the game)\n");
+    }
+    return on;
+}
 static void mixer_begin(void)
 {
     unsigned i, n = s_nchange;
+    ULONG64 t0;
     s_mix_n = 0;
-    if (!s_ready || !n || !s_game_thread) return;
+    if (!s_ready || !n || !s_game_thread || !mixer_watch_on()) return;
+    t0 = copy_clock();
     if (s_mix_cap < (size_t)n * PAGE) {
         size_t cap = ((size_t)n + 512) * PAGE;
         uint8_t *m = (uint8_t *)realloc(s_mix, cap);
@@ -2690,6 +2740,7 @@ static void mixer_begin(void)
     for (i = 0; i < n; i++)
         memcpy(s_mix + (size_t)i * PAGE, XBOX_PTR(HEAP_LO + s_change[i] * PAGE), PAGE);
     s_mix_n = n;
+    s_mixst.ms += copy_done(t0);
     if (s_writers_on < 0) s_writers_on = getenv("RECOMP_ROLLBACK_WRITERS") && s_live ? 1 : 0;
     s_mixer_tid = GetCurrentThreadId();
     if (s_writers_on == 1) {
@@ -2745,7 +2796,16 @@ static void writer_seen(uint32_t addr, DWORD tid)
     InterlockedExchange(&lock, 0);
 }
 
+static void mixer_compare(void);
 static void mixer_end(void)
+{
+    ULONG64 t0 = copy_clock();
+    unsigned n = s_mixst.watched;
+    mixer_compare();
+    if (s_mixst.watched != n) s_mixst.ms += copy_done(t0);
+}
+
+static void mixer_compare(void)
 {
     unsigned i;
     ULONG64 clock = __rdtsc() - s_mix_tsc, own = mixer_own_cycles() - s_mix_own;

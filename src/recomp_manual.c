@@ -1758,7 +1758,7 @@ extern uint64_t xbox_ReadTimeStampCounter(void);
 /* The step gate, thiscall on the frame queue: +0x1A5C counts this frame's
  * steps and is 0 on the frame's first check (the gate zeroes it when it says
  * stop), so a 0 there is the moment this frame starts taking steps. */
-void sub_000D75E0_enter(void)
+static void step_gate_check(void)
 {
     LONG64 now, prev, d, f;
     unsigned steps;
@@ -1799,12 +1799,38 @@ void sub_000D75E0_enter(void)
         s_fc_shift = 0;
     }
 }
+/* Build 121: in a fight a frame runs the steps that were queued (+0x17CC) at its first check and no more. The gate asks
+ * again behind every step, and where a step ends about when the next tick comes, on slower PCs and more often with
+ * rollback, that tick's step was run in the same frame one time and in the next one the other: the picture stood still and
+ * jumped in turns (95% of the gaps between two steps under 25 to 31 ms in players' fights, 18 on a fast PC). Left for the
+ * next frame it is run a few ms later, when that frame's picture can show it; the controllers are read by the step, not
+ * by the tick. A real backlog is queued at the first check and is caught up on as before. */
+extern void sub_000D75E0_gen(void);
+void sub_000D75E0(void)
+{
+    static uint32_t due, taken;
+    uint32_t queue = g_ecx;
+    int first = MEM32(queue + 0x1A5C) == 0;
+    step_gate_check();
+    if (first) {
+        due = MEM32(queue + 0x17CC);
+        taken = 0;
+    } else if (taken >= due && frame_start_one_batch()) {
+        MEM32(queue + 0x1A5C) = 0;                  /* as the gate leaves it when it says stop */
+        g_eax &= 0xFFFFFF00u;
+        g_esp += 4;
+        return;
+    }
+    sub_000D75E0_gen();
+    if (g_eax & 0xFFu) taken++;
+}
+
 /* The shift for a frame-clock tick due at `target`, or 0. Also writes it into
  * the title's stored delay so its next lateness correction keeps it. */
 static LONG64 fc_steer(uint64_t target, uint64_t now)
 {
     uint32_t clock = MEM32(FRAME_CLOCK_OBJ);
-    LONG64 check = s_fc_check, frame = s_fc_frame, period, phase, err, shift;
+    LONG64 check = s_fc_check, frame = s_fc_frame, period, phase, err, shift, most;
     uint64_t stored;
     if (!clock || !check || frame <= 0)
         return 0;
@@ -1817,8 +1843,11 @@ static LONG64 fc_steer(uint64_t target, uint64_t now)
     if (phase < 0) phase += frame;
     err = phase - frame / 2;                         /* -frame/2 .. +frame/2: 0 is mid-frame */
     shift = -err / 8;
-    if (shift > period / 100) shift = period / 100;
-    if (shift < -period / 100) shift = -period / 100;
+    /* Build 121: nearer to a first check than to the middle, up to 6% (1 ms a tick). The frame's start moves by 5 ms at
+     * once when a PC runs short of time (frame_start.c), and at 1% the tick sat beside the check for half a second. */
+    most = err > frame / 4 || err < -frame / 4 ? period / 16 : period / 100;
+    if (shift > most) shift = most;
+    if (shift < -most) shift = -most;
     if (!shift)
         return 0;
     stored = ((uint64_t)MEM32(clock + 0x1A94) << 32) | MEM32(clock + 0x1A90);

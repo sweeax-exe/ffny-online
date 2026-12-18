@@ -51,17 +51,36 @@
  * it once more) and those with two or more (the motion jumps). Each check behind the frame's first one follows an
  * update. Counted whatever the setting says. */
 frame_counts g_frame_counts;
-static unsigned s_updates;
+static unsigned s_updates, s_before;    /* in this frame so far, and in the one before */
+static int64_t s_first_step;            /* ns: how long the latest frame took for its first step */
 static void count_frame(void)
 {
     static int begun;
     if (begun) {
         g_frame_counts.all++;
+        if (s_updates) g_frame_counts.stepped++, g_frame_counts.step_us += (unsigned long long)s_first_step / 1000u;
         if (!s_updates) g_frame_counts.still++;
         else if (s_updates > 1) g_frame_counts.jump++;
     }
     begun = 1;
+    s_before = s_updates;
     s_updates = 0;
+}
+
+extern uint64_t xbox_HostNowNs(void);
+static uint64_t s_frame_began;          /* the game's thread's: the frame's first check */
+static void step_timed(void)            /* behind the frame's first step */
+{
+    if (!s_frame_began) return;
+    s_first_step = (int64_t)(xbox_HostNowNs() - s_frame_began);
+    s_frame_began = 0;
+}
+
+int frame_start_one_batch(void)
+{
+    static int batch = -1;
+    if (batch < 0) batch = !(getenv("RECOMP_FRAME_START_BATCH") && *getenv("RECOMP_FRAME_START_BATCH") == '0');
+    return batch && MEM32(0x003B8F30u) == 1u;       /* the match's phase: 1 fighting */
 }
 
 int frame_start_short(int64_t spare, int drawn, int display_paced, int64_t step_ns, int64_t past)
@@ -114,7 +133,6 @@ void frame_start_next(frame_start_rule *r, int short_of_time, int64_t waited, in
 
 #if defined(_WIN32)
 extern int recomp_settings_get(const char *section, const char *key, int fallback);
-extern uint64_t xbox_HostNowNs(void);
 extern void xbox_InputTraceEmit(const char *, int, const void *, unsigned, uint64_t, uint64_t);
 
 int low_latency_on(void)
@@ -203,14 +221,20 @@ static int64_t hold(int64_t most, int *shown)
     return (int64_t)(now - t0);
 }
 
-void frame_start_gate(void)
+static int trace_on(void)               /* RECOMP_FRAME_START_TRACE=1: a line per frame of a fight */
+{
+    static int t = -1;
+    if (t < 0) t = getenv("RECOMP_FRAME_START_TRACE") != NULL;
+    return t;
+}
+
+static void gate(void)
 {
     static frame_start_rule rule;
     static unsigned frames, shorts, outs;
     static int64_t spent;
-    int64_t waited = 0, last, spare;
+    int64_t waited = 0, last, spare, was;
     int shown = 0, tight, paced;
-    count_frame();
     if (!on()) return;
     if (MEM32(0x003B8F30u) != 1u) {     /* the match's phase: 1 fighting */
         rule.hold = rule.past = 0;
@@ -230,7 +254,13 @@ void frame_start_gate(void)
     if (tight) shorts++;
     outs += shown != 0;
     spent += waited;
+    was = rule.hold + rule.past;
     frame_start_next(&rule, tight, waited, shown, paced ? spare : -1);
+    if (was - (rule.hold + rule.past) > HOLD_STEP) g_frame_counts.cut++;
+    if (trace_on())
+        fprintf(stderr, "[FSTRACE] %.3f updates %u step %.2f first %.2f held %.2f of %.2f past %.2f shown %d spare %.2f drawn %d tight %d "
+                "rest %u\n", (double)s_started / 1e6, s_before, (double)s_step_before / 1e6, (double)s_first_step / 1e6, (double)waited / 1e6, (double)rule.hold / 1e6,
+                (double)rule.past / 1e6, shown, (double)spare / 1e6, (int)(last >> 1 & 1), tight, rule.rest);
     if (++frames == 3600) {
         fprintf(stderr, "[FRAME-START] %u frames: held %.1f ms on average, %u until the picture was out "
                         "(and %.1f ms more now), too long %u times\n",
@@ -240,9 +270,17 @@ void frame_start_gate(void)
     }
 }
 
+void frame_start_gate(void)
+{
+    count_frame();
+    gate();
+    s_frame_began = xbox_HostNowNs();
+}
+
 void frame_start_stepped(void)
 {
     s_updates++;
+    step_timed();
     if (s_on > 0 && s_started) s_step = (int64_t)(xbox_HostNowNs() - s_started);
 }
 
@@ -256,7 +294,7 @@ void frame_start_presented(uint64_t spare_ns, int drawn, int display_paced)
 #else
 int low_latency_on(void) { return 0; }
 void frame_start_swap(uint32_t fence) { (void)fence; }
-void frame_start_gate(void) { count_frame(); }
-void frame_start_stepped(void) { s_updates++; }
+void frame_start_gate(void) { count_frame(); s_frame_began = xbox_HostNowNs(); }
+void frame_start_stepped(void) { s_updates++; step_timed(); }
 void frame_start_presented(uint64_t spare_ns, int drawn, int display_paced) { (void)spare_ns; (void)drawn; (void)display_paced; }
 #endif
