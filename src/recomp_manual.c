@@ -1804,8 +1804,14 @@ static void step_gate_check(void)
  * rollback, that tick's step was run in the same frame one time and in the next one the other: the picture stood still and
  * jumped in turns (95% of the gaps between two steps under 25 to 31 ms in players' fights, 18 on a fast PC). Left for the
  * next frame it is run a few ms later, when that frame's picture can show it; the controllers are read by the step, not
- * by the tick. A real backlog is queued at the first check and is caught up on as before. */
+ * by the tick. A real backlog is queued at the first check and is caught up on as before.
+ *
+ * Not while the other player's entry for that step is still on its way, online: the PC that runs ahead waits for it
+ * inside the step, ticks pile up meanwhile, and every next frame would run two steps and wait for both (42 pictures a
+ * second, half the steps waiting). Being ahead, it owes no step: it lets a tick go by, as with rollback (below). */
 extern void sub_000D75E0_gen(void);
+extern int netplay_step_would_wait(void);           /* src/hooks/netplay.c */
+void defjam_frame_clock_give_back(void);
 void sub_000D75E0(void)
 {
     static uint32_t due, taken;
@@ -1815,7 +1821,8 @@ void sub_000D75E0(void)
     if (first) {
         due = MEM32(queue + 0x17CC);
         taken = 0;
-    } else if (taken >= due && frame_start_one_batch()) {
+    } else if (frame_start_one_batch() && (taken >= due || netplay_step_would_wait())) {
+        if (taken < due) defjam_frame_clock_give_back();
         MEM32(queue + 0x1A5C) = 0;                  /* as the gate leaves it when it says stop */
         g_eax &= 0xFFFFFF00u;
         g_esp += 4;

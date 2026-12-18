@@ -28,6 +28,9 @@ static double gate_ms(void)
 /* The title's step gate (src/recomp_manual.c): a queue of ticks, popped one a step, up to four a frame. */
 static uint32_t g_ecx,g_eax,g_esp;
 static int tick_in_step;                /* a tick that comes while the step runs */
+static int entry_late,given;            /* the other player's entry for the next step is still on its way */
+int netplay_step_would_wait(void) { return entry_late; }
+void defjam_frame_clock_give_back(void) { given++; }
 static void step_gate_check(void) {}
 void sub_000D75E0_gen(void)
 {
@@ -112,6 +115,8 @@ int main(void)
     CHECK(a_frame(0)==1 && a_frame(0)==0);
     tick_in_step=1;CHECK(a_frame(3)==3 && a_frame(0)==1);           /* a backlog is caught up on */
     CHECK(a_frame(6)==4 && a_frame(0)==1);                          /* the title drops a fifth */
+    /* Online, ahead of the other player: no second step that would wait, a tick given back instead. */
+    entry_late=1;CHECK(a_frame(2)==1 && given==1 && a_frame(0)==1 && given==1);entry_late=0;CHECK(a_frame(2)==2 && given==1);
     MEM32(0x3B8F30)=2;tick_in_step=1;CHECK(a_frame(1)==2);MEM32(0x3B8F30)=1;    /* outside a fight as the title does it */
     MEM32(FENCE)=100;frame_start_swap(102);
     for(i=0;i<60;i++) frame_start_gate();       /* grows while nothing comes out, and always returns */

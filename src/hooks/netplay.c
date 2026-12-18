@@ -10511,6 +10511,7 @@ void netplay_on_step(void)
 }
 
 static void step_run(void);
+extern void defjam_frame_clock_give_back(void);     /* src/recomp_manual.c */
 
 /* The step, then its pacing (build 78, g_fight_waits): the wait for the others' entries and the gap since the
  * last step, normal fight steps only. */
@@ -10522,6 +10523,12 @@ static void step_body(void)
     if (N.lockstep && !N.resim && !N.watching && N.fighting_seen && MEM32(G_MATCH_PHASE) == 1u) {
         LARGE_INTEGER now;
         QueryPerformanceCounter(&now);
+        if (!N.predicting) {    /* with input delay: ahead of the others, this PC lets a tick go by (waitsync_step) */
+            static WaitSync ws;
+            static uint32_t ws_match;
+            if (ws_match != N.match) { ws_match = N.match; memset(&ws, 0, sizeof(ws)); }
+            if (waitsync_step(&ws, g_wait_q0.QuadPart ? qpc_ms(g_wait_q0, now) : 0.0)) defjam_frame_clock_give_back();
+        }
         if (g_wait_q0.QuadPart) {
             double w = qpc_ms(g_wait_q0, now);
             if (w >= 1.0) g_fight_waits.waited++;
@@ -11407,6 +11414,22 @@ static int fight_online(void)
 }
 
 int netplay_countdown_active(void) { return start_countdown_active(fight_online()); }
+
+/* Build 121: whether the next fight step would stand still for another player's entry (netplay_on_step's wait, the same
+ * entries). Asked before a frame runs a second step (sub_000D75E0, src/recomp_manual.c). */
+int netplay_step_would_wait(void)
+{
+    uint32_t s = N.step + 1, need;
+    int i, wait = 0;
+    if (!N.lockstep || N.watching || N.resim || !N.fighting_seen || MEM32(G_MATCH_PHASE) != 1u) return 0;
+    need = N.predicting ? (s > RB_AHEAD ? s - RB_AHEAD : 0) : s;
+    if (need <= (uint32_t)N.delay) return 0;
+    EnterCriticalSection(&g_cs);
+    for (i = 0; i < N.players && i < MAXP; i++)
+        if (i != N.pos && !entry_known(i, need)) wait = 1;
+    LeaveCriticalSection(&g_cs);
+    return wait;
+}
 
 /* Build 117: each switch on its own, an environment variable (tests) over settings.ini's [online] line. */
 static int feel_switch(const char *env, const char *key)

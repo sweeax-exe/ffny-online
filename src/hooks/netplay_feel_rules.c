@@ -109,3 +109,15 @@ int netsync_step(NetSync *y, int have, double ahead)
     }
     return 0;
 }
+
+int waitsync_step(WaitSync *y, double waited_ms)
+{
+    unsigned i, n = 0;
+    y->late = (y->late << 1 | (waited_ms >= WAITSYNC_MS)) & ((1u << WAITSYNC_OF) - 1);
+    if (y->gap) { y->gap--; return 0; }
+    for (i = 0; i < WAITSYNC_OF; i++) n += y->late >> i & 1;
+    if (n < WAITSYNC_MANY) return 0;
+    y->late = 0;
+    y->gap = WAITSYNC_GAP;
+    return 1;
+}

@@ -65,6 +65,16 @@ void netsync_reset(NetSync *y);
  * Returns 1 when this PC should let one tick of its 60 Hz clock go by now. */
 int netsync_step(NetSync *y, int have, double ahead);
 
+/* Build 121, with input delay: the PC that runs ahead finds out by waiting, step after step, for an entry that is still
+ * on its way. Once per fight step, with the time it waited: 1 when half of the last eight steps waited (one late packet is
+ * not that), and this PC should let a tick go by, after which the entries are there in time. */
+#define WAITSYNC_MS   2.0
+#define WAITSYNC_OF   8
+#define WAITSYNC_MANY 4
+#define WAITSYNC_GAP  16         /* steps between two of them */
+typedef struct WaitSync { unsigned late, gap; } WaitSync;
+int waitsync_step(WaitSync *y, double waited_ms);
+
 #ifdef __cplusplus
 }
 #endif

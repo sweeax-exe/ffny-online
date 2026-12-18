@@ -67,6 +67,19 @@ int main(int argc, char **argv)
         for (t = 0; t < 1000; t++) n += netsync_step(&s, 0, 9.0);
         printf("unknown|%d\n", n);
     }
+    {   /* input delay: a clock 0.8% fast runs into the others' entries; now and then a late packet; a tick is 16.7 ms */
+        WaitSync w = {0}, lone = {0};
+        double margin = 5.0;
+        int t, given = 0, waited = 0, spikes = 0;
+        for (t = 0; t < 1200; t++) {
+            double wait = margin < 0 ? -margin : 0;
+            waited += wait >= 1.0;
+            margin -= 0.133;     /* the next step comes with the clock, not with the wait */
+            if (waitsync_step(&w, wait)) { given++; margin += 16.667; }
+            spikes += waitsync_step(&lone, t % 5 == 0 ? 12.0 : 0.0);
+        }
+        printf("waitsync|%d|%d|%d\n", given, waited, spikes);
+    }
     printf("ahead|%.2f|%.2f\n", netfeel_ahead(110, 100, 104, 102), netfeel_ahead(3, 0xFFFFFFFFu, 5, 5));
     return 0;
 }
@@ -184,3 +197,11 @@ def test_sync(result):
     assert all(s[r][3] >= 20 for r in (2, 3, 4))                     # nor quicker than that without a far lead
     assert [r for r in rows if r[0] == 'unknown'] == [['unknown', '0']]
     assert [r for r in rows if r[0] == 'ahead'] == [['ahead', '4.00', '2.00']]
+
+
+def test_input_delay_ahead_gives_ticks_back(result):
+    row = next(r for r in result[1] if r[0] == 'waitsync')
+    given, waited, spikes = map(int, row[1:])
+    assert 7 <= given <= 12             # 1200 steps x 0.133 ms = 9.6 ticks
+    assert waited <= 15 * given         # waits only until it has noticed, not all the way
+    assert spikes == 0                  # every fifth step late is the connection, not this PC ahead
