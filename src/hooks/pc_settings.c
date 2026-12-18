@@ -204,6 +204,9 @@ static RecompSetting g_display_settings[] = {
     { "online", "rollback_server", RECOMP_SETTING_BOOL, 0, 0, 0, NULL, NULL, RECOMP_SETTING_RESTART,
       "Kept by the game: whether the online server allowed rollback the last time this PC was connected. The "
       "rollback setting takes effect only when it did (its sound memory is set up at start)." },
+    { "online", "rollback_known", RECOMP_SETTING_BOOL, 0, 0, 0, NULL, NULL, RECOMP_SETTING_RESTART,
+      "Kept by the game: whether an online server has told this PC about rollback yet. Until then rollback is ready "
+      "from the first online fight." },
     { "online", "rollback_modes", RECOMP_SETTING_INT, 0, 0, 255, NULL, NULL, RECOMP_SETTING_RESTART,
       "Kept by the game: the online modes in which the server made rollback mandatory the last time this PC was "
       "connected (0: none). While it is not 0, rollback's sound memory is set up at start whatever the rollback "

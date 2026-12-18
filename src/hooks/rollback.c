@@ -310,9 +310,16 @@ static int s_off_for_server;    /* the setting was on at start, but the server's
  * ([online] rollback_modes, kept by rollback_server_modes) and allowed it: the audio arena is set up
  * at start whatever the player's setting says, so the mandatory modes can roll back. The setting then
  * decides only in modes the server leaves to it. RECOMP_ROLLBACK=server (tests): the arena as if the
- * server had made rollback mandatory, but no opt-in of the player's own. */
+ * server had made rollback mandatory, but no opt-in of the player's own.
+ * Build 120: a PC no relay has answered yet ([online] rollback_known 0: a fresh install, or one that only played
+ * offline) counts as told yes. The arena is set up at start only, so its whole first online session, and every
+ * opponent in it, played in lockstep until a restart. A relay that says no still wins in the match
+ * (netplay.c, relay_allows_rb) and from the next start on. */
+static int server_unknown(void) { return !recomp_settings_get("online", "rollback_known", 0); }
+
 static int server_mandates(void)
 {
+    if (server_unknown()) return 1;
     return recomp_settings_get("online", "rollback_server", 0) != 0 && recomp_settings_get("online", "rollback_modes", 0) != 0;
 }
 
@@ -331,15 +338,16 @@ int rollback_enabled(void)
         on = v ? !strcmp(v, "on") || !strcmp(v, "server") : recomp_settings_get("online", "rollback", 0) != 0;
         if (!v && !on && server_mandates()) {
             on = 1;
-            fprintf(stderr, "[ROLLBACK] the server made rollback mandatory the last time this PC was online: on for "
-                    "this session (audio arena)\n");
+            fprintf(stderr, "[ROLLBACK] %s: on for this session (audio arena)\n",
+                    server_unknown() ? "no server has answered this PC yet"
+                                     : "the server made rollback mandatory the last time this PC was online");
         }
         /* The beta setting alone started the audio arena in every game, lockstep matches included, while the
          * servers' switch was off: 5.5 to 10 MB more of the 64 MB contiguous window (B2 of
          * rollback-plan-2026-11.md, step 2). Now it also needs the server's yes from the last time this PC
          * was online ([online] rollback_server, kept by rollback_server_allows); [online]
          * rollback_follows_server = 0 goes back to the setting alone. RECOMP_ROLLBACK decides for tests. */
-        if (!v && on && recomp_settings_get("online", "rollback_follows_server", 1) &&
+        if (!v && on && !server_unknown() && recomp_settings_get("online", "rollback_follows_server", 1) &&
             !recomp_settings_get("online", "rollback_server", 0)) {
             on = 0;
             s_off_for_server = 1;
@@ -366,8 +374,13 @@ void rollback_server_allows(int allowed)
  * which the server makes rollback mandatory (0: none), kept for the next start (rollback_enabled). */
 void rollback_server_modes(unsigned modes)
 {
-    int v = (int)(modes & 0xFFu);
-    if (recomp_settings_get("online", "rollback_modes", 0) == v) return;
+    int v = (int)(modes & 0xFFu), first = server_unknown();
+    /* build 120: the answer is complete (rollback_server_allows ran just before); saved below with the modes */
+    if (first) recomp_settings_set("online", "rollback_known", 1);
+    if (recomp_settings_get("online", "rollback_modes", 0) == v) {
+        if (first) pc_settings_save();
+        return;
+    }
     if (recomp_settings_set("online", "rollback_modes", v) > 0) {
         pc_settings_save();
         fprintf(stderr, "[ROLLBACK] the server %s (modes %02X): kept for the next start\n",

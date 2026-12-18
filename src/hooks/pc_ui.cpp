@@ -2947,7 +2947,9 @@ static void page_basics()
     discord_status_setting();
     settings_group("online", { "hill_watch", "name_tags", "perfect_banner", "delay_display" });
     // build 52: while the server makes rollback mandatory (its last answer, kept) there is no choice to offer
-    if (recomp_settings_get("online", "rollback_server", 0) && recomp_settings_get("online", "rollback_modes", 0)) {
+    // (build 120: also before the first answer, as rollback.c's server_mandates)
+    if (!recomp_settings_get("online", "rollback_known", 0) ||
+        (recomp_settings_get("online", "rollback_server", 0) && recomp_settings_get("online", "rollback_modes", 0))) {
         rollback_choice_setting();      // build 110: the player's own On / Off
     } else {
         settings_group("online", { "rollback" });

@@ -57,6 +57,18 @@ def test_the_game_reads_and_keeps_the_mask():
     assert 'server_mandates()' in ROLLBACK_C and '"server"' in ROLLBACK_C
 
 
+def test_a_fresh_install_rolls_back_in_its_first_session():
+    # build 120: no relay has answered yet, so the arena is set up as if it had said yes; known only once the
+    # whole answer (allowed, then the modes) is kept, so a crash in between cannot leave a false "no"
+    assert re.search(r'\{ "online", "rollback_known", RECOMP_SETTING_BOOL, 0,', SETTINGS_C)
+    mandates = ROLLBACK_C[ROLLBACK_C.index('static int server_mandates(void)'):]
+    assert mandates.index('if (server_unknown()) return 1;') < mandates.index('"rollback_server"')
+    allows = ROLLBACK_C[ROLLBACK_C.index('void rollback_server_allows('):ROLLBACK_C.index('void rollback_server_modes(')]
+    assert '"rollback_known"' not in allows
+    assert ROLLBACK_C.count('recomp_settings_set("online", "rollback_known", 1)') == 1
+    assert NETPLAY_C.index('rollback_server_allows((N.relay_caps') < NETPLAY_C.index('rollback_server_modes((N.relay_caps')
+
+
 def test_the_hill_and_the_fallback_decide_from_shared_flags():
     # the hill's lockstep is lifted only from every player's P_RTT byte 14 bit 1, never from the local mask
     assert 'N.koth_match && !koth && !every_player_must()' in NETPLAY_C

@@ -317,8 +317,9 @@ def main(argv=None):
     sc.add_argument("--mode", default="1v1", choices=sorted(scenarios.MODES))
     sc.add_argument("--players", type=int, default=2)
     sc.add_argument("--fighters")
-    sc.add_argument("--rollback", default="off", choices=["on", "off", "mandatory"],
-                    help="mandatory: the relay's rollback-everywhere switch (-rollback-modes), the copies without an opt-in")
+    sc.add_argument("--rollback", default="off", choices=["on", "off", "mandatory", "first"],
+                    help="mandatory: the relay's rollback-everywhere switch (-rollback-modes), the copies without an opt-in; "
+                         "first: a fresh install's first online session (new settings file, no RECOMP_ROLLBACK, the live relays' modes)")
     sc.add_argument("--rollback-modes", help="with --rollback mandatory: the relay's mode list (default all), "
                                              "e.g. '1v1 team ffa koth crew ranked'")
     sc.add_argument("--rollback-max-ping", type=int, help="online: the relay's rollback ping limit in ms (-rollback-max-ping; "

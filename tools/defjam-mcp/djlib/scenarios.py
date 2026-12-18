@@ -106,12 +106,17 @@ def _koth_script(matches, per, p2):
 
 
 def _rb_env(rollback):
-    """RECOMP_ROLLBACK for a player copy: on, off, or (mandatory) "server": the audio arena without an opt-in."""
+    """RECOMP_ROLLBACK for a player copy: on, off, or (mandatory) "server": the audio arena without an opt-in.
+    first (build 120): not set at all, as for a player; the settings decide (online() gives every copy a new file)."""
+    if rollback == "first":
+        return None
     return {"on": "on", "mandatory": "server"}.get(rollback, "off")
 
 
 def _rb_relay_extra(rollback, modes=None):
     """The relay's rollback-everywhere switch for tests (-rollback-modes), with --rollback mandatory."""
+    if rollback == "first":     # as the live relays
+        return ["-rollback-modes", modes or "1v1,ranked"]
     return ["-rollback-modes", modes or "all"] if rollback == "mandatory" else []
 
 
@@ -2047,7 +2052,15 @@ def online(matches=3, mode="1v1", players=2, fighters=None, rollback="off", fast
             maint_timer.daemon = True
             maint_timer.start()
             timeout += int(maintenance) + 5
-        s.relay(relay_port, rollback=(rollback != "off"), extra=relay_extra + _rb_relay_extra(rollback, rollback_modes))
+        if rollback == "first":
+            # a player goes online from the menu, long after the sound engine's start; the copies' quick match asks at
+            # once and a relay on this PC answers before it, so the relay comes up later
+            late = threading.Timer(10, lambda: s.closed or s.relay(relay_port, rollback=True, extra=relay_extra
+                                                                   + _rb_relay_extra(rollback, rollback_modes)))
+            late.daemon = True
+            late.start()
+        else:
+            s.relay(relay_port, rollback=(rollback != "off"), extra=relay_extra + _rb_relay_extra(rollback, rollback_modes))
         rot_relay_log = os.path.join(s.dir, "relay%d.err" % (len(s.relays) - 1))
         # DJ_EXTRA_RELAYS (build 91, tests): more local relays of the relay table, "name:port[:lag ms]" separated by
         # spaces (e.g. "sa:27912 dfw:27913:40"): each runs with the first relay's flags and its -relay-name; the
@@ -2092,6 +2105,10 @@ def online(matches=3, mode="1v1", players=2, fighters=None, rollback="off", fast
                                      harness().build_pad_script(["getscreeninfo(intmain/mainmenu=lt@0.5"],
                                                                 online_tail(matches, per, p2)),
             })
+            if rollback == "first":     # a fresh install: a settings file with nothing kept yet
+                env["RECOMP_SETTINGS"] = os.path.join(s.dir, "copy%d-settings.ini" % i)
+                with open(env["RECOMP_SETTINGS"], "w", encoding="utf-8") as f:
+                    f.write("[launcher]\nskip = on\n")     # straight into the game: nobody presses PLAY here
             if ranked:
                 env.update({"RECOMP_NETPLAY": "ranked", "RECOMP_RANKED": "1", "RECOMP_TEST_RANKED_MODES": ranked,
                             "RECOMP_ACCOUNT_SERVER": "127.0.0.1:%d" % (relay_port + 100),
