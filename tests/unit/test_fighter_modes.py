@@ -213,7 +213,7 @@ def test_cpu_fighters_are_agreed():
     agree = body(NETPLAY_C, 'int netplay_lineup_agree(AutoMatch *m)\n{') if 'int netplay_lineup_agree(AutoMatch *m)\n{' in NETPLAY_C \
         else NETPLAY_C.split('netplay_lineup_agree(AutoMatch *m)\n{', 1)[1].split('\n}\n', 1)[0]
     assert 'fmode_cpu_agree(N.cpu_print, N.cpu_wanted, N.cpu_said, N.cpu_heard' in agree and 'N.watching ? -1 : N.pos' in agree
-    assert 'if (N.cpu_wanted && N.cpu_print) { put32(p + 19, N.cpu_print); n = 23; }' in NETPLAY_C
+    assert 'put32(p + 19, N.cpu_wanted ? N.cpu_print : 0);' in NETPLAY_C
     assert 'N.cpu_said[from] = len >= 23 ? get32(p + 19) : 0;' in NETPLAY_C
 
 

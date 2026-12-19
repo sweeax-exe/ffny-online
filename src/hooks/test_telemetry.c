@@ -34,7 +34,6 @@
 #include <stdlib.h>
 #include <string.h>
 #include <math.h>
-#include "guest_call.h"
 #include "recomp/gen/recomp_types.h"
 #include "recorder.h"
 #include "test_observations.h"
@@ -700,19 +699,6 @@ void defjam_test_step(void)
                 if (active(slot)) {
                     float cap = MEMF(record(slot) + F_HEALTH_MAX) * (float)pct / 100.0f;
                     if (MEMF(record(slot) + F_HEALTH) > cap) MEMF(record(slot) + F_HEALTH) = cap;
-                }
-    }
-    {   /* RECOMP_TEST_BLAZIN=<n>: every n-th step of the fight the momentum meter of each fighter without BLAZIN' is
-         * filled through the game's own gain (cheats.c max_blazin, which is off online), the same step on every PC and
-         * again in a re-run; RECOMP_TEST_BOT_STICK's right stick then starts it. Tests only. */
-        extern void sub_001A5190(void);
-        static int every = -1;
-        if (every < 0) every = getenv("RECOMP_TEST_BLAZIN") ? atoi(getenv("RECOMP_TEST_BLAZIN")) : 0;
-        if (every > 0 && s_step >= 420 && s_step % every == 0 && MEM32(G_PHASE) == 1)
-            for (slot = 0; slot < SLOTS; slot++)
-                if (active(slot) && !(MEM8(record(slot) + 0x93Eu) & 3u)) {
-                    uint32_t args[2] = { record(slot), 0x447A0000u /* 1000.0 */ };
-                    guest_call(sub_001A5190, g_ecx, 2, args);
                 }
     }
     ko_step();

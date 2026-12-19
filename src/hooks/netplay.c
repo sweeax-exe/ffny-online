@@ -10552,6 +10552,27 @@ static void commit_local(uint32_t target)
 static void step_body(void);
 static LARGE_INTEGER g_wait_q0;        /* step_body's wait for the others' entries began (0: none this step) */
 
+/* RECOMP_TEST_BLAZIN=<n> (tests): every n-th step of the fight the momentum meter of each fighter without BLAZIN' is
+ * filled through the game's own gain (cheats.c max_blazin, which is off online), the same step on every PC and again in
+ * a re-run; RECOMP_TEST_BOT_STICK's right stick then starts it. */
+extern void sub_001A5190(void);         /* momentum gain (record, amount); cdecl, a float comes back in st(0) */
+static void test_blazin_step(void)
+{
+    static int every = -1;
+    long long step = defjam_test_current_step();
+    uint32_t slot;
+    if (every < 0) every = getenv("RECOMP_TEST_BLAZIN") ? atoi(getenv("RECOMP_TEST_BLAZIN")) : 0;
+    if (every <= 0 || step < 420 || step % every || MEM32(G_MATCH_PHASE) != 1u) return;
+    for (slot = 0; slot < (uint32_t)N.fighters && slot < MAXP; slot++) {
+        uint32_t args[2] = { ACTORS + slot * STRIDE, 0x447A0000u /* 1000.0 */ };
+        uint32_t eax = g_eax, ecx = g_ecx, edx = g_edx;
+        int fp_top = g_fp_top;
+        if (MEM8(args[0] + 0x93Eu) & 3u) continue;
+        guest_call(sub_001A5190, g_ecx, 2, args);
+        g_eax = eax; g_ecx = ecx; g_edx = edx; g_fp_top = fp_top;
+    }
+}
+
 void netplay_on_step(void)
 {
     g_stepped = 1;
@@ -10567,6 +10588,7 @@ extern void defjam_frame_clock_give_back(void);     /* src/recomp_manual.c */
 static void step_body(void)
 {
     g_wait_q0.QuadPart = 0;
+    test_blazin_step();
     step_run();
     defjam_test_window_apply();     /* tests: RECOMP_TEST_WINDOW_STEP's window finish, inside the step */
     if (N.lockstep && !N.resim && !N.watching && N.fighting_seen && MEM32(G_MATCH_PHASE) == 1u) {
