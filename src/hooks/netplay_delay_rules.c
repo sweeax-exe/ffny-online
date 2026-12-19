@@ -13,6 +13,24 @@ void netdelay_top2(const int *pings, int n, int *a, int *b)
     }
 }
 
+int netdelay_usual_ms(const int *samples, int n)
+{
+    int v[NETDELAY_USUAL_N], k = 0, i, j;
+    for (i = 0; samples && i < n && k < NETDELAY_USUAL_N; i++) {
+        int s = samples[i];
+        if (s < 0) continue;
+        for (j = k; j > 0 && v[j - 1] > s; j--) v[j] = v[j - 1];
+        v[j] = s;
+        k++;
+    }
+    return k ? v[(k - 1) / 2] : -1;
+}
+
+int netdelay_rb_limit_ms(int limit, int rolled_back_together)
+{
+    return limit > 0 && rolled_back_together ? limit + NETDELAY_RB_KEEP_MS : limit;
+}
+
 int netdelay_path_ms(int a_ms, int b_ms)
 {
     if (a_ms < 0) a_ms = 0;

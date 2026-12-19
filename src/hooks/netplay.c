@@ -796,6 +796,7 @@ static struct {
     uint32_t ping_nonce;
     int rtt_ms;
     int rtt_recent[5], rtt_next;    /* the last pings, for a jitter margin */
+    int rtt_hist[NETDELAY_USUAL_N], rtt_hist_next;  /* build 122: more of them (-1: none), for this PC's usual ping */
     /* lockstep (step numbers count from 1 at each match start) */
     volatile LONG lockstep;         /* connected and not abandoned */
     uint32_t match, match_count, step;
@@ -911,6 +912,7 @@ static struct {
     int rb_modes_known;
     unsigned rb_modes;
     int rb_max_ping;                    /* the relay's rollback ping limit (CAPS_RB_PING; 0: none set) */
+    int peer_usual[MAXP];               /* each position's usual ping (P_RTT bytes 23-24, build 122; -1: older) */
     int peer_rb_max[MAXP];              /* each position's ping limit for this match (P_RTT bytes 15-16, build 54; 0: older) */
     int rb_frames;                      /* the relay's R0 for the hybrid delay (CAPS_RB_FRAMES; 0: none set) */
     int peer_rb_r0[MAXP];               /* each position's R0 for this match (P_RTT byte 17, build 78; 0: older or the
@@ -3388,8 +3390,8 @@ void netplay_data_print_start(void)
 /* Hub: this PC's ping for the current START, so every PC derives the same input delay. */
 static void send_rtt(void)
 {
-    uint8_t p[23];
-    int rtt, n = 19;
+    uint8_t p[25];
+    int rtt, n = 25;
     if (N.pos < 0 || N.watching) return;    /* a spectator: nothing of the lockstep goes out */
     data_print_ready();     /* again after a reset at game start (netplay_data_print_reset) */
     rtt = N.peer_rtt[N.pos] < 0 ? 0 : N.peer_rtt[N.pos];
@@ -3417,7 +3419,12 @@ static void send_rtt(void)
     p[18] = (uint8_t)N.lineup_mine;
     /* build 115, in a COMMUNITY room with CPU fighters only: the print of this PC's community draw; every player must say
      * the same, or all play the game's own fighters (netplay_lineup_agree) */
-    if (N.cpu_wanted && N.cpu_print) { put32(p + 19, N.cpu_print); n = 23; }
+    put32(p + 19, N.cpu_wanted ? N.cpu_print : 0);      /* 0: none, as from a build that sends 19 bytes */
+    /* builds before 122 send 19 or 23: this PC's usual ping; with it from every player the match's rollback is decided
+     * from these (rb_path_ms) */
+    p[23] = (uint8_t)N.peer_usual[N.pos];
+    p[24] = (uint8_t)(N.peer_usual[N.pos] >> 8);
+    if (N.peer_usual[N.pos] < 0) n = 23;
     send_data(p, n);
     N.last_rtt_sent = GetTickCount64();
 }
@@ -3466,6 +3473,33 @@ static int path_ping_ms(void)
         if (r > a) { b = a; a = r; } else if (r > b) b = r;
     }
     return (a + b) / 2;
+}
+
+/* Build 122: the path the rollback limit is held against: from every player's usual ping (netdelay_usual_ms); when a
+ * player's build sends none, from the pings above, as that PC decides. The delay still comes from the pings above. */
+static int rb_path_ms(void)
+{
+    int a, b, i;
+    for (i = 0; i < N.players && i < MAXP; i++) if (N.peer_usual[i] < 0) return path_ping_ms();
+    netdelay_top2(N.peer_usual, N.players < MAXP ? N.players : MAXP, &a, &b);
+    return netdelay_path_ms(a, b);
+}
+
+/* The people of a match, whatever their order (the room's names at START): for netdelay_rb_limit_ms. Never 0. */
+static uint32_t g_rb_people, g_rb_people_last;     /* this START's; those of the last match that rolled back */
+static uint32_t match_people(const int *slots, int count)
+{
+    uint32_t sum = 0x52423232u;
+    int i, j;
+    for (i = 0; i < count && i < MAXP; i++)
+        for (j = 0; j < N.roomv.player_count; j++)
+            if (N.roomv.players[j].slot == slots[i]) {
+                const char *s = N.roomv.players[j].name;
+                uint32_t h = 2166136261u;
+                while (*s) h = (h ^ (uint8_t)*s++) * 16777619u;
+                sum += mix32(h);
+            }
+    return sum ? sum : 1u;
 }
 
 /* The relay's CAPS answer b (len bytes, the header's 6 first): its rollback ping limit after the mode
@@ -3571,7 +3605,7 @@ static int every_player_rolls_back(void)
     for (i = 0; i < N.players; i++) if (!N.peer_rb[i]) return 0;
     if (match_has_created())
         for (i = 0; i < N.players; i++) if (!N.peer_rb_cp[i]) return 0;
-    if (path_ping_ms() > rb_path_limit(NULL)) return 0;
+    if (rb_path_ms() > rb_path_limit(NULL)) return 0;
     return 1;
 }
 
@@ -3648,6 +3682,7 @@ static void on_data(int from, const uint8_t *p, int len)
             if (len >= 19 && N.peer_lineup[from] != p[18])                  /* build 95: the fighters it lacks */
                 fprintf(stderr, "[BANKS] player %d lacks the fighters of positions mask %02X\n", from + 1, p[18]);
             N.peer_lineup[from] = len >= 19 ? p[18] : 0;
+            N.peer_usual[from] = len >= 25 ? (p[23] | (p[24] << 8)) : -1;   /* build 122: its usual ping */
             N.cpu_said[from] = len >= 23 ? get32(p + 19) : 0;               /* build 115: its community CPU draw */
             N.cpu_heard[from] = 1;
             if (len >= 12 && g_data_print && get32(p + 8) && get32(p + 8) != g_data_print) {
@@ -5040,7 +5075,7 @@ static void on_start_as(const uint8_t *b, int len, int watching)
     N.delay = LOBBY_DELAY;
     N.delay_fixed = 0;
     for (i = 0; i < MAXP; i++) N.peer_rtt[i] = -1, N.peer_rb[i] = N.peer_rb_cp[i] = N.peer_rb_must[i] = 0, N.peer_results[i] = N.peer_on_results[i] = 0;
-    for (i = 0; i < MAXP; i++) N.peer_delay[i] = 0, N.peer_rb_max[i] = 0, N.peer_rb_r0[i] = 0;
+    for (i = 0; i < MAXP; i++) N.peer_delay[i] = 0, N.peer_rb_max[i] = 0, N.peer_rb_r0[i] = 0, N.peer_usual[i] = -1;
     for (i = 0; i < MAXP; i++) N.peer_rb_off[i] = 0;
     for (i = 0; i < MAXP; i++) N.peer_lineup[i] = 0, N.start_template[i] = i < count ? templ[i] : 55;
     N.lineup_mine = lineup;
@@ -5051,7 +5086,9 @@ static void on_start_as(const uint8_t *b, int len, int watching)
     N.cpu_use = -1;
     memset(N.cpu_said, 0, sizeof(N.cpu_said));
     memset(N.cpu_heard, 0, sizeof(N.cpu_heard));
-    if (pos >= 0 && pos < MAXP) N.peer_rb_max[pos] = own_rb_limit();   /* the relay's answer came before START */
+    g_rb_people = match_people(slots, count);
+    if (pos >= 0 && pos < MAXP)     /* the relay's answer came before START */
+        N.peer_rb_max[pos] = netdelay_rb_limit_ms(own_rb_limit(), g_rb_people == g_rb_people_last);
     if (pos >= 0 && pos < MAXP) N.peer_rb_r0[pos] = own_rb_r0();        /* build 78 */
     N.rb_slow_off = 0;              /* the per-match fallback for a slow PC holds until the next START */
     N.rbb_over = 0, N.rbb_start = 0, N.rbb_heavy = 0;
@@ -5085,6 +5122,8 @@ static void on_start_as(const uint8_t *b, int len, int watching)
         int k, worst = N.rtt_ms > 0 ? N.rtt_ms : 0;
         for (k = 0; k < 5; k++) if (N.rtt_recent[k] > worst) worst = N.rtt_recent[k];
         N.peer_rtt[pos] = worst > 2000 ? 2000 : worst;
+        k = netdelay_usual_ms(N.rtt_hist, NETDELAY_USUAL_N);
+        N.peer_usual[pos] = k < 0 || k > 2000 ? N.peer_rtt[pos] : k;
     }
     N.match_count = 0;
     N.match_live = 1;
@@ -5555,6 +5594,8 @@ static void on_packet(const uint8_t *b, int len)
             N.rtt_ms = (int)(GetTickCount64() - N.last_ping);
             N.rtt_recent[N.rtt_next] = N.rtt_ms;
             N.rtt_next = (N.rtt_next + 1) % 5;
+            N.rtt_hist[N.rtt_hist_next] = N.rtt_ms;
+            N.rtt_hist_next = (N.rtt_hist_next + 1) % NETDELAY_USUAL_N;
         }
         break;
     case T_ROOMS:
@@ -6329,6 +6370,7 @@ static int start(const char *server, const char *name, int creating, const char 
     N.peer_name[0] = 0;
     N.rtt_ms = -1;
     memset(N.rtt_recent, 0, sizeof(N.rtt_recent));
+    memset(N.rtt_hist, 0xFF, sizeof(N.rtt_hist));      /* -1: none yet */
     N.local_seq = 0;
     N.players = N.fighters = 2;
     N.pos = 0;
@@ -7931,11 +7973,11 @@ static void rb_off_reasons(void)
     }
     {
         int older, lim = rb_path_limit(&older);
-        if (path_ping_ms() > lim) {
+        if (rb_path_ms() > lim) {
             fprintf(stderr, "[NETPLAY] rollback off for this match: the ping between the players is too high (%d ms, "
-                    "over %d%s); lockstep\n", path_ping_ms(), lim,
+                    "over %d%s); lockstep\n", rb_path_ms(), lim,
                     older ? ", a player's build is older" : N.rb_max_ping > 0 ? ", the relay's limit" : ", the default limit");
-            if (!first[0]) snprintf(first, sizeof(first), "the ping is too high (%d ms)", path_ping_ms());
+            if (!first[0]) snprintf(first, sizeof(first), "the ping is too high (%d ms)", rb_path_ms());
         }
     }
     if (meant && first[0]) {
@@ -7977,6 +8019,7 @@ void netplay_sync_point(void)
         N.delay = agreed_delay();
         N.rb_match = every_player_rolls_back();     /* from the same flags as the delay's discount */
         N.delay_fixed = 1;
+        g_rb_people_last = N.rb_match ? g_rb_people : 0;
         send_rtt();
         fprintf(stderr, "[NETPLAY] input delay %d steps (pings %d/%d/%d/%d ms%s)\n", N.delay,
                 N.peer_rtt[0], N.peer_rtt[1], N.peer_rtt[2], N.peer_rtt[3], known ? "" : ", some missing");
@@ -7985,6 +8028,8 @@ void netplay_sync_point(void)
             fprintf(stderr, "[NETPLAY] rollback on for this match: every player has it on%s (path ping %d ms, limit %d, "
                     "%s)\n", every_player_must() ? " (the server makes it mandatory)" : "", path_ping_ms(),
                     rb_path_limit(NULL), r0 > 0 ? "hybrid delay" : "build-76 delay");
+            fprintf(stderr, "[NETPLAY] rollback decided on the usual path: %d ms (usual pings %d/%d/%d/%d)\n", rb_path_ms(),
+                    N.peer_usual[0], N.peer_usual[1], N.peer_usual[2], N.peer_usual[3]);
             if (r0 > 0) fprintf(stderr, "[NETPLAY] hybrid delay: R0 %d, path %d ms, delay %d steps\n", r0, path_ping_ms(), N.delay);
         } else {
             rb_off_reasons();
@@ -11661,6 +11706,67 @@ void netplay_sound_command(void)
 #define SOUND_WRAP(a) extern void sub_##a(void);     static void snd_##a(void) { if (N.resim) { g_eax = 0; g_esp += 4; return; } sub_##a(); }
 SOUND_HANDLERS(SOUND_WRAP)
 
+/* Build 122: BLAZIN' and the sound (player report, 2026-12-19: "when someone activates blazin it goes silent"). The fight
+ * tells the audio code three things a press starts at once: F1000000 (slot) a fighter goes BLAZIN' (sub_00038620: the
+ * cry, the BLAZIN' mix and music), F1000001 (slot) it is over (sub_00035670: the music comes back), F1000004 (slot, on)
+ * the meter is full or no longer (sub_00035AE0). The other player's press always arrives late with rollback, so the step
+ * it starts in is mostly a re-run, where those handlers do nothing: the start was never heard, and an end that fell in
+ * a re-run left the BLAZIN' mix on. The handlers keep a flag per fighter (0x3403BB active, 0x3403BA ready, 0x64 apart;
+ * never rolled back) and do nothing when it already says so, and the fighter's record has the truth (+0x93E bit 1
+ * active, bit 0 ready; both are written in the function that tells). So after the re-runs, between two updates, a flag
+ * that differs from the record gets the message it missed. Only the sound side is touched: the same code a PC without a
+ * re-run ran in the step itself. RECOMP_ROLLBACK_BLAZIN_SYNC=0 (tests): off. */
+#define SND_BLAZIN_READY  0x003403BAu
+#define SND_BLAZIN_ACTIVE 0x003403BBu
+#define SND_FIGHTER       0x64u
+static unsigned g_blazin_synced;
+static void blazin_sound_tell(void (*handler)(void), uint32_t msg, uint32_t slot, uint32_t on)
+{
+    uint32_t eax = g_eax, ecx = g_ecx, edx = g_edx, ebx = g_ebx, esi = g_esi, edi = g_edi, ebp = g_ebp, esp = g_esp;
+    uint32_t args[2], at = (g_esp - 0x20u) & ~3u, keep[2];
+    double fp[8];
+    int fp_top = g_fp_top;
+    uint16_t fp_cw = g_fp_control_word;
+    memcpy(fp, g_fp_stack, sizeof(fp));
+    keep[0] = MEM32(at); keep[1] = MEM32(at + 4u);
+    MEM32(at) = slot;                   /* the message's record: the slot, then the flag byte */
+    MEM32(at + 4u) = on;
+    args[0] = msg;
+    args[1] = at;
+    g_esp = at;                         /* guest_call goes below it */
+    guest_call(handler, 0, 2, args);
+    MEM32(at) = keep[0]; MEM32(at + 4u) = keep[1];
+    g_eax = eax; g_ecx = ecx; g_edx = edx; g_ebx = ebx; g_esi = esi; g_edi = edi; g_ebp = ebp; g_esp = esp;
+    memcpy(g_fp_stack, fp, sizeof(fp));
+    g_fp_top = fp_top;
+    g_fp_control_word = fp_cw;
+}
+
+static void blazin_sound_sync(void)
+{
+    static int on = -1;
+    uint32_t slot;
+    if (on < 0) on = !(getenv("RECOMP_ROLLBACK_BLAZIN_SYNC") && *getenv("RECOMP_ROLLBACK_BLAZIN_SYNC") == '0');
+    if (MEM32(G_MATCH_PHASE) != 1u) return;
+    for (slot = 0; slot < (uint32_t)N.fighters && slot < MAXP; slot++) {
+        uint8_t state = MEM8(ACTORS + slot * STRIDE + 0x93Eu);
+        uint32_t f = slot * SND_FIGHTER;
+        int active = (state & 2u) != 0, ready = (state & 3u) != 0;
+        if ((MEM8(SND_BLAZIN_ACTIVE + f) != 0) != active) {
+            if (g_blazin_synced++ < 40)
+                fprintf(stderr, "[ROLLBACK] step %u: fighter %u's BLAZIN' %s was in a re-run: the sound is told now%s\n", N.step,
+                        slot, active ? "start" : "end", on ? "" : " (off: not told)");
+            if (on) blazin_sound_tell(active ? sub_00038620 : sub_00035670, active ? 0xF1000000u : 0xF1000001u, slot, 0);
+        }
+        if ((MEM8(SND_BLAZIN_READY + f) != 0) != ready) {
+            if (g_blazin_synced++ < 40)
+                fprintf(stderr, "[ROLLBACK] step %u: fighter %u's BLAZIN' meter %s was in a re-run: the sound is told now%s\n",
+                        N.step, slot, ready ? "full" : "gone", on ? "" : " (off: not told)");
+            if (on) blazin_sound_tell(sub_00035AE0, 0xF1000004u, slot, (uint32_t)ready);
+        }
+    }
+}
+
 /* Once per process, at the first rollback fight: every message-bus handler in the audio code
  * (0x30000..0x3E200) that is not silenced in re-runs (rollback-step-structure.md 2.1: entries at
  * [0x39E84C], [0x39E844] of them, [0x39E850] apart; +4 the message, +8 the handler count, +0xC on the
@@ -12983,6 +13089,7 @@ void netplay_on_update(void)
         }
     }
     send_hashes(N.final_step + 1 < N.step ? N.final_step + 1 : N.step);
+    blazin_sound_sync();
     snap_save();
     N.updates++;
     if (N.updates % 1800 == 0 && N.rb_count) {

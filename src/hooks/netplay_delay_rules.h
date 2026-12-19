@@ -32,6 +32,19 @@ int netdelay_steps_r0(int a_ms, int b_ms, int rollback, int multi_margin, int r0
 /* The slowest path between two players: half of each of the two highest pings (negative: 0). */
 int netdelay_path_ms(int a_ms, int b_ms);
 
+/* Build 122: whether a match rolls back is decided from each player's usual ping, the median of the last
+ * NETDELAY_USUAL_N one-second pings, not from the worst of the last few: one late answer at START put two players at
+ * 86-94 ms over the 100 ms limit, and the whole set of rematches then played with 9 steps of delay. Samples below 0
+ * are none; -1 when there is no sample. */
+#define NETDELAY_USUAL_N 15
+int netdelay_usual_ms(const int *samples, int n);
+
+/* Build 122: the rollback ping limit a player sends for a match: people who rolled back together last time stay with
+ * rollback up to this much over the limit, so a pair right at it does not change from match to match. Every PC takes the
+ * lowest limit of the players', so it counts only when all of them say so. */
+#define NETDELAY_RB_KEEP_MS 15
+int netdelay_rb_limit_ms(int limit, int rolled_back_together);
+
 /* The two highest of `n` pings (negative ones count as 0) into *a >= *b. */
 void netdelay_top2(const int *pings, int n, int *a, int *b);
 

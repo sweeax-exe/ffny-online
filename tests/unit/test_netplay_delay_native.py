@@ -48,6 +48,14 @@ int main(void)
         printf("top2|%d|%d\n", x, y);
     }
     printf("path|%d\n", netdelay_path_ms(150, 131));
+    {   /* build 122 */
+        int hiccup[15] = { 93, 94, 92, 118, 93, 93, 95, 92, 93, 94, 93, 92, 93, 93, 94 };
+        int few[15] = { 90, -1, -1, 101, 92, -1, -1, -1, -1, -1, -1, -1, -1, -1, -1 };
+        int none[3] = { -1, -1, -1 }, zero[3] = { 0, 0, -1 };
+        printf("usual|%d|%d|%d|%d|%d\n", netdelay_usual_ms(hiccup, 15), netdelay_usual_ms(few, 15),
+               netdelay_usual_ms(none, 3), netdelay_usual_ms(zero, 3), netdelay_usual_ms(0, 15));
+        printf("keep|%d|%d|%d\n", netdelay_rb_limit_ms(100, 0), netdelay_rb_limit_ms(100, 1), netdelay_rb_limit_ms(0, 1));
+    }
     netdelay_line(line, (int)sizeof(line), 1, 3, 40, 0);   printf("line|%s\n", line);
     netdelay_line(line, (int)sizeof(line), 0, 10, 140, 0); printf("line|%s\n", line);
     netdelay_line(line, (int)sizeof(line), 1, 1, 0, 1);    printf("line|%s\n", line);
@@ -154,3 +162,9 @@ def test_hybrid_study_table(rows):
         assert grid[path] == d, path
     assert all(2 <= d <= 10 for d in grid.values())
     assert [grid[p] for p in sorted(grid)] == sorted(grid[p] for p in sorted(grid))     # never less delay for more ping
+
+
+def test_usual_ping_and_keeping_rollback(rows):
+    """Build 122: one late answer does not decide a match; people who rolled back together keep it a little over."""
+    assert by(rows, 'usual') == [['93', '92', '-1', '0', '-1']]
+    assert by(rows, 'keep') == [['100', '115', '0']]
