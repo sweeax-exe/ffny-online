@@ -235,11 +235,25 @@ if ($NoUpload) { return }
 if ($codeSign) { Assert-CodeSigned $setup }   # never upload an unsigned setup while signing is on
 
 $remote = '/opt/defjam-relay/updates'
+# Every server has the whole setup before any of them offers the build: build 121's upload was cut off twice, the
+# scp errors went unseen and the manifest offered a file of 10 of 65 MB for 16 minutes. (The launcher refused it.)
 foreach ($host_ in $Server) {
-scp -o BatchMode=yes $setup "$($host_):/tmp/$setupName"
+    $sent = $false
+    foreach ($try in 1..5) {
+        scp -o BatchMode=yes -o ServerAliveInterval=10 $setup "$($host_):/tmp/$setupName"
+        ssh -o BatchMode=yes $host_ "echo '$hash  /tmp/$setupName' | sha256sum -c --quiet"
+        if ($LASTEXITCODE -eq 0) { $sent = $true; break }
+        "Upload to $host_ incomplete (try $try)"
+    }
+    if (-not $sent) { throw "Upload to $host_ failed; no server offers the build yet" }
+}
+foreach ($host_ in $Server) {
 scp -o BatchMode=yes (Join-Path $out 'latest.json') "$($host_):/tmp/defjam-latest.json"
+if ($LASTEXITCODE) { throw "Manifest upload to $host_ failed" }
 scp -o BatchMode=yes (Join-Path $out 'latest.json.sig') "$($host_):/tmp/defjam-latest.json.sig"
+if ($LASTEXITCODE) { throw "Manifest upload to $host_ failed" }
 ssh -o BatchMode=yes $host_ ("set -e; install -d -m 0755 $remote; " +
+    "echo '$hash  /tmp/$setupName' | sha256sum -c --quiet; " +
     "install -m 0644 /tmp/$setupName $remote/$setupName; " +
     "install -m 0644 /tmp/defjam-latest.json.sig $remote/latest.json.sig.new; " +
     "install -m 0644 /tmp/defjam-latest.json $remote/latest.json.new; " +
