@@ -1594,7 +1594,7 @@ std::map<long long, unsigned long long> g_look_asked;   // guarded by g_mu: when
 std::set<long long> g_look_wanted;                      // guarded by g_mu: waiting for the next batch
 bool g_look_queued = false;                             // guarded by g_mu
 
-int mode_index(const std::string &m) { return m == "open" ? 0 : m == "classic" ? 1 : m == "draft" ? 2 : -1; }
+int mode_index(const std::string &m) { return m == "banned" ? 0 : m == "classic" ? 1 : m == "draft" ? 2 : m == "open" ? 3 /* retired */ : -1; }
 
 Look parse_look(const J &e)
 {

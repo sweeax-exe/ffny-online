@@ -101,7 +101,7 @@ def test_grid_wiring():
     # original fighters only: COMMUNITY is not offered, nor found by the name search
     assert '!(t == FTAB_COMMUNITY && originals)' in fighters and 'offered[grid_tab(list, i)]' in fighters
     origin = screen.split('int grid_kind(', 1)[1].split('\n}\n', 1)[0]      # build 115: the room's kind, else the search's
-    assert 'fmode_of_rules(r.settings.fighter_rules)' in origin and 'search_original(NETPLAY_ORIGINAL_RANKED)' in origin
+    assert 'fmode_of_rules(r.settings.fighter_rules)' in origin and 'if (S.ranked_pick) return FMODE_STANDARD;' in origin     # build 124: ranked is the base roster
     # remembered, never by the gallery; RANDOM draws from the tab's cards (build 96: every version of a character
     # group, test_char_groups_native.py) or the search's
     assert 'recomp_settings_set("online", "fighter_tab", to)' in fighters and '!gallery_on() &&' in fighters

@@ -28,17 +28,20 @@ struct SearchData {
     int counts[NETRANK_MODES] = {};
     int players = 0;
     bool off[NETRANK_MODES] = {};
+    bool has_banned = false;            // the answer named the banned tier
+    std::vector<int> banned;            // its fighters
 };
 
 struct RankedBoardState {
     std::mutex mu;                      // data, search, failed
     BoardData data;                     // the last answer
     SearchData search;
+    std::vector<int> banned;            // the banned tier last heard of (kept when a later poll fails)
     int failed_mode = -1, failed_offset = -1, failed_status = 0;     // the last request that failed
     std::atomic<int> board_busy{0}, search_busy{0};
     unsigned long long board_at = 0, search_at = 0;     // when each was last asked
     // the page
-    int mode = NETRANK_CLASSIC, offset = 0, sel = 0, top = 0;
+    int mode = NETRANK_STANDARD, offset = 0, sel = 0, top = 0;
     Page back = HUB;                    // where B goes
     ListNav nav;                        // build 96: fast scrolling (list_nav.h)
 } RB;
@@ -46,18 +49,14 @@ struct RankedBoardState {
 int mode_by_name(const std::string &s)
 {
     for (int m = 0; m < NETRANK_MODES; m++) {
-        std::string n = netranked_mode_title(m);
-        for (char &c : n) c = (char)tolower((unsigned char)c);
-        if (n == s) return m;
+        if (s == netranked_mode_id(m)) return m;
     }
     return -1;
 }
 
 std::string mode_key(int m)
 {
-    std::string n = netranked_mode_title(m);
-    for (char &c : n) c = (char)tolower((unsigned char)c);
-    return n;
+    return netranked_mode_id(m);
 }
 
 // The board's text form (accounts RankedBoardText): "key=value" lines, entry= and prov= rows of
@@ -118,9 +117,18 @@ bool parse_searching(const char *text, SearchData &s)
         int m = mode_by_name(k);
         if (m >= 0) { s.counts[m] = std::max(0, atoi(v.c_str())); seen++; }
         else if (k == "players") s.players = std::max(0, atoi(v.c_str()));
+        else if (k == "banned_fighters") {      // build 124: the Banned Tier's list
+            s.has_banned = true;
+            for (const char *p = v.c_str(); *p;) {
+                int id = atoi(p);
+                if (id > 0 || *p == '0') s.banned.push_back(id);
+                while (*p && *p != ',') p++;
+                if (*p) p++;
+            }
+        }
         else if (k == "off" && mode_by_name(v) >= 0) s.off[mode_by_name(v)] = true;
     }
-    s.valid = seen == NETRANK_MODES;
+    s.valid = seen >= NETRANK_SHOWN;
     return s.valid;
 }
 
@@ -155,6 +163,13 @@ void board_fetch(int mode, int offset)
     }).detach();
 }
 
+// Whether the Banned Tier leaves a fighter out (false while the list is not known: the relay refuses it then).
+bool banned_tier_has(int fighter)
+{
+    std::lock_guard<std::mutex> lock(RB.mu);
+    return std::find(RB.banned.begin(), RB.banned.end(), fighter) != RB.banned.end();
+}
+
 // The searching counts: asked again every 4 s while a page that shows them is up (15 s after a failure:
 // an older service, or ranked off, answers 404).
 void searching_poll()
@@ -178,11 +193,12 @@ void searching_poll()
             std::lock_guard<std::mutex> lock(RB.mu);
             before = RB.search;
             RB.search = ok ? s : SearchData();
+            if (ok && s.has_banned) RB.banned = s.banned;
         }
         bool changed = ok != before.valid || (ok && memcmp(s.counts, before.counts, sizeof(s.counts)));
         if (changed) {
-            if (ok) fprintf(stderr, "[ONLINE] ranked searching: open %d, classic %d, draft %d (%d players)\n",
-                            s.counts[NETRANK_OPEN], s.counts[NETRANK_CLASSIC], s.counts[NETRANK_DRAFT], s.players);
+            if (ok) fprintf(stderr, "[ONLINE] ranked searching: standard %d, banned tier %d (%d players), %d fighters banned\n",
+                            s.counts[NETRANK_STANDARD], s.counts[NETRANK_BANNED], s.players, (int)s.banned.size());
             else fprintf(stderr, "[ONLINE] ranked searching: no count (HTTP %d)\n", status);
         }
         RB.search_busy = 0;
@@ -236,7 +252,7 @@ void open_ranked_board(int mode, Page back)
 
 void draw_ranked_board(ImDrawList *dl, const Frame &f, const Pad &pad)
 {
-    static const int order[NETRANK_MODES] = { NETRANK_OPEN, NETRANK_CLASSIC, NETRANK_DRAFT };
+    const int *order = netranked_shown;
     searching_poll();
     BoardData d;
     SearchData s;
@@ -254,14 +270,14 @@ void draw_ranked_board(ImDrawList *dl, const Frame &f, const Pad &pad)
     bool failed = !shown && failed_mode == RB.mode && failed_offset == RB.offset;
     // the mode: Y or left/right, as MY STATS' tabs; a click on a tab
     int at = 0;
-    for (int i = 0; i < NETRANK_MODES; i++) if (order[i] == RB.mode) at = i;
+    for (int i = 0; i < NETRANK_SHOWN; i++) if (order[i] == RB.mode) at = i;
     int want = at;
-    if (pad.y || pad.right) want = (at + 1) % NETRANK_MODES;
-    if (pad.left) want = (at + NETRANK_MODES - 1) % NETRANK_MODES;
+    if (pad.y || pad.right) want = (at + 1) % NETRANK_SHOWN;
+    if (pad.left) want = (at + NETRANK_SHOWN - 1) % NETRANK_SHOWN;
     page_title(dl, f, "RANKED BOARD");
     {
         float tx = 262;
-        for (int i = 0; i < NETRANK_MODES; i++) {
+        for (int i = 0; i < NETRANK_SHOWN; i++) {
             const char *t = netranked_mode_title(order[i]);
             float w = text_width(f, g_title, 12, t) + 16;
             if (mouse_click(f, tx, 54, w, 18)) want = i;
@@ -460,31 +476,33 @@ void ranked_board_test_step()
     else if (what == "queue" && mode_by_name(arg) >= 0) {     // as a player does: the mode, A, a stock fighter
         R.primary = mode_by_name(arg);
         R.also = false;
-        ranked_search(55);
+        ranked_search(0);
         S.page = RANKED;
     }
 }
 
-// The gallery's pages: ranked-board (Classic, the top of the ladder), ranked-board-settling (scrolled
-// to STILL SETTLING), ranked-board-draft (nobody yet), ranked-hub (RANKED MATCH with its count).
+// The gallery's pages: ranked-board (Standard, the top of the ladder), ranked-board-settling (scrolled
+// to STILL SETTLING), ranked-board-banned (nobody yet), ranked-hub (RANKED MATCH with its count).
 bool ranked_board_gallery(const std::string &p)
 {
     SearchData s;
     s.valid = true;
-    s.counts[NETRANK_OPEN] = 3; s.counts[NETRANK_CLASSIC] = 7; s.counts[NETRANK_DRAFT] = 0;
+    s.counts[NETRANK_BANNED] = 3; s.counts[NETRANK_STANDARD] = 7; s.counts[NETRANK_DRAFT] = 0;
     s.players = 9;
+    s.banned = { 58, 40, 55, 32, 22, 57, 80, 23, 35, 69, 20, 36, 75, 28, 7, 43, 30, 8, 60 };     // as on the servers
     {
         std::lock_guard<std::mutex> lock(RB.mu);
         RB.search = s;
+        RB.banned = s.banned;
     }
     if (p == "ranked-hub") { S.page = HUB; S.hub_sel = HUB_RANKED; return true; }
     if (p.compare(0, 12, "ranked-board") != 0) return false;
     BoardData d;
     d.valid = true;
-    d.mode = p == "ranked-board-draft" ? NETRANK_DRAFT : NETRANK_CLASSIC;
+    d.mode = p == "ranked-board-banned" ? NETRANK_BANNED : NETRANK_STANDARD;
     d.season = 1;
     d.searching = s.counts[d.mode];
-    if (d.mode == NETRANK_CLASSIC) {
+    if (d.mode == NETRANK_STANDARD) {
         static const char *const names[] = { "Kaze", "Rex", "Nia", "Jay", "Sol", "Ann", "Oz", "Vic", "Mo", "Tia", "Uma", "Lou",
                                              "Brooklyn Bruiser", "Hal" };
         static const char *const ranks[] = { "Def Jam Legend", "Def Jam Legend", "Don of the Bronx I", "Don of the Bronx III",

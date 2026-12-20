@@ -58,7 +58,7 @@ def test_quick_sends_the_choice_after_the_ping():
     assert 'b[2] = b[3] = 0xFF; n = 4;' in body and 'b[n++] = (uint8_t)kind;' in body
     # ranked: the flag, only to a relay that took the bit
     assert c_define(RANKED_H, 'NETRANK_FLAG_ORIGINAL') == 4
-    assert 'relay_has(CAPS_ORIGINAL) && netplay_original(NETPLAY_ORIGINAL_RANKED)' in NETPLAY_C
+    assert 'if (relay_has(CAPS_ORIGINAL))       /* build 124: always' in NETPLAY_C     # ranked: always original (build 124)
 
 
 def test_choice_is_remembered_per_type():
@@ -74,9 +74,8 @@ def test_hub_and_ranked_offer_the_choice():
     # QUICK MATCH: LB switches the mode (build 115), the hint bar names the other one
     assert 'if (S.hub_sel == 0 && pad.lb && mode_count)' in SCREEN
     assert 'hint(dl, f, hx, 424, "lb", search_kind() == FMODE_COMMUNITY ? "STANDARD" : "COMMUNITY")' in SCREEN
-    # ranked: LB too, about the skins (ranked plays the original fighters)
-    assert 'if (pad.lb) search_original_toggle(NETPLAY_ORIGINAL_RANKED);' in RANKED_UI
-    assert 'hint(dl, f, hx, 410, "lb", "SKINS")' in RANKED_UI
+    # ranked: no choice since build 124 (always the original fighters in their own looks)
+    assert 'search_original_toggle' not in RANKED_UI and '"SKINS"' not in RANKED_UI
 
 
 def test_grid_hides_community_in_original_rooms():
@@ -107,3 +106,14 @@ def test_relay_agrees():
     assert go_const(go, 'RankedFlagOriginal') == c_define(RANKED_H, 'NETRANK_FLAG_ORIGINAL')
     lobby = (RELAY_SRC / 'protocol_lobby.go').read_text(encoding='utf-8')
     assert 'c.pingTrailer(&q.Ping, &q.WithPing)\n\t\tc.prefTrailer(&q)' in lobby.replace('\r\n', '\n')
+
+
+@pytest.mark.skipif(RELAY_SRC is None, reason=SKIP)
+def test_relay_knows_the_two_ranked_modes():
+    # build 124: Standard ("classic") and the Banned Tier ("banned", wire mode 0 with NETRANK_FLAG_TIERS)
+    go = (RELAY_SRC / 'protocol_ranked.go').read_text(encoding='utf-8')
+    if 'RankedFlagTiers' not in go:
+        pytest.skip('the relay source predates the Banned Tier mode')
+    assert go_const(go, 'RankedFlagTiers') == c_define(RANKED_H, 'NETRANK_FLAG_TIERS') == 8
+    assert 'const RankedBanned = "banned"' in go
+    assert '{ "banned", "classic", "draft" }' in (HOOKS / 'netplay_ranked.c').read_text(encoding='utf-8')

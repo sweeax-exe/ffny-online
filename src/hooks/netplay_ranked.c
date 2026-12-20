@@ -7,8 +7,11 @@
 #include <stdlib.h>
 #include <string.h>
 
-static const char *const k_ids[NETRANK_MODES] = { "open", "classic", "draft" };
-static const char *const k_titles[NETRANK_MODES] = { "OPEN", "CLASSIC", "DRAFT" };
+static const char *const k_ids[NETRANK_MODES] = { "banned", "classic", "draft" };
+static const char *const k_titles[NETRANK_MODES] = { "BANNED TIER", "STANDARD", "DRAFT" };
+const int netranked_shown[NETRANK_SHOWN] = { NETRANK_STANDARD, NETRANK_BANNED };
+
+int netranked_other(int mode) { return mode == NETRANK_STANDARD ? NETRANK_BANNED : NETRANK_STANDARD; }
 
 /* accounts/ranks.go Tiers: the rating each tier starts at */
 static const int k_tier_min[8] = { -100000, 1200, 1350, 1500, 1650, 1800, 1950, 2100 };
@@ -29,7 +32,7 @@ int netranked_mode_of_key(const char *key)
 int netranked_encode_ext(uint8_t *out, unsigned modes, int primary, int rollback, const int pings[3], const char *code)
 {
     int i, n = 0;
-    if (primary < 0 || primary >= NETRANK_MODES) primary = NETRANK_CLASSIC;
+    if (primary < 0 || primary >= NETRANK_MODES) primary = NETRANK_STANDARD;
     modes = (modes | (1u << primary)) & 7u;
     out[n++] = (uint8_t)modes;
     out[n++] = (uint8_t)((rollback ? 1 : 0) | (primary << 4));
@@ -93,7 +96,7 @@ int netranked_decode_rankinfo(const uint8_t *b, int len, NetRankInfo *out)
     if (!b || len < 2) return 0;
     count = b[1];
     if (count > 4 || len < 2 + count * 7) return 0;
-    out->mode = b[0] < NETRANK_MODES ? b[0] : NETRANK_CLASSIC;
+    out->mode = b[0] < NETRANK_MODES ? b[0] : NETRANK_STANDARD;
     out->count = count;
     for (i = 0; i < count; i++, at += 7) {
         NetRankPlayer *p = &out->p[i];

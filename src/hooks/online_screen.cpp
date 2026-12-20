@@ -1211,6 +1211,7 @@ void draw_ranked(ImDrawList *dl, const Frame &f, const Pad &pad);
 void draw_ranked_results(ImDrawList *dl, const Frame &f, const Pad &pad);
 // build 62: the RANKED board and the searching counts (ranked_board.inc)
 void searching_poll();
+bool banned_tier_has(int fighter);      // the Banned Tier leaves this fighter out (ranked_board.inc)
 int searching_count(int mode);          // NETRANK_*, or -1 every player once; -1 without a count
 float searching_chip(ImDrawList *dl, const Frame &f, float x1, float y, int n, float alpha = 1.0f);
 bool ranked_board_gallery(const std::string &p);
@@ -1424,20 +1425,6 @@ int search_kind()
     if (netplay_fighter_mode() != FMODE_COMMUNITY) return FMODE_STANDARD;
     return lobby_caps() < 0 || community_offered() ? FMODE_COMMUNITY : FMODE_STANDARD;     // < 0: the relay has not said yet
 }
-// build 86: "Original fighters only" in Ranked (NETPLAY_ORIGINAL_RANKED: matches without skins), remembered by
-// netplay_original. The gallery keeps its own.
-static int original_gallery_bit(int type) { return type == NETPLAY_ORIGINAL_RANKED ? 28 : type >= 0x40 ? 24 + (type - 0x40) : type; }
-bool search_original(int type)
-{
-    if (gallery_on()) return (G.original >> original_gallery_bit(type) & 1u) != 0;
-    return netplay_original(type) != 0;
-}
-void search_original_toggle(int type)
-{
-    bool on = !search_original(type);
-    if (gallery_on()) G.original ^= 1u << original_gallery_bit(type);
-    else netplay_set_original(type, on);
-}
 // A pool may hold new venues when community content is on (and this PC has it: the venue list has them then).
 bool community_pool(const NetRoomSettings &s) { return !standard_only(s.fighter_rules); }
 // The small NEW badge (build 82) on a new fighter's card or a new venue's: a red tab with its top left at x, y.
@@ -1536,9 +1523,10 @@ float fw_crew_plate(ImDrawList *dl, const Frame &f, float x, float y, int side, 
 // A fighter this room's FIGHTER RULES leave out (the relay names them in ROOM; NETPLAY_CREATED_FIGHTER for
 // created fighters). Out of a room, none. Build 112: in a crew-only Faction War room every fighter outside this
 // player's crew (created and community fighters too).
+bool ranked_pick_banned(int fighter);        // build 124: the Banned Tier's list before the search (ranked_ui.inc)
 bool fighter_blocked(const NetRoom &r, int id)
 {
-    if (!r.in_room) return false;
+    if (!r.in_room) return ranked_pick_banned(id);
     if (int side = fw_crew_side(r)) if (!fw_crew_has(side, id) || fw_crew_locked_left(id) > 0) return true;
     for (int i = 0; i < r.blocked_count && i < NETPLAY_MAX_BLOCKED; i++) if (r.blocked[i] == id) return true;
     return false;
@@ -2587,8 +2575,8 @@ void draw_hub(ImDrawList *dl, const Frame &f, const Pad &pad)
                                         "D-MOB'S TEAM VS CROW'S TEAM" };
     static const char *const descs[] = {
         "You are put into an open room of this mode, or one is opened for the next players.",
-        "Classic (stock fighters) or Open (your created fighter too), best of three sets against a player of a "
-        "similar rating, each mode with its own rank. Sign in with Discord in the launcher to play ranked.",
+        "Standard (the whole base roster) or Banned Tier (without the banned fighters), best of three sets against a "
+        "player of a similar rating, each mode with its own rank. Sign in with Discord in the launcher to play ranked.",
         "Every listed room with its mode and players. Pick one and join it.",
         "Pick the mode, the players and the venues to vote on. Others join from the list or by its code.",
         "Your record and last fights, your ranks and your best climbs. Sign in with Discord in the launcher to keep them.",
@@ -3206,7 +3194,7 @@ void big_number(ImDrawList *dl, const Frame &f, float x, float y, const char *va
 void draw_stats(ImDrawList *dl, const Frame &f, const Pad &pad)
 {
     int &tab0 = ranked_stats_tab();
-    if (pad.x && tab0 <= NETRANK_MODES) account_fetch_stats();
+    if (pad.x && tab0 <= NETRANK_SHOWN) account_fetch_stats();
     page_title(dl, f, "MY STATS");
     if (ranked_shown()) {   // build 83: the season's countdown under the title (every tab, SEASON REWARDS too)
         std::string c = season_countdown();
@@ -3218,12 +3206,12 @@ void draw_stats(ImDrawList *dl, const Frame &f, const Pad &pad)
     // Y: the casual record, then one tab per ranked mode (ranked phase 2a), once ranked is offered
     int &tab = ranked_stats_tab();
     // build 52: SEASON REWARDS after the modes, while the social features are on too
-    int tabs_n = 1 + NETRANK_MODES + (ranked_shown() && rewards_shown() ? 1 : 0);
+    int tabs_n = 1 + NETRANK_SHOWN + (ranked_shown() && rewards_shown() ? 1 : 0);
     if (pad.y && ranked_shown()) tab = (tab + 1) % tabs_n;
     if (!ranked_shown() || tab >= tabs_n) tab = 0;
     if (ranked_shown()) {
-        static const char *const tabs[] = { "CASUAL", "OPEN", "CLASSIC", "DRAFT", "SEASON REWARDS" };
-        float tx = tabs_n > 4 ? 262 : 360;
+        static const char *const tabs[] = { "CASUAL", "STANDARD", "BANNED TIER", "SEASON REWARDS" };
+        float tx = tabs_n > 3 ? 262 : 360;
         for (int i = 0; i < tabs_n; i++) {
             float w = text_width(f, g_title, 12, tabs[i]) + 16;
             rect(dl, f, tx, 54, w, 18, i == tab ? IM_COL32(120, 12, 26, 230) : IM_COL32(0, 0, 0, 150), 5);
@@ -3231,8 +3219,8 @@ void draw_stats(ImDrawList *dl, const Frame &f, const Pad &pad)
             tx += w + 4;
         }
     }
-    if (tab == 1 + NETRANK_MODES) { draw_season_rewards(dl, f, pad); return; }
-    if (tab > 0 && have) { draw_ranked_stats(dl, f, tab - 1); return; }
+    if (tab == 1 + NETRANK_SHOWN) { draw_season_rewards(dl, f, pad); return; }
+    if (tab > 0 && have) { draw_ranked_stats(dl, f, netranked_shown[tab - 1]); return; }
     if (acc != ACCOUNT_IN && acc != ACCOUNT_CHECKING) {
         text(dl, f, g_title, 24, 320, 180, CREAM, "SIGN IN TO KEEP YOUR STATS", CENTER, 1.6f);
         text(dl, f, g_hand, 15, 320, 222, ORANGE, "IN THE LAUNCHER: ONLINE, SIGN IN WITH DISCORD", CENTER, 1.0f);
@@ -4096,7 +4084,7 @@ int grid_kind(const NetRoom &r)
     if (r.in_room) return fmode_of_rules(r.settings.fighter_rules);
     if (S.rts_pick) return FMODE_ALL;
     if (S.towers_pick) return towers_ui_originals_only() ? FMODE_STANDARD : FMODE_ALL;
-    if (S.ranked_pick) return search_original(NETPLAY_ORIGINAL_RANKED) ? FMODE_STANDARD : FMODE_ALL;
+    if (S.ranked_pick) return FMODE_STANDARD;       // build 124: ranked is the base roster only
     return gallery_on() ? G.mode : search_kind();
 }
 
@@ -4603,7 +4591,7 @@ void draw_fighters(ImDrawList *dl, const Frame &f, const Pad &pad_in, bool *chos
         rect(dl, f, 46, 300, 160, 22, with_alpha(RED, 0.9f), 4);
         int rest = crew_side && cur.id != FIGHTER_RANDOM ? fw_crew_locked_left(cur.id) : 0;
         std::string why = rest > 0 ? "LOCKED: " + std::to_string(rest) + (rest == 1 ? " MORE FIGHT" : " MORE FIGHTS")
-                                   : crew_side ? "NOT IN YOUR CREW" : "NOT ALLOWED IN THIS ROOM";
+                                   : crew_side ? "NOT IN YOUR CREW" : rules_room.in_room ? "NOT ALLOWED IN THIS ROOM" : "BANNED IN THIS MODE";
         text(dl, f, g_title, 11, 126, 304, WHITE, why.c_str(), CENTER, 0.6f);
     }
     text(dl, f, g_title, 13, 126, 356, cur_key.empty() ? WHITE : ORANGE, cur_style, CENTER, 0, 170);
@@ -4702,6 +4690,8 @@ void draw_fighters(ImDrawList *dl, const Frame &f, const Pad &pad_in, bool *chos
                 " is not in it: pick another fighter.");
         else if (ONLINE_NEW_FIGHTER(card.id) && standard_only(rules_room.settings.fighter_rules))
             say("This is a STANDARD room: community fighters are off here. Pick another fighter.");
+        else if (S.ranked_pick && !rules_room.in_room)
+            say(std::string(card.name) + " is banned in the Banned Tier: pick another fighter, or search Standard.");
         else say("This room's FIGHTER RULES leave " + std::string(card.name) + " out: pick another fighter.");
         const_cast<Pad &>(pad).a = false;
     }
@@ -6800,8 +6790,6 @@ void gallery_step()
                                          "fighters-new", "vote-new", "hub-news", "hill-news", "room-team-news", "room-news",
                                          // build 87: content to come at the next release window ("NEW CONTENT AT 17:00")
                                          "hub-release",
-                                         // build 86: Ranked's skins choice
-                                         "ranked-modes-original",
                                          // build 115: COMMUNITY (run with a content root that has community fighters and
                                          // skins): QUICK MATCH set to it (One on One, King of the Hill), CREATE A ROOM's
                                          // three FIGHTERS values, CHOOSE FIGHTER in a COMMUNITY room (its tabs COMMUNITY
@@ -6864,7 +6852,7 @@ void gallery_step()
                                          "ranked-modes", "ranked-search", "ranked-accept", "ranked-room", "ranked-vote",
                                          "ranked-versus", "ranked-results", "ranked-results-placement", "stats-ranked",
                                          // build 62: the RANKED board, the searching counts on RANKED MATCH
-                                         "ranked-board", "ranked-board-settling", "ranked-board-draft", "ranked-hub",
+                                         "ranked-board", "ranked-board-settling", "ranked-board-banned", "ranked-hub",
                                          // build 52: the emblems' results, the season rewards, the Locker
                                          "ranked-results-demoted", "ranked-results-placed", "ranked-results-legend",
                                          "stats-rewards", "locker", "locker-emblem",
@@ -6873,7 +6861,7 @@ void gallery_step()
                                          "ranked-versus-unranked",
                                          // ranked phase 2b: Draft
                                          "ranked-draft-ban", "ranked-draft-venue", "ranked-draft-blind",
-                                         "ranked-draft-pick", "ranked-draft-reveal", "stats-ranked-draft",
+                                         "ranked-draft-pick", "ranked-draft-reveal", "stats-ranked-banned", "ranked-pick-banned",
                                          // build 46: back from a match while another player is on its results
                                          "room-results", "room-results-ffa",
                                          // build 46: each player's rollback in the room
@@ -9151,8 +9139,8 @@ bool draw_pages(ImVec2 display)
         if (pad.b) S.page = HUB;
     } else if (S.page == STATS && !room.in_room) {
         draw_stats(dl, f, pad);
-        if (S.page == STATS && ranked_stats_tab() != 1 + NETRANK_MODES) {     // SEASON REWARDS draws its own
-            int tabs_n = 1 + NETRANK_MODES + (ranked_shown() && rewards_shown() ? 1 : 0);
+        if (S.page == STATS && ranked_stats_tab() != 1 + NETRANK_SHOWN) {     // SEASON REWARDS draws its own
+            int tabs_n = 1 + NETRANK_SHOWN + (ranked_shown() && rewards_shown() ? 1 : 0);
             float hx = 54;
             hx += hint(dl, f, hx, 420, "x", "REFRESH");
             if (ranked_shown()) hx += hint(dl, f, hx, 420, "y", ranked_stats_tab() + 1 < tabs_n ? "NEXT TAB" : "CASUAL");

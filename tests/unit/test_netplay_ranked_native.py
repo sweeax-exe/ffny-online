@@ -36,9 +36,9 @@ int main(void)
     NetModeRank m;
     char name[48];
     /* RANKED: modes Open|Classic, primary Classic, rollback on, a code */
-    n = netranked_encode_ext(out, 3, NETRANK_CLASSIC, 1, pings, "XMOVE1");
+    n = netranked_encode_ext(out, 3, NETRANK_STANDARD, 1, pings, "XMOVE1");
     hex("ext", out, n);
-    n = netranked_encode_ext(out, 0, NETRANK_OPEN, 0, NULL, NULL);
+    n = netranked_encode_ext(out, 0, NETRANK_BANNED, 0, NULL, NULL);
     hex("ext-min", out, n);
     {   /* QUEUE 5 (accept) and 6 (move), as relay Queue.appendExt writes them */
         unsigned char acc[] = { 1, 0, 3, 0, 0, 0, 1, 15, 0x08, 0x06, 'M', 'A', 'T', 'C', 'H', '1', 0 };
@@ -89,7 +89,7 @@ int main(void)
     netranked_parse_line("1712|98|13|0|5|0|38|7|3|Enforcer II", &m);
     printf("line10place|%d|%d\n", m.place, m.of);
     printf("lineshort|%d\n", netranked_parse_line("1500|350|9", &m));
-    printf("keys|%d|%d|%d|%d|%d\n", netranked_mode_of_key("ranked_open"), netranked_mode_of_key("ranked_classic"),
+    printf("keys|%d|%d|%d|%d|%d\n", netranked_mode_of_key("ranked_banned"), netranked_mode_of_key("ranked_classic"),
            netranked_mode_of_key("ranked_draft"), netranked_mode_of_key("ranked"), netranked_mode_of_key("ranked_x"));
     for (d = 0; d < NETRANK_DIVISIONS; d++) {
         netranked_division_name(d, name, sizeof(name));
@@ -157,7 +157,7 @@ def test_stats_lines(rows):
     assert by(rows, 'line15') == [['1', '2', '2', '0']]
     assert by(rows, 'line10place') == [['0', '0']]
     assert by(rows, 'lineshort') == [['0']]
-    assert by(rows, 'keys') == [['0', '1', '2', '-1', '-1']]
+    assert by(rows, 'keys') == [['0', '1', '2', '-1', '-1']]     # build 124: banned, classic (Standard), draft
 
 
 def test_ladder_matches_the_account_service(rows):

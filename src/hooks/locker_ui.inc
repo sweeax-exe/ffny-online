@@ -18,7 +18,7 @@
 struct LockerUi {
     int slot = 0;                   // 0 name colour, 1 frame, 2 title, 3 emblem
     int sel = 0, top = 0;
-    int rewards_mode = NETRANK_CLASSIC, rewards_sel = 0;
+    int rewards_mode = NETRANK_STANDARD, rewards_sel = 0;
     Page back = STATS;
     unsigned long long asked = 0;
     bool sheet = false;             // tests (locker=sheet): every Towers frame side by side (build 104)
@@ -58,8 +58,8 @@ void open_locker()
 void open_season_rewards(int mode)
 {
     S.page = STATS;
-    ranked_stats_tab() = 1 + NETRANK_MODES;
-    LK.rewards_mode = mode < 0 || mode >= NETRANK_MODES ? NETRANK_CLASSIC : mode;
+    ranked_stats_tab() = 1 + NETRANK_SHOWN;
+    LK.rewards_mode = mode == NETRANK_BANNED ? mode : NETRANK_STANDARD;
     LK.rewards_sel = 0;
     locker_refresh(true);
 }
@@ -478,8 +478,7 @@ void draw_season_rewards(ImDrawList *dl, const Frame &f, const Pad &pad)
     locker_refresh(false);
     const social::View &v = look_view();
     const social::Locker &L = v.locker;
-    if (pad.lb_once) LK.rewards_mode = (LK.rewards_mode + NETRANK_MODES - 1) % NETRANK_MODES;
-    if (pad.rb) LK.rewards_mode = (LK.rewards_mode + 1) % NETRANK_MODES;
+    if (pad.lb_once || pad.rb) LK.rewards_mode = netranked_other(LK.rewards_mode);
     std::string mode = netranked_mode_id(LK.rewards_mode);
     const social::SeasonFinish *fin = nullptr;
     for (auto &fs : L.finishes) if (fs.mode == mode) { fin = &fs; break; }
@@ -647,12 +646,12 @@ void locker_sample()
         it.id = id; it.season = season; it.mode = mode; it.tier = tier; it.division = tier * 3;
         it.unlocked = unlocked; it.finish = finish;
         char b[64];
-        snprintf(b, sizeof(b), "S%d %s %s", season, mode[0] == 'c' ? "Classic" : mode[0] == 'o' ? "Open" : "Draft",
+        snprintf(b, sizeof(b), "S%d %s %s", season, mode[0] == 'c' ? "Standard" : "Banned Tier",
                  title_case(k_tier_short[tier]).c_str());
         it.title = b;
         snprintf(b, sizeof(b), "S%d %s", season, title_case(k_tier_short[tier]).c_str());
         it.role = b;
-        snprintf(b, sizeof(b), "Finish Season %d %s at %s or higher", season, mode[0] == 'c' ? "Classic" : "Open",
+        snprintf(b, sizeof(b), "Finish Season %d %s at %s or higher", season, mode[0] == 'c' ? "Standard" : "Banned Tier",
                  title_case(k_tier_short[tier]).c_str());
         it.how = b;
         it.k_color = it.k_frame = it.k_title = it.k_emblem = true;
@@ -688,19 +687,19 @@ void locker_sample()
     L.finishes.push_back(fs);
     // the looks of the sample's players: Rico (Kingpin, his finish worn), Tash (Hustler), Vin (Legend #3)
     social::Look l;
-    l.id = 7; l.emblem_mode = 1; l.emblem_tier = 4; l.emblem_division = 13; l.color = l.frame = 5; l.title = "S1 Classic Kingpin";
+    l.id = 7; l.emblem_mode = 1; l.emblem_tier = 4; l.emblem_division = 13; l.color = l.frame = 5; l.title = "S1 Standard Kingpin";
     LKG.looks[7] = l;
     l = social::Look(); l.id = 8; l.emblem_mode = 1; l.emblem_tier = 1; l.emblem_division = 4; l.color = 1; l.frame = 1;
     LKG.looks[8] = l;
     l = social::Look(); l.id = 9; l.emblem_mode = 1; l.emblem_tier = 7; l.emblem_division = 21; l.emblem_top = 3; l.color = 7; l.frame = 7;
-    l.pulse = true; l.title = "S1 Classic Legend #3";
+    l.pulse = true; l.title = "S1 Standard Legend #3";
     LKG.looks[9] = l;
 }
 
 bool locker_gallery(const std::string &p)
 {
     g_rewards_gallery = false;
-    if (p != "locker" && p != "locker-emblem" && p != "stats-rewards" && p.compare(0, 14, "ranked-results") != 0 && p != "stats-ranked" &&
+    if (p != "locker" && p != "locker-emblem" && p != "stats-rewards" && p.compare(0, 14, "ranked-results") != 0 && p.compare(0, 12, "stats-ranked") != 0 &&
         p.compare(0, 11, "ranked-room") != 0 && p.compare(0, 13, "ranked-versus") != 0)      // the cards' frames (build 52)
         return false;
     locker_sample();
@@ -716,8 +715,8 @@ bool locker_gallery(const std::string &p)
     }
     if (p == "stats-rewards") {
         S.page = STATS;
-        ranked_stats_tab() = 1 + NETRANK_MODES;
-        LK.rewards_mode = NETRANK_CLASSIC;
+        ranked_stats_tab() = 1 + NETRANK_SHOWN;
+        LK.rewards_mode = NETRANK_STANDARD;
         LK.rewards_sel = 2;
         return true;
     }

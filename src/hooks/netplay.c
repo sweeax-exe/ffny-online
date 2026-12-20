@@ -7122,9 +7122,9 @@ static DWORD WINAPI ranked_thread(LPVOID param)
         rb = rollback_enabled() && (rb_server_decides() ? (N.rb_modes & NETPLAY_RB_RANKED) != 0 : rollback_opted_in());
         LeaveCriticalSection(&g_cs);
         netranked_encode_ext(b + TICKET_LEN + 1, modes, primary, rb, pings, code);
-        b[TICKET_LEN + 1 + 1] |= NETRANK_FLAG_WHY;     /* build 54: a refusal says why (QUEUE 2's reason) */
+        b[TICKET_LEN + 1 + 1] |= NETRANK_FLAG_WHY | NETRANK_FLAG_TIERS;     /* build 54: a refusal says why (QUEUE 2's reason) */
         EnterCriticalSection(&g_cs);
-        if (relay_has(CAPS_ORIGINAL) && netplay_original(NETPLAY_ORIGINAL_RANKED))
+        if (relay_has(CAPS_ORIGINAL))       /* build 124: always: ranked is the base roster in its own looks */
             b[TICKET_LEN + 1 + 1] |= NETRANK_FLAG_ORIGINAL;    /* build 86: original fighters only: no skins */
         if (relay_has(CAPS_RELAYS))     /* build 91: the pings to the relays beyond the three, after the code */
             len += netservers_put_more_pings(b + len, pings, NETSERVER_COUNT);
@@ -7143,7 +7143,7 @@ static DWORD WINAPI ranked_thread(LPVOID param)
 
 void netplay_lobby_ranked(int fighter)
 {
-    netplay_lobby_ranked_ex(fighter, 1u << NETRANK_CLASSIC, NETRANK_CLASSIC);
+    netplay_lobby_ranked_ex(fighter, 1u << NETRANK_STANDARD, NETRANK_STANDARD);
 }
 
 static void ranked_start(int fighter, int again)
@@ -7168,9 +7168,9 @@ static void ranked_start(int fighter, int again)
 
 void netplay_lobby_ranked_ex(int fighter, unsigned modes, int primary)
 {
-    if (primary < 0 || primary >= NETRANK_MODES) primary = NETRANK_CLASSIC;
+    if (primary < 0 || primary >= NETRANK_MODES) primary = NETRANK_STANDARD;
     modes |= 1u << primary;
-    if (fighter == 99 && primary != NETRANK_OPEN) fighter = 55;    /* a created fighter plays in Open only */
+    if (fighter == 99) fighter = 55;        /* ranked is the base roster only */
     if (is_number(fighter)) fighter = unl_template(fighter);        /* build 86: ranked is stock only (RANKED's byte) */
     EnterCriticalSection(&g_cs);
     N.rk_fighter = fighter;
@@ -8710,8 +8710,8 @@ static DWORD WINAPI autostart_thread(LPVOID unused)
                 for (i = 0; i < ready_delay / 100 && !N.stop; i++) { faction_test_tick(); Sleep(100); }
             }
         } else if (!strcmp(mode, "ranked")) {
-            /* RECOMP_TEST_RANKED_MODES="open" or "classic,open": the modes, the first the primary
-             * (default Classic); the found set is accepted (RECOMP_TEST_RANKED_ACCEPT=0 declines) */
+            /* RECOMP_TEST_RANKED_MODES="banned" or "classic,banned": the modes, the first the primary
+             * (default Standard); the found set is accepted (RECOMP_TEST_RANKED_ACCEPT=0 declines) */
             const char *rm = getenv("RECOMP_TEST_RANKED_MODES");
             unsigned mask = 0;
             int primary = -1, k;

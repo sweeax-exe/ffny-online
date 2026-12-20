@@ -14,7 +14,7 @@ void draw_stats_boards(ImDrawList *dl, const Frame &f)
         read_ranks(ranks);
         text(dl, f, g_title, 20, x0, y, ORANGE, "RANKED", LEFT, 1.4f);
         y += 32;
-        for (int m = 0; m < NETRANK_MODES; m++, y += 42) {
+        for (int m : netranked_shown) {
             const NetModeRank &r = ranks[m];
             bool placed = r.valid && r.placements_left <= 0;
             if (placed) emblem_small(dl, f, x0 + 13, y + 14, 30, netranked_tier_of(r.division));
@@ -27,6 +27,7 @@ void draw_stats_boards(ImDrawList *dl, const Frame &f)
             else if (r.valid) snprintf(num, sizeof(num), "%d PLACEMENT SETS LEFT", r.placements_left);
             else snprintf(num, sizeof(num), "NOT PLAYED THIS SEASON");
             text(dl, f, g_title, 11, x0 + 36, y + 18, placed ? CREAM : GREY, num, LEFT, 0.8f, 140);
+            y += 42;
             if (!r.valid) continue;
             if (placed && r.place > 0) {
                 snprintf(num, sizeof(num), "#%d", r.place);

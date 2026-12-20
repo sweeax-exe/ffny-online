@@ -18,23 +18,32 @@
 extern "C" {
 #endif
 
-enum { NETRANK_OPEN = 0, NETRANK_CLASSIC = 1, NETRANK_DRAFT = 2, NETRANK_MODES = 3 };
+/* The modes by their wire number. Build 124 (owner, 2026-12-20): Ranked has two, STANDARD ("classic": the whole base
+ * roster) and BANNED TIER ("banned": without the server's banned tier); number 0 was Open before (NETRANK_FLAG_TIERS
+ * tells the relay), Draft is retired and only kept for its number. No created, story-mode or community fighter. */
+enum { NETRANK_BANNED = 0, NETRANK_STANDARD = 1, NETRANK_DRAFT = 2, NETRANK_MODES = 3 };
+/* The modes the menus offer, in their order. */
+enum { NETRANK_SHOWN = 2 };
+extern const int netranked_shown[NETRANK_SHOWN];
+/* The other mode of the two. */
+int netranked_other(int mode);
 
 #define NETRANK_EXT_LEN     14      /* what the long RANKED adds to the 25-byte one */
 #define NETRANK_CODE_LEN    6
 #define NETRANK_FLAG_WHY    2       /* RANKED flags bit 1 (build 54): this game reads QUEUE 2's reason */
 #define NETRANK_FLAG_ORIGINAL 4     /* RANKED flags bit 2 (build 86, CAPS bit 23): original fighters only, the match
                                      * plays without community skins (netplay_original) */
+#define NETRANK_FLAG_TIERS  8       /* RANKED flags bit 3 (build 124): mode 0 is the Banned Tier */
 #define NETRANK_PLACEMENT   0xFF    /* RANKINFO division: still placing */
 #define NETRANK_DIVISIONS   22      /* Street Rookie III .. Def Jam Legend */
 #define NETRANK_SET_RUNNING 0xFF    /* RANKINFO winner */
 #define NETRANK_SET_LEVEL   0xFE
 
-/* "open", "classic", "draft"; NULL out of range. */
+/* "banned", "classic", "draft"; NULL out of range. */
 const char *netranked_mode_id(int mode);
-/* "OPEN", "CLASSIC", "DRAFT". */
+/* "BANNED TIER", "STANDARD", "DRAFT". */
 const char *netranked_mode_title(int mode);
-/* The mode a stats key names ("ranked_open" -> NETRANK_OPEN), -1 none. */
+/* The mode a stats key names ("ranked_banned" -> NETRANK_BANNED), -1 none. */
 int netranked_mode_of_key(const char *key);
 
 /* The long RANKED's 14 bytes: modes (bit per mode), flags (bit 0 rollback, bits 4-5 the primary),
