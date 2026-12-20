@@ -1101,6 +1101,8 @@ static int start_run(int tower, int fighter, int skin, int fighter2, int skin2, 
     }
     g_run.started = (long long)time(NULL);
     g_run.ai2 = g_start_ai2;
+    g_run.cc = fighter == TOWER_CREATED_FIGHTER || (team && fighter2 == TOWER_CREATED_FIGHTER);
+    if (g_run.cc) fprintf(stderr, "[TOWERS] a created fighter climbs: the harder rules (Hard from floor %d)\n", TOWER_CC_HARD_FLOOR);
     keep_created(0, fighter, cp);
     if (team) keep_created(1, fighter2, cp2);
     if (online) {
@@ -1432,6 +1434,7 @@ static void net_match_start(void)
     g_net.momentum_done = g_net.decided = g_net.draw = 0;
     g_net.winner = -1;
     towers_ai_set_online(1);
+    towers_ai_created(0);
     towers_ai_boss_all(0);      /* a Weekly BOSS RUSH climb on this PC earlier must not reach an online floor */
     towers_ai_begin_team(g_net.tower, g_net.floor, g_net.floors);      /* both CPUs, the floor's ramp */
     MEM32(G_SLOT_LEVEL) = MEM32(G_SLOT_LEVEL + 4u) = PLAYER_LEVEL;
@@ -1618,6 +1621,7 @@ void towers_match_start(void)
         g_glass_done = g_hits_scaled = g_momentum_refills = 0;
         g_fighting_steps = 0;
         towers_ai_boss_all(g_run.tower == TOWER_WEEKLY && g_run.twist == TOWER_TWIST_ALL_BOSSES);  /* build 108: BOSS RUSH */
+        towers_ai_created(g_run.cc);
         if (TOWER_IS_TEAM(g_run.tower)) towers_ai_begin_team(g_run.tower, g_run.floor, g_run.floors);  /* both CPUs */
         else towers_ai_begin(g_run.tower, g_run.floor, g_run.floors);     /* the CPU past Hard (towers_ai.c) */
         ac_start();
@@ -1643,6 +1647,8 @@ void towers_match_start(void)
         }
         fprintf(stderr, "[TOWERS] floor %d set up: slot levels %u %u\n", g_run.floor, MEM32(G_SLOT_LEVEL),
                 MEM32(G_SLOT_LEVEL + 4u));
+        if (g_run.cc) fprintf(stderr, "[TOWERS] created fighter's floor %d: CPU level %d, damage x%.2f, health x%.2f, momentum %.2f\n",
+                              g_run.floor, g_rules.cpu_level, g_rules.cpu_damage, g_rules.cpu_health, g_rules.cpu_momentum);
     }
     unlock();
 }

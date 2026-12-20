@@ -590,12 +590,13 @@ std::string tower_desc(int tower)
                "and the climb is over. Your climb is saved after every floor. Standard fighters only.";
     if (tower == TOWER_FIVE_BOROUGHS)
         return "Uptown's fighters plus every community fighter and venue you have, as tall as your roster. Chapters of "
-               "10 floors, each ending on a boss. Your climb is saved after every floor. One loss and the climb is over.";
+               "10 floors, each ending on a boss. Your climb is saved after every floor. One loss and the climb is over. "
+               "Created fighters get a harder climb.";
     if (TOWER_IS_TEAM(tower))
         return std::string("2 vs 2 against a CPU team on every floor: a friend on a second controller, or an A.I. partner. Both CPUs get "
                "stronger up the tower; boss pairs every 10 floors, Crow and Blaze at the top. Saved after every floor, one loss "
                "and the climb is over. ") + (tower == TOWER_TEAM ? "STANDARD: the game's own fighters only (LB / RB to change)."
-               : "WITH COMMUNITY: community fighters too, its own board (LB / RB to change).");
+               : "WITH COMMUNITY: created fighters too, for a harder climb; its own board (LB / RB to change).");
     if (tower == TOWER_WEEKLY && TWU.wk.valid) {    // build 108: this week's tower from the service
         const TowerWeekly &w = TWU.wk;
         std::string twist = w.title[0] ? w.title : tw_twist_title(w.twist);
@@ -812,7 +813,8 @@ void towers_run_card(ImDrawList *dl, const Frame &f, int tower, const TowerRun *
         text(dl, f, g_title, 12, x, y, GREY, "THE TOWER", LEFT, 0.8f);
         snprintf(line, sizeof line, "%d FLOORS", floors);
         text(dl, f, g_title, 20, x, y + 14, col, line, LEFT, 1.2f);
-        text(dl, f, g_title, 11, x, y + 42, CREAM, tower == TOWER_FIVE_BOROUGHS ? "CHAPTERS OF 10, A BOSS AT THE END OF EACH"
+        bool cc = TWU.pick == TOWER_CREATED_FIGHTER || (TOWER_IS_TEAM(tower) && TWU.pick2 == TOWER_CREATED_FIGHTER);
+        text(dl, f, g_title, 11, x, y + 42, cc ? GOLD : CREAM, cc ? "CREATED FIGHTER: A HARDER CLIMB" : tower == TOWER_FIVE_BOROUGHS ? "CHAPTERS OF 10, A BOSS AT THE END OF EACH"
                                                                                : "SAVED AFTER EVERY FLOOR", LEFT, 0.8f, 180);
         text(dl, f, g_title, 11, x, y + 64, ORANGE, "NO CONTINUES: ONE LOSS ENDS IT", LEFT, 0.8f, 180);
         if (!TOWER_IS_TEAM(tower) || !(gallery_on() || towers_signed_in()))     // build 108: the team's player 2 line there

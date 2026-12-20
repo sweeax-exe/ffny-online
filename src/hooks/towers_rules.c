@@ -173,8 +173,21 @@ static void boss_extras(TowerFloorRules *out)
     if (out->cpu_momentum > TOWER_MAX_MOMENTUM) out->cpu_momentum = TOWER_MAX_MOMENTUM;
 }
 
+int towers_cc_floor(int floor)
+{
+    if (floor < TOWER_CC_HARD_FLOOR) return TOWER_NORMAL_FLOOR;
+    if (floor >= TOWER_CC_RAMP_TOP) return TOWER_RAMP_TOP;
+    return TOWER_HARD_FLOOR + (floor - TOWER_CC_HARD_FLOOR) * (TOWER_RAMP_TOP - TOWER_HARD_FLOOR) / (TOWER_CC_RAMP_TOP - TOWER_CC_HARD_FLOOR);
+}
+
 void towers_floor_rules(int tower, int floor, int floors, TowerFloorRules *out)
 {
+    towers_floor_rules_cc(tower, floor, floors, 0, out);
+}
+
+void towers_floor_rules_cc(int tower, int floor, int floors, int cc, TowerFloorRules *out)
+{
+    int boss = towers_is_boss(tower, floor, floors), real = floor;
     /* Build 98 (owner's retune): by the ABSOLUTE floor in both towers, not the share of the tower (Uptown's 72
      * floors stayed Easy to floor 10). Floors 1-2 Easy, 3-6 Normal, 7 on Hard. Build 101 (players had cleared the
      * towers): a steeper top, from floor 7 to floor 40 the CPU's damage 1.00 -> 1.60, its starting momentum
@@ -183,6 +196,7 @@ void towers_floor_rules(int tower, int floor, int floors, TowerFloorRules *out)
      * The account service's TowerCPULevel (server relay/accounts/towers.go) is the same level rule; the knobs past
      * Hard are this PC's only (the service never sees them). */
     float t;
+    if (cc) floor = towers_cc_floor(floor);
     memset(out, 0, sizeof *out);
     out->cpu_damage = out->cpu_health = 1.0f;
     out->hit_scale = out->max_health = 1.0f;
@@ -196,7 +210,13 @@ void towers_floor_rules(int tower, int floor, int floors, TowerFloorRules *out)
         out->cpu_momentum = TOWER_MAX_MOMENTUM * t;
         out->cpu_health = 1.0f + TOWER_TOP_HEALTH * t;
     }
-    if (towers_is_boss(tower, floor, floors)) boss_extras(out);
+    if (cc && real > TOWER_CC_RAMP_TOP) {       /* build 124: past the ramp's top a created fighter's climb goes on getting harder */
+        t = (float)(real - TOWER_CC_RAMP_TOP) / (float)(TOWER_CC_LAST - TOWER_CC_RAMP_TOP);
+        if (t > 1.0f) t = 1.0f;
+        out->cpu_damage += TOWER_CC_DAMAGE * t;
+        out->cpu_health += TOWER_CC_HEALTH * t;
+    }
+    if (boss) boss_extras(out);
 }
 
 int towers_climber_ok(int tower, int fighter, int new_place)
@@ -277,10 +297,10 @@ int towers_file_write(const TowerRun *const runs[TOWER_COUNT], const int best[TO
         PUT("%s\n{\"tower\":%d,\"seed\":%u,\"fighter\":%d,\"skin\":%d,\"floors\":%d,\"floor\":%d,\"hash\":%u,"
             "\"health\":%d,\"climb_ms\":%u,\"interrupted\":%d,\"in_fight\":%d,\"draws\":%d,\"skipped\":%d,"
             "\"started\":%lld,\"refights\":%d,\"board\":%d,\"net_next\":%d,\"run\":\"%s\",\"fighter2\":%d,"
-            "\"skin2\":%d,\"ai2\":%d,\"roster_n\":%d,",
+            "\"skin2\":%d,\"ai2\":%d,\"cc\":%d,\"roster_n\":%d,",
             first ? "" : ",", r->tower, r->seed, r->fighter, r->skin, r->floors, r->floor, r->roster_hash, r->health_pct,
             r->climb_ms, r->interrupted, r->in_fight, r->draws, r->skipped, r->started, r->refights, r->board, r->net_next, r->run_id,
-            r->fighter2, r->skin2, r->ai2 ? 1 : 0, towers_roster_len(r));
+            r->fighter2, r->skin2, r->ai2 ? 1 : 0, r->cc ? 1 : 0, towers_roster_len(r));
         if (r->tower == TOWER_WEEKLY) PUT("\"twist\":%d,\"week\":\"%s\",\"week_end\":%lld,", r->twist, r->week, r->week_end);
         n = put_created(out, n, size, 1, r->fighter, &r->cp[0]);
         if (TOWER_IS_TEAM(r->tower)) n = put_created(out, n, size, 2, r->fighter2, &r->cp[1]);
@@ -411,6 +431,7 @@ int towers_file_read(const char *text, TowerRun runs[TOWER_COUNT], int have[TOWE
             read_int(p, close, "net_next", &r.net_next);
             read_int(p, close, "fighter2", &r.fighter2);
             read_int(p, close, "skin2", &r.skin2);
+            read_int(p, close, "cc", &r.cc);        /* build 124: 0 in an older file, the old rules to its end */
             read_int(p, close, "ai2", &r.ai2);      /* build 124; a run file from before it: 0, a player */
             read_int(p, close, "roster_n", &r.roster_n);
             if (!TOWER_IS_TEAM(tower)) r.roster_n = r.ai2 = 0;
@@ -669,7 +690,7 @@ int towers_run_is_boss(const TowerRun *run, int floor)
 
 void towers_run_floor_rules(const TowerRun *run, int floor, TowerFloorRules *out)
 {
-    towers_floor_rules(run->tower, floor, run->floors, out);
+    towers_floor_rules_cc(run->tower, floor, run->floors, run->cc, out);
     if (run->tower != TOWER_WEEKLY) return;
     switch (run->twist) {
     case TOWER_TWIST_LOW_HEALTH: out->carry_health = 1; break;

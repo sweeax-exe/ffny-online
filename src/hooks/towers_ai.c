@@ -121,13 +121,15 @@ static void close_attack(void)
 
 static int g_boss_all;             /* build 108: The Weekly's BOSS RUSH */
 void towers_ai_boss_all(int on) { g_boss_all = on != 0; }
+static int g_created;              /* build 124: a created fighter climbs */
+void towers_ai_created(int on) { g_created = on != 0; }
 
 static void ai_begin_one(int tower, int floor, int floors)
 {
     const char *test = test_env("RECOMP_TEST_TOWERS_AI");
     g_tower = tower;
     g_floor = floor;
-    towers_ai_floor_ex(tower, floor, floors, g_boss_all, &g_f);
+    towers_ai_floor_cc(tower, floor, floors, g_boss_all, g_created, &g_f);
     g_mode_off = test && !strcmp(test, "off");
     g_skill_test = 0;
     if (test && !strncmp(test, "def=", 4)) g_f.defence = atoi(test + 4) < 1 ? 1 : atoi(test + 4) > 5 ? 5 : atoi(test + 4);
@@ -140,7 +142,7 @@ static void ai_begin_one(int tower, int floor, int floors)
     g_hold_cuts = 0;
     g_on = g_f.on && !g_mode_off;
     towers_ai_adapt_reset(&g_adapt);
-    g_adapt_on = g_on && towers_ai_adapt_on(&g_f, floor) && !(test_env("RECOMP_TEST_TOWERS_ADAPT") &&
+    g_adapt_on = g_on && towers_ai_adapt_on(&g_f, g_created ? towers_cc_floor(floor) : floor) && !(test_env("RECOMP_TEST_TOWERS_ADAPT") &&
                                                                *test_env("RECOMP_TEST_TOWERS_ADAPT") == '0');
     g_boost = 0;
     g_reads = g_boost_writes = g_read_cuts = 0;

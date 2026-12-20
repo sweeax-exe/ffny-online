@@ -38,6 +38,14 @@ extern "C" {
 #define TOWER_RAMP_TOP      40
 #define TOWER_TOP_DAMAGE    0.60f   /* build 101: the CPU's damage at the ramp's top, 1 + this (build 98: 0.50 at 60) */
 #define TOWER_TOP_HEALTH    0.75f   /* ... its health (build 98: 0.50 at 60) */
+/* Build 124 (owner, hoodiebatman's idea): a climb with a created fighter (its stats can be at the maximum: Five
+ * Boroughs, created fighters averaged 32 floors, the game's own 9) is harder: Normal from floor 1, Hard from floor 4,
+ * the ramp at its top on floor 20 instead of 40, then the CPU's damage and health grow on to floor 60. */
+#define TOWER_CC_HARD_FLOOR 4
+#define TOWER_CC_RAMP_TOP   20
+#define TOWER_CC_LAST       60
+#define TOWER_CC_DAMAGE     0.40f   /* ... on top of TOWER_TOP_DAMAGE at TOWER_CC_LAST */
+#define TOWER_CC_HEALTH     0.75f   /* ... on top of TOWER_TOP_HEALTH */
 #define TOWER_MAX_MOMENTUM  0.75f /* the CPU's starting momentum, a share of its bar, boss extra included */
 #define TOWER_FIRST_COMMUNITY_VENUE 28   /* venue feIDs 28..63 are community venues (ONLINE_NEW_VENUE) */
 #define TOWER_RULES_VERSION 2   /* build 102: the harder towers (AI ramp, fixed bosses); T1: what the account service checks a run's reports against (towers.go "rules") */
@@ -66,6 +74,8 @@ typedef struct TowerRun {
     int fighter, skin;          /* the climber: Battle-mode ID (99 a created fighter, 1000+ a community one), skin */
     int fighter2, skin2;        /* the team towers: player 2's fighter (pad 1, slot 1) */
     int ai2;                    /* build 124, the team towers: slot 1 is an A.I. partner (TOWER_PARTNER_LEVEL), no player 2 */
+    int cc;                     /* build 124: a created fighter climbs, the harder rules (set at the start: a climb saved before
+                                   build 124 keeps the old ones) */
     int roster_n;               /* the IDs in roster[]: 2 a floor in the team towers; 0: floors (one a floor) */
     int floors;                 /* how tall this run's tower is: the roster's size (team: half of it) */
     int floor;                  /* the floor fought next, 1..floors; floors + 1 once the top is beaten */
@@ -154,6 +164,11 @@ int towers_is_save_point(int tower, int beaten, int floors, int chapter);
 /* The floor a run resumes on when it was written after `beaten` floors: the next one. */
 /* The curve: p = floor / floors (Five Boroughs: floor / min(floors, 100), endless stays at the top row). */
 void towers_floor_rules(int tower, int floor, int floors, TowerFloorRules *out);
+/* The same for a created fighter's climb (TOWER_CC_*); cc 0 is towers_floor_rules. */
+void towers_floor_rules_cc(int tower, int floor, int floors, int cc, TowerFloorRules *out);
+/* The floor of the normal ramp a created fighter's floor is as hard as: 3 (Normal) below TOWER_CC_HARD_FLOOR, then
+ * TOWER_HARD_FLOOR .. TOWER_RAMP_TOP. */
+int towers_cc_floor(int floor);
 
 /* Build 98 (owner): who may start a NEW climb of the tower. Uptown (and The Weekly, build 108: the service takes stock
  * climbers only on its board, "created") takes standard fighters only (stock IDs 0..98; never

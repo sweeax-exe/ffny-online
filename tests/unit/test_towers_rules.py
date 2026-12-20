@@ -170,6 +170,16 @@ int main(void)
         towers_file_read(text, back, have, best2);
         printf("%d|%d\n", back[3].ai2, back[3].fighter2);
         tr.ai2 = 0;
+        for (f = 1; f <= 80; f++) {     /* build 124: a created fighter's climb against the normal one */
+            TowerFloorRules a1, c1;
+            TowerRun rr;
+            memset(&rr, 0, sizeof rr);
+            rr.tower = TOWER_FIVE_BOROUGHS; rr.floors = 80; rr.cc = 1;
+            towers_floor_rules(TOWER_FIVE_BOROUGHS, f, 80, &a1);
+            towers_run_floor_rules(&rr, f, &c1);
+            printf("cc|%d|%d|%d|%.3f|%.3f|%.3f|%.3f|%d|%d|%.3f\n", f, a1.cpu_level, c1.cpu_level, a1.cpu_damage, c1.cpu_damage, a1.cpu_health,
+                   c1.cpu_health, a1.boss, c1.boss, c1.cpu_momentum);
+        }
         { int okr = towers_file_read("{\"version\":1,\"best\":[5,6,0],\"runs\":[]}", back, have, best2); printf("told|%d|%d\n", okr, best2[0] + best2[1]); }
         printf("tclimber|%d|%d|%d\n", towers_climber_ok(TOWER_TEAM, TOWER_CREATED_FIGHTER, 0), towers_climber_ok(TOWER_TEAM_COMMUNITY,
                1000, 0), towers_opponent2(&a, 1));
@@ -435,6 +445,12 @@ def test_the_team_towers(out):
     assert fl[1][3] == 0 and fl[3][3] == 1 and fl[7][3] == 2
     assert row(out, 'tread') == ['1', '1', '22', '1', '88', '5', '9', '4']
     assert row(out, 'tplayer') == ['0', '1', '22']
+    cc = {int(r[0]): [float(x) for x in r[1:]] for r in rows(out, 'cc')}        # build 124: created fighters, harder
+    assert [cc[f][1] for f in (1, 3, 4, 80)] == [1, 1, 2, 2]
+    for f, (lv, clv, dmg, cdmg, hp, chp, boss, cboss, mom) in cc.items():
+        assert clv >= lv and cdmg >= dmg and chp >= hp and boss == cboss == (f % 10 == 0) and mom <= 0.75
+    assert cc[21][3] > 1.6 and cc[19][3] < 1.6 and abs(cc[61][3] - 2.0) < 1e-3 and abs(cc[61][5] - 2.5) < 1e-3
+    assert cc[60][3:6:2] == cc[80][3:6:2]       # no further after floor 60
     assert row(out, 'told') == ['1', '11']      # a file of three towers still reads
     assert row(out, 'tclimber') == ['0', '1', '-1']
 

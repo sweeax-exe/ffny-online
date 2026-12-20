@@ -21,10 +21,16 @@ void towers_ai_floor(int tower, int floor, int floors, TowerAiFloor *out)
 
 void towers_ai_floor_ex(int tower, int floor, int floors, int force_boss, TowerAiFloor *out)
 {
+    towers_ai_floor_cc(tower, floor, floors, force_boss, 0, out);
+}
+
+void towers_ai_floor_cc(int tower, int floor, int floors, int force_boss, int cc, TowerAiFloor *out)
+{
     float t;
     out->on = 0;
     out->t = 0.0f;
     out->boss = force_boss || towers_is_boss(tower, floor, floors);
+    if (cc) floor = towers_cc_floor(floor);
     out->defence = TOWER_AI_DEFENCE_BEST;
     out->hold_cap = 0;
     if (floor < TOWER_AI_FIRST_FLOOR && !force_boss) return;

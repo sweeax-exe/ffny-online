@@ -53,6 +53,8 @@ void towers_ai_floor(int tower, int floor, int floors, TowerAiFloor *out);
 /* Build 108, The Weekly's BOSS RUSH: the same with every floor a boss (force_boss 1), also below the ramp's first floor
  * (the ramp's bottom plus the boss's extra there). force_boss 0 is towers_ai_floor. */
 void towers_ai_floor_ex(int tower, int floor, int floors, int force_boss, TowerAiFloor *out);
+/* Build 124: the same on a created fighter's climb (cc 1): the ramp by towers_cc_floor, the bosses on their own floors. */
+void towers_ai_floor_cc(int tower, int floor, int floors, int force_boss, int cc, TowerAiFloor *out);
 /* The skill to write for a fighter whose own (loaded Hard) skill is `own`: own -> 100 along t, + the boss's extra. */
 int towers_ai_skill(const TowerAiFloor *f, int own);
 /* Tendency k's value for a fighter whose own value is `own` (1..5): own -> the strongest value along t, rounded;
