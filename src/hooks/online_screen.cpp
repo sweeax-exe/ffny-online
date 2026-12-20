@@ -2581,7 +2581,7 @@ void draw_hub(ImDrawList *dl, const Frame &f, const Pad &pad)
                                          "PLAYERS ONLINE", "VOICE CHAT", "LEAVE", "TURF WAR", "TOURNAMENT MATCH", "MY CREW",
                                          "RUN THE STREETS", "FIGHT COMPLEX", "TOWERS", "FACTION WAR" };
     static const char *const subs[] = { "STRAIGHT INTO A FIGHT", "ONE ON ONE FOR YOUR RATING", "OPEN ROOMS", "YOUR RULES",
-                                        "RECORD AND LAST FIGHTS", "WHO IS AROUND", "TALK IN ROOMS AND FIGHTS",
+                                        "RECORD, RANKED AND TOWERS", "WHO IS AROUND", "TALK IN ROOMS AND FIGHTS",
                                         "BACK TO THE MENU", "CREWS FIGHT FOR NEW YORK", "YOUR SET IN A TOURNAMENT",
                                         "YOUR CREW'S PAGE", "THE CITY IS YOURS - CLOSED TEST", "KING OF THE RING", "CLIMB NEW YORK",
                                         "D-MOB'S TEAM VS CROW'S TEAM" };
@@ -2591,7 +2591,7 @@ void draw_hub(ImDrawList *dl, const Frame &f, const Pad &pad)
         "similar rating, each mode with its own rank. Sign in with Discord in the launcher to play ranked.",
         "Every listed room with its mode and players. Pick one and join it.",
         "Pick the mode, the players and the venues to vote on. Others join from the list or by its code.",
-        "Your wins, losses and last fights. Sign in with Discord in the launcher to keep them.",
+        "Your record and last fights, your ranks and your best climbs. Sign in with Discord in the launcher to keep them.",
         "Everyone online right now: in the menu, in a room or fighting.",
         "Talk with the players in your room, in the room and in the fight. Push-to-talk, open microphone or off, "
         "your microphone's and the others' volume.",
@@ -3132,6 +3132,8 @@ void draw_rts(ImDrawList *dl, const Frame &f, const Pad &pad)
 
 // ---- my stats ----
 
+void draw_stats_boards(ImDrawList *dl, const Frame &f);     // stats_boards.inc
+
 // The account service's statistics in its text form (account_stats): "key=value" lines.
 struct StatsView {
     std::string name, favorite_name;
@@ -3285,12 +3287,13 @@ void draw_stats(ImDrawList *dl, const Frame &f, const Pad &pad)
         text(dl, f, g_title, 12, 118, y0, WHITE, wl, LEFT, 1.0f);
         y0 += 15;
     }
-    // right: the last fights. The casual leaderboard that was here is gone since build 123 (owner, 2026-12-20): only
-    // RANKED MATCH and the towers have one.
-    glass(dl, f, 330, 78, 276, 328);
-    text(dl, f, g_title, 20, 344, 92, ORANGE, "LAST FIGHTS", LEFT, 1.4f);
-    if (v.recent.empty()) text(dl, f, g_title, 12, 344, 130, GREY, "Play online while signed in.", LEFT, 1.0f);
-    for (size_t i = 0; i < v.recent.size() && i < 9; i++) {
+    // last fights: the lines end inside the panel (bottom 406); below Team or Free for All, two of them
+    bool extra = y0 > 326;
+    int fights = extra ? 2 : 3;
+    float pitch = extra ? 16.0f : 17.0f;
+    text(dl, f, g_hand, 13, 46, y0, ORANGE, "LAST FIGHTS", LEFT, 1.0f);
+    if (v.recent.empty()) text(dl, f, g_title, 12, 46, y0 + 18, GREY, "Play online while signed in.", LEFT, 1.0f);
+    for (size_t i = 0; i < v.recent.size() && (int)i < fights; i++) {
         const auto &r = v.recent[i];
         if (r.size() < 4) continue;
         bool win = r[0] == "win", draw = r[0] == "draw";
@@ -3298,12 +3301,13 @@ void draw_stats(ImDrawList *dl, const Frame &f, const Pad &pad)
         // name its card shows); older records say "Created Fighter", or "Fighter 99" before b099207
         std::string mine = r[1] == "Fighter 99" ? std::string("Created Fighter") : r[1];
         std::string line = mine + " vs " + (r[2].empty() ? "?" : r[2]);
-        float y = 124 + i * 26;
-        text(dl, f, g_title, 15, 346, y, win ? GREEN : draw ? GREY : IM_COL32(235, 90, 80, 255), win ? "W" : draw ? "D" : "L",
+        float y = y0 + 16 + i * pitch;
+        text(dl, f, g_title, 13, 46, y, win ? GREEN : draw ? GREY : IM_COL32(235, 90, 80, 255), win ? "W" : draw ? "D" : "L",
              LEFT, 1.1f);
-        text(dl, f, g_title, 13, 368, y + 1, CREAM, line.c_str(), LEFT, 1.0f, 228);
+        text(dl, f, g_title, 12, 64, y + 1, CREAM, line.c_str(), LEFT, 1.0f, 250);
     }
-    if (ranked_shown()) text(dl, f, g_hand, 12, 344, 382, GREY, "LEADERBOARDS: RANKED MATCH AND TOWERS", LEFT, 1.0f);
+    // right: Ranked and the towers (stats_boards.inc). The casual leaderboard that was here is gone since build 123.
+    draw_stats_boards(dl, f);
 }
 
 // ---- room list ----
@@ -6748,6 +6752,7 @@ NetRoom sample_room(int mode, int max, int count)
 #include "music_ui.inc"
 #include "towers_ui.inc"
 #include "towers_online_ui.inc"
+#include "stats_boards.inc"      // build 123: MY STATS, Ranked and the towers
 #include "hub_tiles.inc"         // build 98: the tile hub
 #include "faction_ui.inc"        // build 108: FACTION WAR
 
@@ -7397,7 +7402,7 @@ void gallery_step()
         S.room_server_cursor = p == "create-server";
     }
     else if (p == "voice") { S.page = VOICE; S.voice_sel = 1; }
-    else if (p == "stats" || p == "stats-1v1") S.page = STATS;
+    else if (p == "stats" || p == "stats-1v1") { S.page = STATS; G.ranked = true; TWU.gal_best[0] = 23; TWU.gal_best[1] = 7; }
     else if (p == "players") { S.page = PLAYERS; S.players_sel = 5; }   // build 96: a FIGHTING row chosen: A WATCH
     else if (p == "players-all") { S.page = PLAYERS; G.choice = NETCHOICE_ALL; }
     else if (p == "fighters") { S.page = FIGHTERS; S.fighter_sel = 9; S.fighter_top = 0; }
