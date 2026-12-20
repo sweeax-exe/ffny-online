@@ -48,6 +48,7 @@
 #include "hooks/input_consumption.h"
 #include "hooks/input_late.h"
 #include "hooks/frame_start.h"
+#include "hooks/usb_cancel_rules.h"
 #include "hooks/fe_inject.h"
 #include "hooks/scene_launcher.h"
 #include "hooks/dev_module.h"
@@ -1447,12 +1448,136 @@ void sub_001EBBE0(void)
  * seen. The argument is the event: [esp+4] at the entry.
  */
 extern int xbox_KeEventResyncFromGuest(uint32_t guest_va);   /* kernel_bridge.c */
+static void usb_test_late_cancel(uint32_t urb, uint32_t event);
 void sub_0027F19A_enter(void)
 {
     static unsigned resets;
     if (xbox_KeEventResyncFromGuest(MEM32(g_esp + 4)) && ++resets <= 3)
         fprintf(stderr, "[XINPUT] a USB request's wait would have returned early (stale event at 0x%08X); "
                         "it waits for the request now (#%u)\n", MEM32(g_esp + 4), resets);
+    usb_test_late_cancel(g_edx, MEM32(g_esp + 4));
+}
+/*
+ * A USB request that is cancelled just after it finished (crash sub_0028401D+0x456 / +0x474, the controller
+ * driver's start-up: report 95dab3 of build 114, logs/dj/20261219-015401-offline).
+ *
+ * The driver gives a request 50 ms (sub_0027F19A, and timers of its own for the hub and the enumeration), then
+ * cancels it: sub_0028275A(controller, request) marks the endpoint "skip" and links the request into the
+ * controller's cancel list (+0x42C); the deferred routine sub_00284476 later takes it off the endpoint's queue
+ * (sub_002841BD). That one looks for the request's descriptor from HeadP to TailP and, with none there, takes the
+ * empty placeholder at TailP for it: its link is 0xFFFFFFFF, HeadP becomes that, and the next read is the crash.
+ * On the console the request cannot finish between the timeout and the cancel but for a few instructions (one
+ * CPU). Here the deferred routine has a thread of its own, and a PC that stalls during the load makes the
+ * timeout and the answer come together.
+ *
+ * So: a request with no descriptor on its endpoint is not linked (its completion has come, or sits on the done
+ * queue and comes by itself; the caller is told 0, "over"), and the deferred routine drops one that has none by
+ * the time it gets to it, with the same bookkeeping as the completion (sub_00283F6F). One lock keeps the cancel
+ * and the deferred routine apart, as the raised IRQL does on the console. It is recursive: a completion may
+ * cancel another request.
+ *
+ * RECOMP_USB_CANCEL_CHECK=0 is the old behaviour; RECOMP_TEST_USB_LATE_CANCEL=<n> makes the n-th wait of
+ * sub_0027F19A time out on a request that has finished.
+ */
+static CRITICAL_SECTION s_usb_lock;
+static INIT_ONCE s_usb_once = INIT_ONCE_STATIC_INIT;
+static int s_usb_check = 1;
+static uint32_t s_usb_test_event;           /* set: the late cancel under test, to be signalled again */
+static BOOL CALLBACK usb_lock_init(PINIT_ONCE once, PVOID arg, PVOID *ctx)
+{
+    const char *e = getenv("RECOMP_USB_CANCEL_CHECK");
+    (void)once; (void)arg; (void)ctx;
+    s_usb_check = !(e && *e == '0');
+    InitializeCriticalSection(&s_usb_lock);
+    return TRUE;
+}
+static int usb_lock(void)
+{
+    InitOnceExecuteOnce(&s_usb_once, usb_lock_init, NULL, NULL);
+    if (s_usb_check) EnterCriticalSection(&s_usb_lock);
+    return s_usb_check;
+}
+static void usb_unlock(void) { if (s_usb_check) LeaveCriticalSection(&s_usb_lock); }
+static uint32_t usb_read32(uint32_t va)
+{
+    return crowd_guest_ok(va, 4) ? MEM32(va) : 0xFFFFFFFFu;
+}
+#define USB_POOL_BASE 0x003CD0A0u           /* physical 0 of the driver's descriptor pool */
+static int usb_request_queued(uint32_t urb)
+{
+    return usb_cancel_request_queued(usb_read32, MEM32(USB_POOL_BASE), MEM32(urb + 0x10), urb);
+}
+static void usb_cancel_note(const char *where, uint32_t urb)
+{
+    static volatile LONG n;
+    LONG k = InterlockedIncrement(&n);
+    if (k <= 5 || k % 100 == 0)
+        fprintf(stderr, "[USB] request 0x%08X had finished when it was cancelled (%s); left alone "
+                        "(status 0x%08X, flags 0x%02X, #%ld)\n", urb, where, MEM32(urb + 4), MEM8(urb + 0x22), (long)k);
+}
+extern void sub_0027F189(void);            /* the completion of a waited-for request: KeSetEvent(its context) */
+extern void sub_0028275A_gen(void);
+void sub_0028275A(void)                     /* stdcall (controller, request) -> eax */
+{
+    uint32_t urb = MEM32(g_esp + 8), ed;
+    int on = usb_lock();
+    /* +0x22: 1 being cancelled, 2 still in the driver's own list (no descriptors yet). The endpoint's +0x10 bit
+     * 0x10: closing. Those are the driver's own cases. */
+    if (on && !(MEM8(urb + 0x22) & 3u) && (ed = MEM32(urb + 0x10)) != 0 && crowd_guest_ok(ed, 0x28)
+        && !(MEM8(ed + 0x10) & 0x10u) && !usb_request_queued(urb)) {
+        usb_cancel_note("cancel", urb);
+        g_eax = 0;
+        g_esp += 12;
+    } else {
+        sub_0028275A_gen();
+    }
+    usb_unlock();
+    if (s_usb_test_event) {                 /* the test took the signal away: give it back */
+        uint32_t event = s_usb_test_event, eax = g_eax;
+        s_usb_test_event = 0;
+        Sleep(60);                          /* the deferred routine gets to the cancel list first */
+        g_esp -= 4; MEM32(g_esp) = event;
+        g_esp -= 4; MEM32(g_esp) = urb;
+        g_esp -= 4; MEM32(g_esp) = 0;
+        sub_0027F189();
+        g_eax = eax;
+    }
+}
+extern void sub_002841BD_gen(void);
+void sub_002841BD(void)                     /* ecx = controller, edx = frame; in the deferred routine */
+{
+    uint32_t link = g_ecx + 0x42Cu, urb;
+    int guard = 0;
+    while (s_usb_check && (urb = MEM32(link)) != 0 && ++guard < 64) {
+        uint32_t ed = MEM32(urb + 0x10);
+        if (!crowd_guest_ok(ed, 0x28) || usb_request_queued(urb)) { link = urb + 0x24u; continue; }
+        usb_cancel_note("deferred routine", urb);
+        MEM32(link) = MEM32(urb + 0x24);
+        MEM32(urb + 0x24) = 0;
+        MEM8(ed + 0x20) = (uint8_t)(MEM8(ed + 0x20) - 1u);
+        if (!MEM8(ed + 0x20)) { MEM8(ed + 0x10) &= 0xDFu; MEM8(ed + 1) &= 0xBFu; }
+    }
+    sub_002841BD_gen();
+}
+extern void sub_00284476_gen(void);
+void sub_00284476(void)                     /* the controller's deferred routine */
+{
+    usb_lock();
+    sub_00284476_gen();
+    usb_unlock();
+}
+static void usb_test_late_cancel(uint32_t urb, uint32_t event)
+{
+    static int at = -1, n;
+    int i;
+    if (at < 0) at = getenv("RECOMP_TEST_USB_LATE_CANCEL") ? atoi(getenv("RECOMP_TEST_USB_LATE_CANCEL")) : 0;
+    if (at <= 0 || ++n != at) return;
+    for (i = 0; i < 2000 && !MEM32(event + 4); i++) Sleep(1);
+    fprintf(stderr, "[USB] test: request 0x%08X finished after %d ms (status 0x%08X, flags 0x%02X); its wait times out "
+                    "all the same\n", urb, i, MEM32(urb + 4), MEM8(urb + 0x22));
+    MEM32(event + 4) = 0;
+    xbox_KeEventResyncFromGuest(event);
+    s_usb_test_event = event;
 }
 extern void sub_001EBE10_gen(void);
 void sub_001EBE10(void)
