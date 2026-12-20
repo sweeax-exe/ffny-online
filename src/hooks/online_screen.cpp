@@ -6962,9 +6962,8 @@ void gallery_step()
                  "name=Ann\nmatches=42\nwins=27\nlosses=14\ndraws=1\nwin_rate=64\nstreak=3\nbest_streak=7\nrank=12\nmin=3\n"
                  "favorite=%d\nfavorite_name=%s\nranked=1520|10\nteam=12|8|4|0\nffa=9|3|5|1\n"
                  "recent=win|Brooklyn Bruiser|Ben|0\nrecent=loss|Fighter 99|Cal|0\nrecent=win|Ann|Dee|0\n"
-                 "board=1|Kaze|88|20|0\nboard=2|Rex|71|33|0\nboard=3|Nia|64|12|0\nboard=4|Jay|58|41|0\n"
-                 "board=5|Sol|51|27|0\nboard=6|Oz|47|30|0\nboard=7|Vic|40|22|0\nboard=8|Mo|38|19|0\n"
-                 "board=9|Tia|31|25|0\nboard=10|Ann|27|14|0\nboard_page=0\nboard_pages=4\n",
+                 "ranked_classic=1872|92|16|0|5|0|28|14|6|Kingpin II|1903|Kingpin I|promotion|12|340\n"
+                 "ranked_open=1524|260|9|3|5|1|0|2|0|PLACEMENT 2/5|1524|Contender III|\n",
                  main ? main->id : -1, main ? main->name : "");
         G.stats = buf;
         // All servers: US East's, Asia's and South America's rooms as a player in Europe sees them (112, 168, 196 ms)

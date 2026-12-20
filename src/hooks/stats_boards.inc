@@ -53,6 +53,6 @@ void draw_stats_boards(ImDrawList *dl, const Frame &f)
         text(dl, f, g_title, 12, x1, y + 1, best >= floors ? IM_COL32(255, 205, 60, 255) : best ? CREAM : GREY, num, RIGHT, 0.9f);
         rect(dl, f, x0, y + 19, x1 - x0, 4, IM_COL32(255, 255, 255, 28), 2);
         if (best) rect(dl, f, x0, y + 19, (x1 - x0) * best / floors, 4, ORANGE, 2);
-        y += 32;
+        y += 28;
     }
 }
