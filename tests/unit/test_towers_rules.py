@@ -164,6 +164,12 @@ int main(void)
         towers_file_write(runs, best, text, (int)sizeof text);
         printf("tread|%d|%d|%d|%d|%d|%d|%d|%d\n", towers_file_read(text, back, have, best2), have[3], back[3].fighter2,
                back[3].skin2, back[3].roster_n, back[3].floor, best2[3], best2[4]);
+        printf("tplayer|%d|", back[3].ai2);      /* build 124: the A.I. partner stays with the saved climb */
+        tr.ai2 = 1;
+        towers_file_write(runs, best, text, (int)sizeof text);
+        towers_file_read(text, back, have, best2);
+        printf("%d|%d\n", back[3].ai2, back[3].fighter2);
+        tr.ai2 = 0;
         { int okr = towers_file_read("{\"version\":1,\"best\":[5,6,0],\"runs\":[]}", back, have, best2); printf("told|%d|%d\n", okr, best2[0] + best2[1]); }
         printf("tclimber|%d|%d|%d\n", towers_climber_ok(TOWER_TEAM, TOWER_CREATED_FIGHTER, 0), towers_climber_ok(TOWER_TEAM_COMMUNITY,
                1000, 0), towers_opponent2(&a, 1));
@@ -428,6 +434,7 @@ def test_the_team_towers(out):
     assert len(set(seen)) == 88 and 55 not in seen and 22 not in seen
     assert fl[1][3] == 0 and fl[3][3] == 1 and fl[7][3] == 2
     assert row(out, 'tread') == ['1', '1', '22', '1', '88', '5', '9', '4']
+    assert row(out, 'tplayer') == ['0', '1', '22']
     assert row(out, 'told') == ['1', '11']      # a file of three towers still reads
     assert row(out, 'tclimber') == ['0', '1', '-1']
 

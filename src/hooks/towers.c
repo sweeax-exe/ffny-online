@@ -44,6 +44,7 @@
 #define G_RESULTS       0x003BE130u     /* the result history: 16-byte records, u16 code at +0xE */
 #define G_RESULT_COUNT  0x003BE624u
 #define RESULTS_MAX     ((G_RESULT_COUNT - G_RESULTS) / 0x10u)
+#define PARTNER_LEVEL   2u              /* build 124: the A.I. partner's slot word: Hard on every floor */
 #define PLAYER_LEVEL    1u              /* the climber's own slot word: Normal (the momentum scale reads slot 0's) */
 /* build 108, The Weekly's twists (docs/research/cheat-menu.md, dizzy.md): the tank (regeneration's ceiling), the
  * fields sub_001A4F30 derives from the maximum (+0x360, the stun cap +0x378 = half of it), the real momentum meter
@@ -730,6 +731,7 @@ static int ids_have(const char *list, int a)
  * an offline climb with another roster). Five Boroughs: the service names the community fighters (1000 and up) the
  * run keeps (the live ones now); the others are dropped from pool[] (*pool_n shrinks) before the run is built. */
 static int g_start_f2 = -1, g_start_s2;    /* build 106: player 2 of the team run being started (-1: none) */
+static int g_start_ai2;                    /* build 124: fighter 2 is an A.I. partner */
 static char g_start_week[12];              /* build 108: the week of the Weekly run being started */
 
 static int net_start(int tower, int fighter, int skin, int *pool, int *pool_n, const int *venues, int venue_n,
@@ -746,10 +748,12 @@ static int net_start(int tower, int fighter, int skin, int *pool, int *pool_n, c
         /* build 108: the partner token of player 2's sign-in on this PC (towers_partner.c); else (tests) a session
          * of player 2's own from RECOMP_TOWERS_PARTNER_TOKEN */
         const char *env = getenv("RECOMP_TOWERS_PARTNER_TOKEN");
-        if (!towers_partner_token(partner, (int)sizeof partner, partner_name, (int)sizeof partner_name) && env && *env &&
+        if (g_start_ai2) env = NULL;    /* build 124: nobody is player 2, whoever signed in before */
+        else if (!towers_partner_token(partner, (int)sizeof partner, partner_name, (int)sizeof partner_name) && env && *env &&
             strlen(env) < sizeof partner)
             snprintf(partner, sizeof partner, "%s", env);
         n += snprintf(json + n, sizeof json - (size_t)n, "\"fighter2\":%d,\"skin2\":%d,", g_start_f2, g_start_s2);
+        if (g_start_ai2) n += snprintf(json + n, sizeof json - (size_t)n, "\"ai2\":1,");
         if (partner[0] && !strchr(partner, '"') && !strchr(partner, '\\'))
             n += snprintf(json + n, sizeof json - (size_t)n, "\"partner\":\"%s\",", partner);
         else partner[0] = 0;
@@ -814,7 +818,8 @@ static int net_start(int tower, int fighter, int skin, int *pool, int *pool_n, c
     }
     fprintf(stderr, "[TOWERS] service: run %s, seed %08X, %d floors, roster %s, %s%s\n", run, *seed, kv_int(reply, "floors"),
             kv(reply, "roster", v, sizeof v) ? v : "?", *board ? "on the board" : "off the board: ", *board ? "" : why);
-    if (TOWER_IS_TEAM(tower)) {     /* build 108: player 2 as the service recorded them */
+    if (TOWER_IS_TEAM(tower) && g_start_ai2) fprintf(stderr, "[TOWERS] service: an A.I. partner plays\n");
+    else if (TOWER_IS_TEAM(tower)) {     /* build 108: player 2 as the service recorded them */
         char rec[64];
         kv(reply, "partner", rec, sizeof rec);
         if (rec[0]) fprintf(stderr, "[TOWERS] service: player 2 is %s (signed in)\n", rec);
@@ -966,7 +971,7 @@ static int arm_fight(void)
         am.type = ONLINE_MODE_TEAM;
         am.count = 4;
         am.fighter[1] = g_run.fighter2;
-        am.pad[1] = 1;
+        am.pad[1] = g_run.ai2 ? -1 : 1;     /* build 124: the A.I. partner, a CPU on the players' side */
         am.skin[1] = g_run.skin2;
         am.fighter[2] = opp;
         am.fighter[3] = towers_opponent2(&g_run, g_run.floor);
@@ -1006,7 +1011,7 @@ static uint32_t new_seed(void)
     return towers_next32(&s);
 }
 
-static int start_run(int tower, int fighter, int skin, int fighter2, int skin2, const TowerCreated *cp, const TowerCreated *cp2);
+static int start_run(int tower, int fighter, int skin, int fighter2, int skin2, int ai2, const TowerCreated *cp, const TowerCreated *cp2);
 
 static int start_weekly(int fighter, int skin);
 
@@ -1014,10 +1019,10 @@ int towers_start(int tower, int fighter, int skin, const TowerCreated *cp)
 {
     if (tower == TOWER_WEEKLY) return start_weekly(fighter, skin);
     if (tower != TOWER_UPTOWN && tower != TOWER_FIVE_BOROUGHS) return 0;
-    return start_run(tower, fighter, skin, -1, 0, cp, NULL);
+    return start_run(tower, fighter, skin, -1, 0, 0, cp, NULL);
 }
 
-int towers_start_team(int tower, int fighter, int skin, int fighter2, int skin2, const TowerCreated *cp, const TowerCreated *cp2)
+int towers_start_team(int tower, int fighter, int skin, int fighter2, int skin2, int ai2, const TowerCreated *cp, const TowerCreated *cp2)
 {
     if (!TOWER_IS_TEAM(tower) || fighter2 < 0) return 0;
     if (!towers_climber_ok(tower, fighter2, ONLINE_NEW_FIGHTER(fighter2))) {
@@ -1025,7 +1030,7 @@ int towers_start_team(int tower, int fighter, int skin, int fighter2, int skin2,
         fprintf(stderr, "[TOWERS] %s: player 2's fighter %d is not a standard fighter: no new climb\n", towers_name(tower), fighter2);
         return 0;
     }
-    return start_run(tower, fighter, skin, fighter2, skin2, cp, cp2);
+    return start_run(tower, fighter, skin, fighter2, skin2, ai2 != 0, cp, cp2);
 }
 
 /* Ticket #330: the new run's climber `who` is a created fighter: the one named, else the player's pick now. */
@@ -1053,7 +1058,7 @@ static int run_fighters_gone(const TowerRun *run)
     return 0;
 }
 
-static int start_run(int tower, int fighter, int skin, int fighter2, int skin2, const TowerCreated *cp, const TowerCreated *cp2)
+static int start_run(int tower, int fighter, int skin, int fighter2, int skin2, int ai2, const TowerCreated *cp, const TowerCreated *cp2)
 {
     static int pool[TOWER_MAX_ROSTER];
     int venues[TOWER_MAX_VENUES], n, vn, ok, board = 0, online, team = TOWER_IS_TEAM(tower);
@@ -1077,6 +1082,7 @@ static int start_run(int tower, int fighter, int skin, int fighter2, int skin2, 
     g_net_bosses = 0;
     g_start_f2 = fighter2;
     g_start_s2 = skin2;
+    g_start_ai2 = team && ai2;
     if (fighter >= FB_OWN_FIRST || fighter2 >= FB_OWN_FIRST)    /* build 118: never on the boards */
         fprintf(stderr, "[TOWERS] %s: an offline character climbs: an offline climb, not reported\n", towers_name(tower));
     online = n > 0 && vn > 0 && fighter < FB_OWN_FIRST && fighter2 < FB_OWN_FIRST ? net_start(tower, fighter, skin, pool, &n, venues, vn, &seed, run, &board, why, (int)sizeof why) : 0;
@@ -1094,6 +1100,7 @@ static int start_run(int tower, int fighter, int skin, int fighter2, int skin2, 
         return 0;
     }
     g_run.started = (long long)time(NULL);
+    g_run.ai2 = g_start_ai2;
     keep_created(0, fighter, cp);
     if (team) keep_created(1, fighter2, cp2);
     if (online) {
@@ -1112,8 +1119,8 @@ static int start_run(int tower, int fighter, int skin, int fighter2, int skin2, 
     g_last_floor = 0;
     g_last_opp = g_last_venue = g_last_opp2 = -1;
     g_draw_loss = 0;
-    if (team) fprintf(stderr, "[TOWERS] team run: player 1 fighter %d (skin %d), player 2 fighter %d (skin %d)\n", fighter, skin,
-                      fighter2, skin2);
+    if (team) fprintf(stderr, "[TOWERS] team run: player 1 fighter %d (skin %d), %s fighter %d (skin %d)\n", fighter, skin,
+                      g_run.ai2 ? "A.I. partner" : "player 2", fighter2, skin2);
     fprintf(stderr, "[TOWERS] run start: %s, seed %08X, fighter %d (skin %d), %d floors, %d venues, roster %08X, %s\n",
             towers_name(tower), g_run.seed, fighter, skin, g_run.floors, g_run.venue_n, g_run.roster_hash,
             online ? (board ? "on the service, board" : "on the service, off the board") : "offline");
@@ -1629,7 +1636,7 @@ void towers_match_start(void)
         MEM32(G_SLOT_LEVEL) = PLAYER_LEVEL;
         MEM32(G_SLOT_LEVEL + 4u) = (uint32_t)g_rules.cpu_level;
         if (TOWER_IS_TEAM(g_run.tower)) {   /* the players in slots 0 and 1, the CPUs in 2 and 3 */
-            MEM32(G_SLOT_LEVEL + 4u) = PLAYER_LEVEL;
+            MEM32(G_SLOT_LEVEL + 4u) = g_run.ai2 ? PARTNER_LEVEL : PLAYER_LEVEL;
             MEM32(G_SLOT_LEVEL + 8u) = MEM32(G_SLOT_LEVEL + 12u) = (uint32_t)g_rules.cpu_level;
             fprintf(stderr, "[TOWERS] team floor %d set up: slot levels %u %u %u %u\n", g_run.floor, MEM32(G_SLOT_LEVEL),
                     MEM32(G_SLOT_LEVEL + 4u), MEM32(G_SLOT_LEVEL + 8u), MEM32(G_SLOT_LEVEL + 12u));
@@ -1665,6 +1672,9 @@ void towers_step(void)
     if (g_state != TOWERS_FIGHTING) { unlock(); return; }
     g_step++;
     if (!g_decided && MEM32(me + F_SLOT) != 0xFFFFFFFFu) log_step(MEM32(me + F_PAD_HELD) & 0xFFFFFu);
+    if (team && g_run.ai2 && !g_decided && g_step % 900u == 0)     /* build 124: how the A.I. partner's fight goes */
+        fprintf(stderr, "[TOWERS] A.I. partner's fight at step %u: health %d%% %d%% against %d%% %d%%\n", g_step, side_health(me, 1),
+                side_health(me + STRIDE, 1), side_health(me + 2u * STRIDE, 1), side_health(me + 3u * STRIDE, 1));
     towers_ai_step(g_step, g_decided);      /* the CPU slot's AI words for this floor, before the step's AI pass */
     {   /* tests: RECOMP_TEST_TOWERS_EXIT_IN_FIGHT=<floor> ends the game 4 s into that floor's fight (a closed or crashed
          * game: the next start must count it as a loss) */
@@ -1899,7 +1909,7 @@ static DWORD WINAPI test_pair_then_start(LPVOID arg)
     }
     fprintf(stderr, "[TOWERS] test: partner sign-in %s (%s)\n", pv.state == PARTNER_SIGNED ? "done" : "not done",
             pv.state == PARTNER_SIGNED ? pv.name : pv.why);
-    if (!towers_start_team(a[0], a[1], a[2], a[3], a[4], NULL, NULL)) fprintf(stderr, "[TOWERS] test: the team run did not start\n");
+    if (!towers_start_team(a[0], a[1], a[2], a[3], a[4], 0, NULL, NULL)) fprintf(stderr, "[TOWERS] test: the team run did not start\n");
     return 0;
 }
 
@@ -1927,7 +1937,8 @@ static void test_start(void)
             if (h) CloseHandle(h);
             return;
         }
-        if (!towers_start_team(tower, f1, s1, f2, s2, NULL, NULL)) fprintf(stderr, "[TOWERS] test: the team run did not start\n");
+        if (!towers_start_team(tower, f1, s1, f2, s2, env_int("RECOMP_TEST_TOWERS_AI2", 0), NULL, NULL))
+            fprintf(stderr, "[TOWERS] test: the team run did not start\n");
         return;
     }
     if (!towers_start(tower, fighter, skin, NULL)) fprintf(stderr, "[TOWERS] test: the run did not start\n");
@@ -2089,6 +2100,7 @@ void towers_view(TowersView *out)
     out->team = TOWER_IS_TEAM(g_run.tower);
     out->fighter2 = out->team ? g_run.fighter2 : -1;
     out->skin2 = g_run.skin2;
+    out->ai2 = out->team && g_run.ai2;
     out->last_opponent2 = g_last_opp2;
     out->next_opponent2 = towers_opponent2(&g_run, g_run.floor);
     out->since = g_since;

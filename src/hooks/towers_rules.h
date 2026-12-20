@@ -65,6 +65,7 @@ typedef struct TowerRun {
     uint32_t seed;
     int fighter, skin;          /* the climber: Battle-mode ID (99 a created fighter, 1000+ a community one), skin */
     int fighter2, skin2;        /* the team towers: player 2's fighter (pad 1, slot 1) */
+    int ai2;                    /* build 124, the team towers: slot 1 is an A.I. partner (TOWER_PARTNER_LEVEL), no player 2 */
     int roster_n;               /* the IDs in roster[]: 2 a floor in the team towers; 0: floors (one a floor) */
     int floors;                 /* how tall this run's tower is: the roster's size (team: half of it) */
     int floor;                  /* the floor fought next, 1..floors; floors + 1 once the top is beaten */

@@ -4059,6 +4059,86 @@ def towers_team(timeout=None, lock_timeout=None, log=None, keep_roots=False, ext
     return result
 
 
+def towers_team_ai(timeout=None, lock_timeout=None, log=None, keep_roots=False, extra_env=None, out_dir=None):
+    """Build 124, the Team Tower with an A.I. partner: one player, one pad, signed in on a local account service
+    (FFNY_SERVER_DIR: a server checkout whose towers take ai2). One copy after the other on one run file:
+    1. The climb made on the screens (the fighter, X for an A.I. partner, the partner's fighter, A): slot 1 is a CPU on
+       Hard, two floors won by the test knockout and saved, SAVE AND QUIT.
+    2. Resumed: still an A.I. partner; the player stands still, so the partner fights alone against both CPUs to the
+       natural end: the CPUs must have lost health (the partner attacks them).
+    3. The board: the climb's row says A.I."""
+    import shutil
+    import urllib.request
+    t0 = time.time()
+    s = copies.Session("towersteamai", lock_timeout=lock_timeout, log=log, keep_roots=keep_roots).open()
+    result = {"scenario": "towersteamai", "ok": False}
+    shots, problems, phases = [], [], []
+    try:
+        h = harness()
+        acc_port = 18960 + (os.getpid() % 20) * 2
+        tokens = s.accounts(acc_port, ["Copy 0", "Copy 1"], extra=["-towers"])
+        towers_file = os.path.join(s.dir, "towers-team-ai.json")
+        base = dict(VIRTUAL_PAD_ENV, RECOMP_INPUT_VIRTUAL_PADS="1", RECOMP_SCRIPT_ANCHOR=TITLE_ANCHOR,
+                    RECOMP_TOWERS_FILE=towers_file, RECOMP_OVERLAY_SHOT_MS="500",
+                    RECOMP_ACCOUNT_SERVER="127.0.0.1:%d" % acc_port, RECOMP_ACCOUNT_TEST_TOKEN=tokens["Copy 0"],
+                    RECOMP_TOWERS_PARTNER_TOKEN=tokens["Copy 1"])     # never sent: nobody is player 2
+
+        def phase(i, name, env, until, plan):
+            e = dict(base, **env)
+            e.update(extra_env or {})
+            c, ok = _towers_phase(s, i, e, until, shots, plan, timeout or 900)
+            text = logparse.read_text(c.log)
+            p = {"phase": name, "reached": ok, "log": _relpath(c.log),
+                 "levels": re.findall(r"team floor (\d+) set up: slot levels (\d+ \d+ \d+ \d+)", text),
+                 "health": re.findall(r"A\.I\. partner's fight at step (\d+): health (\d+)% (\d+)% against (\d+)% (\d+)%", text),
+                 "decided": re.findall(r"floor (\d+) decided at step (\d+): ([^;]+)", text)}
+            phases.append(p)
+            if not ok:
+                problems.append("%s: not reached: %s" % (name, until[1]))
+            if not p["levels"] or any(lv.split()[:2] != ["1", "2"] for _, lv in p["levels"]):
+                problems.append("%s: the partner is not on Hard (%s)" % (name, p["levels"]))
+            problems.extend("%s: %s" % (name, f) for f in _faults(text))
+            return text
+
+        text = phase(0, "ai-pick", {"RECOMP_TEST_OPEN_ONLINE": "towers", "RECOMP_TEST_OVERLAY_PAD": "r,r,r,a,a,x,r,r,a,u,u,a",
+                                    "RECOMP_TEST_KO_STEP": "900,0", "RECOMP_TEST_TOWERS_QUIT": "2",
+                                    "RECOMP_PAD_SCRIPT": h.build_pad_script(["getscreeninfo(intmain/mainmenu=lt@0.5"],
+                                                                            online_tail(4, 4, False))},
+                     (1, "save and quit"), [("test pad: u", 1, 0.8, "a1-start-card"), ("set up: slot levels", 1, 10, "a1-fight")])
+        if "service: an A.I. partner plays" not in text:
+            problems.append("ai-pick: the start did not name an A.I. partner")
+        try:
+            with open(towers_file, encoding="utf-8") as f:
+                run = next((r for r in json.load(f).get("runs", []) if r.get("tower") == 4), {})
+        except (OSError, ValueError):
+            run = {}
+        if run.get("ai2") != 1 or run.get("floor") != 3:
+            problems.append("ai-pick: the saved climb is ai2 %s, floor %s" % (run.get("ai2"), run.get("floor")))
+        phase(1, "ai-resume", {"RECOMP_TEST_TOWERS": "4,resume", "RECOMP_TEST_TOWERS_END": "a",
+                               "RECOMP_PAD_SCRIPT": h.build_pad_script(["getscreeninfo(intmain/mainmenu=lt@0.5"],
+                                                                     # A closes the game's first-time hints (WEAPON)
+                                                                     h.raw_stages(["game.startgame(=a@25+15x40"]))},
+              (1, "decided at step"), [("set up: slot levels", 1, 20, "a2-fight-20s"), ("set up: slot levels", 1, 45, "a2-fight-45s")])
+        hurt = [x for x in phases[-1]["health"] if int(x[3]) < 100 or int(x[4]) < 100]
+        if not hurt:
+            problems.append("ai-resume: the partner never hurt a CPU (%s)" % phases[-1]["health"])
+        with urllib.request.urlopen("http://127.0.0.1:%d/api/towers/board?format=text&tower=4&season=all" % acc_port, timeout=5) as r:
+            board = [l for l in r.read().decode("utf-8", "replace").splitlines() if l.startswith("row=")]
+        result["board"] = board
+        if not any(re.match(r"row=4\|1\|\d+\|Copy 0\|[23]\|.*\|A\.I\.\|%s$" % run.get("fighter2"), l) for l in board):
+            problems.append("board: no Copy 0 + A.I. row")
+        if out_dir:
+            os.makedirs(out_dir, exist_ok=True)
+            for sh in shots:
+                src = sh if os.path.isabs(sh) else os.path.join(machine.REPO, sh)
+                if os.path.isfile(src):
+                    shutil.copy2(src, os.path.join(out_dir, os.path.basename(src)))
+        result.update({"ok": not problems, "phases": phases, "problems": problems, "shots": shots})
+    finally:
+        _finish(s, result, t0)
+    return result
+
+
 def _created_saves(fixture):
     """The save fixture's created fighters, newest first as the game lists them: (key, name, folder of the save)."""
     top = os.path.join(fixture, "save") if os.path.isdir(os.path.join(fixture, "save")) else fixture

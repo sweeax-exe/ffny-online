@@ -6905,7 +6905,7 @@ void gallery_step()
                                          "towers-boss", "towers-card", "towers-first", "towers-draw", "towers-lost", "towers-cleared",
                                          "towers-board", "towers-board-all", "towers-art", "towers-starting",
                                          // build 108: the Team Tower's player 2 sign-in (the code, the name, signed in)
-                                         "towers-pair", "towers-pair-confirm", "towers-start-team",
+                                         "towers-pair", "towers-pair-confirm", "towers-start-team", "towers-team-join", "towers-start-ai",
                                          // build 86: RUN THE STREETS (closed test): the hub entry, the page, its CPU count
                                          "hub-rts", "rts", "rts-online",
                                          // build 98: the tile hub (MY MUSIC chosen in the bar; every tile and chip shown)

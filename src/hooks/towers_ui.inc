@@ -53,6 +53,7 @@ struct TowersUi {
     bool team_comm = false;
     int team_stage = 0;
     int pick2 = -1, pick2_skin = 0;
+    bool pick_ai = false;           // build 124: X on player 2's card: the second fighter is an A.I. partner, no player 2
     TowerCreated pick_cp = {}, pick2_cp = {};   // ticket #330: which created fighter each picked (fighter 99)
     bool rules = false;             // Y: the rules panel over the page
     int card = 0;                   // 0 the towers, 1 the saved run's card, 2 the start card
@@ -578,7 +579,7 @@ void draw_floor_column(ImDrawList *dl, const Frame &f, int tower, float cx, floa
 const char *tower_sub(int tower)
 {
     return tower == TOWER_UPTOWN ? "EVERY FIGHTER, ONE BY ONE" : tower == TOWER_FIVE_BOROUGHS ? "THE WHOLE CITY, COMMUNITY TOO"
-           : TOWER_IS_TEAM(tower) ? "TWO PLAYERS, TWO CONTROLLERS" : "A NEW TOWER EVERY WEEK";
+           : TOWER_IS_TEAM(tower) ? "WITH A FRIEND OR AN A.I." : "A NEW TOWER EVERY WEEK";
 }
 
 std::string tower_desc(int tower)
@@ -591,7 +592,7 @@ std::string tower_desc(int tower)
         return "Uptown's fighters plus every community fighter and venue you have, as tall as your roster. Chapters of "
                "10 floors, each ending on a boss. Your climb is saved after every floor. One loss and the climb is over.";
     if (TOWER_IS_TEAM(tower))
-        return std::string("Two players on this PC, two controllers, 2 vs 2 against a CPU team on every floor. Both CPUs get "
+        return std::string("2 vs 2 against a CPU team on every floor: a friend on a second controller, or an A.I. partner. Both CPUs get "
                "stronger up the tower; boss pairs every 10 floors, Crow and Blaze at the top. Saved after every floor, one loss "
                "and the climb is over. ") + (tower == TOWER_TEAM ? "STANDARD: the game's own fighters only (LB / RB to change)."
                : "WITH COMMUNITY: community fighters too, its own board (LB / RB to change).");
@@ -668,7 +669,7 @@ void towers_rules_panel(ImDrawList *dl, const Frame &f, int tower)
     }
     const char *own = tower == TOWER_UPTOWN ? "Uptown: the original fighters; saved after every floor. Standard fighters only: no created or community fighter climbs it."
                     : tower == TOWER_FIVE_BOROUGHS ? "Five Boroughs: community fighters and venues too. Saved after every floor; one loss and the climb starts over. The board counts official packs only."
-                    : TOWER_IS_TEAM(tower) ? "Team Tower: 2 vs 2, player 2 on the second controller. Both CPUs climb with you. Standard and With community have their own boards."
+                    : TOWER_IS_TEAM(tower) ? "Team Tower: 2 vs 2, with player 2 on the second controller or an A.I. partner on Hard (marked A.I. on the board). Standard and With community have their own boards."
                     : "The Weekly: 20 floors and a twist a week, from the server.";
     text(dl, f, g_title, 12, 140, y + 4, CREAM, own, LEFT, 0.8f, 370);
     float hx = 254;
@@ -772,7 +773,7 @@ void towers_run_card(ImDrawList *dl, const Frame &f, int tower, const TowerRun *
             name2 = tw_climber_label(f2, saved ? saved->cp[1] : TWU.pick2_cp);
         }
     }
-    text(dl, f, g_title, 11, 220, 296, GREY, TOWER_IS_TEAM(tower) ? "THE TEAM" : "THE CLIMBER", CENTER, 0.8f);
+    text(dl, f, g_title, 11, 220, 296, GREY, !TOWER_IS_TEAM(tower) ? "THE CLIMBER" : (saved ? saved->ai2 != 0 : TWU.pick_ai) ? "YOU + A.I. PARTNER" : "THE TEAM", CENTER, 0.8f);
     std::string team = name2.empty() ? name : name + "  +  " + name2;
     float size = std::min(15.0f, fit_size(f, g_title, 15, team.c_str(), 110));
     if (name2.empty() || size >= 9) text(dl, f, g_title, size, 220, 308, WHITE, team.c_str(), CENTER, 1.0f);
@@ -1057,10 +1058,20 @@ void draw_towers_page(ImDrawList *dl, const Frame &f, const Pad &pad, ImVec2 dis
         glass(dl, f, 170, 300, 300, 30, 8, IM_COL32(14, 30, 18, 255), 0.9f);
         text(dl, f, g_title, 14, 320, 306, with_alpha(TOWER_COL[tower - 1], 0.55f + 0.45f * pulse),
              "PLAYER 2: PRESS A ON YOUR CONTROLLER", CENTER, 1.0f);
-        hint(dl, f, 280, 336, "b", "BACK");
+        float hx = 214;
+        hx += hint(dl, f, hx, 336, "x", "A.I. PARTNER");      // build 124
+        hint(dl, f, hx, 336, "b", "BACK");
         if (pad.b) { TWU.card = 0; TWU.team_stage = 0; return; }
+        if (!gallery_on() && pad.x) {
+            TWU.team_stage = 3;
+            TWU.pick_ai = true;
+            say("Pick your A.I. partner.", 4000);
+            open_fighters_for(true);
+            return;
+        }
         if (!gallery_on() && tw_p2_pressed_a()) {
             TWU.team_stage = 3;
+            TWU.pick_ai = false;
             say("Player 2: pick your fighter.", 4000);
             open_fighters_for(true);
         }
@@ -1081,9 +1092,14 @@ void draw_towers_page(ImDrawList *dl, const Frame &f, const Pad &pad, ImVec2 dis
             say(why && *why ? why : "This tower cannot be built on this PC: no fighters or venues were read from the game.", 8000);
         }
         bool signed_now = gallery_on() || towers_signed_in();     // build 99: the rule towers.c posts runs by
-        bool team = TOWER_IS_TEAM(tower) && signed_now;         // build 108: player 2's own account
-        text(dl, f, g_hand, 11, 320, 318, signed_now ? GOLD : GREY, signed_now ? "Signed in: this climb goes on the board." :
+        bool ai = TOWER_IS_TEAM(tower) && TWU.pick_ai;          // build 124: no player 2 to sign in
+        bool team = TOWER_IS_TEAM(tower) && signed_now && !ai;  // build 108: player 2's own account
+        text(dl, f, g_hand, 11, 320, TOWER_IS_TEAM(tower) ? 323.0f : 318.0f, signed_now ? GOLD : GREY, signed_now ? "Signed in: this climb goes on the board." :
              "Signed out: an offline climb, not on the board.", CENTER, 0.8f);
+        if (ai) {
+            text(dl, f, g_title, 11, 290, 258, CREAM, "A.I. PARTNER: HARD", LEFT, 0.8f, 180);
+            text(dl, f, g_hand, 10, 290, 273, GREY, "Fights beside you on every floor. Marked A.I. on the board.", LEFT, 0.6f, 190);
+        }
         if (team) {
             PartnerView pv = tw_partner();
             bool p2 = pv.state == PARTNER_SIGNED;
@@ -1107,9 +1123,10 @@ void draw_towers_page(ImDrawList *dl, const Frame &f, const Pad &pad, ImVec2 dis
         else if (pad.a && !gallery_on()) {
             int t = tower, pick = TWU.pick, skin = TWU.pick_skin, pick2 = TWU.pick2, skin2 = TWU.pick2_skin;
             TowerCreated cp = TWU.pick_cp, cp2 = TWU.pick2_cp;
+            int ai2 = TWU.pick_ai;
             TWU.starting = 1;
             if (TOWER_IS_TEAM(t))
-                std::thread([=]() { TWU.starting = towers_start_team(t, pick, skin, pick2, skin2, &cp, &cp2) ? 2 : 3; }).detach();
+                std::thread([=]() { TWU.starting = towers_start_team(t, pick, skin, pick2, skin2, ai2, &cp, &cp2) ? 2 : 3; }).detach();
             else
                 std::thread([=]() { TWU.starting = towers_start(t, pick, skin, &cp) ? 2 : 3; }).detach();
         }
@@ -1184,6 +1201,7 @@ void towers_fighter_chosen(int fighter)
         TWU.pick = fighter;
         TWU.pick_skin = S.pick_skin;
         TWU.pick2 = -1;
+        TWU.pick_ai = false;
         TWU.team_stage = 2;
         TWU.card = 3;
         S.page = TOWERS;
@@ -1615,6 +1633,12 @@ bool towers_gallery(const std::string &p)
     else if (p == "towers-starting") { TWU.sel = 0; TWU.card = 2; TWU.pick = 22; TWU.pick_skin = 0; G_towers_starting = true; }
     else if (p == "towers-saved") TWU.card = 1;
     else if (p == "towers-start") { TWU.sel = 1; TWU.card = 2; TWU.pick = 22; TWU.pick_skin = 0; }
+    else if (p == "towers-team-join" || p == "towers-start-ai") {    // build 124: player 2 or an A.I. partner
+        TWU.sel = 3; TWU.team_comm = false; TWU.pick = 55; TWU.pick_skin = 0;
+        TWU.pick_ai = p == "towers-start-ai";
+        TWU.pick2 = TWU.pick_ai ? 22 : -1; TWU.pick2_skin = 0;
+        TWU.card = TWU.pick_ai ? 2 : 3;
+    }
     else if (p == "towers-pair" || p == "towers-pair-confirm" || p == "towers-start-team") {     // build 108
         TWU.sel = 3; TWU.team_comm = false; TWU.pick = 55; TWU.pick_skin = 0; TWU.pick2 = 22; TWU.pick2_skin = 0;
         TWU.card = p == "towers-start-team" ? 2 : 5;

@@ -277,10 +277,10 @@ int towers_file_write(const TowerRun *const runs[TOWER_COUNT], const int best[TO
         PUT("%s\n{\"tower\":%d,\"seed\":%u,\"fighter\":%d,\"skin\":%d,\"floors\":%d,\"floor\":%d,\"hash\":%u,"
             "\"health\":%d,\"climb_ms\":%u,\"interrupted\":%d,\"in_fight\":%d,\"draws\":%d,\"skipped\":%d,"
             "\"started\":%lld,\"refights\":%d,\"board\":%d,\"net_next\":%d,\"run\":\"%s\",\"fighter2\":%d,"
-            "\"skin2\":%d,\"roster_n\":%d,",
+            "\"skin2\":%d,\"ai2\":%d,\"roster_n\":%d,",
             first ? "" : ",", r->tower, r->seed, r->fighter, r->skin, r->floors, r->floor, r->roster_hash, r->health_pct,
             r->climb_ms, r->interrupted, r->in_fight, r->draws, r->skipped, r->started, r->refights, r->board, r->net_next, r->run_id,
-            r->fighter2, r->skin2, towers_roster_len(r));
+            r->fighter2, r->skin2, r->ai2 ? 1 : 0, towers_roster_len(r));
         if (r->tower == TOWER_WEEKLY) PUT("\"twist\":%d,\"week\":\"%s\",\"week_end\":%lld,", r->twist, r->week, r->week_end);
         n = put_created(out, n, size, 1, r->fighter, &r->cp[0]);
         if (TOWER_IS_TEAM(r->tower)) n = put_created(out, n, size, 2, r->fighter2, &r->cp[1]);
@@ -411,8 +411,9 @@ int towers_file_read(const char *text, TowerRun runs[TOWER_COUNT], int have[TOWE
             read_int(p, close, "net_next", &r.net_next);
             read_int(p, close, "fighter2", &r.fighter2);
             read_int(p, close, "skin2", &r.skin2);
+            read_int(p, close, "ai2", &r.ai2);      /* build 124; a run file from before it: 0, a player */
             read_int(p, close, "roster_n", &r.roster_n);
-            if (!TOWER_IS_TEAM(tower)) r.roster_n = 0;
+            if (!TOWER_IS_TEAM(tower)) r.roster_n = r.ai2 = 0;
             if (r.fighter == TOWER_CREATED_FIGHTER) read_created(p, close, 1, &r.cp[0]);
             if (TOWER_IS_TEAM(tower) && r.fighter2 == TOWER_CREATED_FIGHTER) read_created(p, close, 2, &r.cp[1]);
             if (tower == TOWER_WEEKLY) {    /* build 108: the week's twist, the week and its end */
