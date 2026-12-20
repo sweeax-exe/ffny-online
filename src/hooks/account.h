@@ -33,8 +33,7 @@ void account_report_match(const char *json);
  * timeout_ms, once per run. Copies json first and allocates nothing of ours. Returns the HTTP
  * status, 0 when no answer came in time, -1 when not sent (not signed in, already sent). */
 int account_report_crash(const char *json, unsigned timeout_ms);
-void account_fetch_stats(void);                 /* the statistics and the leaderboard, in the background */
-void account_fetch_stats_page(int page);        /* the same with that leaderboard page (10 places, 0 = top 10) */
+void account_fetch_stats(void);                 /* the statistics and the last fights, in the background */
 int account_stats_busy(void);
 /* The statistics in the service's text form ("key=value" lines, newest fetch); 0 if none yet. */
 int account_stats(char *out, int size);

@@ -2784,7 +2784,7 @@ static void news_card(ImVec2 a, ImVec2 b, float s)
             while (*line == ' ') line++;
         }
     } else {
-        snprintf(title, sizeof(title), "News, events and the leaderboard");
+        snprintf(title, sizeof(title), "News and events");
     }
     char shown[1024];
     snprintf(shown, sizeof(shown), "%s", line);

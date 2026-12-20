@@ -48,7 +48,7 @@ Choose **ONLINE** in the main menu (the poster in the bottom-left slot):
   input delay set from the players' pings. The relay server only forwards inputs; it never sees
   game data.
 - **Updates** arrive through the launcher, signed, so you and your friends stay on the same build.
-- **Stats and leaderboard** (build 13): signed in with Discord, MY STATS shows your record, main fighter and last fights, with a leaderboard; PLAYERS ONLINE shows who is around. On the Discord: `/profile` and `/leaderboard`.
+- **Stats** (build 13): signed in with Discord, MY STATS shows your record, main fighter and last fights (RANKED MATCH and the towers have leaderboards); PLAYERS ONLINE shows who is around. On the Discord: `/profile` and `/leaderboard`.
 - **The crowd stays in sync** (build 13): crowd catches, holds and weapons work online, the same on every PC.
 - **Sign in with Discord** (optional, launcher → Online): you appear online with your Discord name;
   ranked play builds on it. Only your Discord name, id and avatar are stored

@@ -1024,7 +1024,6 @@ struct State {
     int hub_sel = 0, rooms_sel = 0, settings_sel = 0, fighter_sel = 0, fighter_top = 0, vote_sel = 0, voice_sel = 0;
     bool p2p_ask = false;           // VOICE: DIRECT CONNECTION turned on, its IP notice waits for A (draw_voice)
     int quick_mode = 0;             // index into online_modes
-    int stats_page = 0;             // MY STATS: the leaderboard page
     NetRoomSettings settings;
     bool settings_init = false;
     // build 110: the VENUES checklist over the room settings (CUSTOM): open, its cursor, its first shown row, the
@@ -2547,7 +2546,7 @@ void draw_servers(ImDrawList *dl, const Frame &f, const Pad &pad)
     else
         door_text(dl, f, &tex("ui/online_icon.png"), "SERVER", "SERVERS WORLDWIDE",
                   "The nearest one gives the lowest ping. When nobody is there, Quick Match looks on the other servers "
-                  "too. Your account, stats and the leaderboard are the same on all.");
+                  "too. Your account and your stats are the same on all.");
     if (checking) {
         float t = (float)(GetTickCount64() % 1200) / 1200.0f;
         rect(dl, f, 50, 92 + rows * pitch - 6, 262, 2, IM_COL32(255, 255, 255, 25), 1);
@@ -2582,7 +2581,7 @@ void draw_hub(ImDrawList *dl, const Frame &f, const Pad &pad)
                                          "PLAYERS ONLINE", "VOICE CHAT", "LEAVE", "TURF WAR", "TOURNAMENT MATCH", "MY CREW",
                                          "RUN THE STREETS", "FIGHT COMPLEX", "TOWERS", "FACTION WAR" };
     static const char *const subs[] = { "STRAIGHT INTO A FIGHT", "ONE ON ONE FOR YOUR RATING", "OPEN ROOMS", "YOUR RULES",
-                                        "RECORD AND LEADERBOARD", "WHO IS AROUND", "TALK IN ROOMS AND FIGHTS",
+                                        "RECORD AND LAST FIGHTS", "WHO IS AROUND", "TALK IN ROOMS AND FIGHTS",
                                         "BACK TO THE MENU", "CREWS FIGHT FOR NEW YORK", "YOUR SET IN A TOURNAMENT",
                                         "YOUR CREW'S PAGE", "THE CITY IS YOURS - CLOSED TEST", "KING OF THE RING", "CLIMB NEW YORK",
                                         "D-MOB'S TEAM VS CROW'S TEAM" };
@@ -2592,7 +2591,7 @@ void draw_hub(ImDrawList *dl, const Frame &f, const Pad &pad)
         "similar rating, each mode with its own rank. Sign in with Discord in the launcher to play ranked.",
         "Every listed room with its mode and players. Pick one and join it.",
         "Pick the mode, the players and the venues to vote on. Others join from the list or by its code.",
-        "Your wins, losses and last fights, and the leaderboard. Sign in with Discord in the launcher to keep them.",
+        "Your wins, losses and last fights. Sign in with Discord in the launcher to keep them.",
         "Everyone online right now: in the menu, in a room or fighting.",
         "Talk with the players in your room, in the room and in the fight. Push-to-talk, open microphone or off, "
         "your microphone's and the others' volume.",
@@ -2849,7 +2848,7 @@ void draw_hub(ImDrawList *dl, const Frame &f, const Pad &pad)
             S.venue_choice = 0;
             S.page = SETTINGS;
             break;
-        case 4: S.page = STATS; S.stats_page = 0; account_fetch_stats_page(0); break;
+        case 4: S.page = STATS; account_fetch_stats(); break;
         case 5: S.page = PLAYERS; netplay_lobby_who(); break;
         case HUB_VOICE: S.page = VOICE; S.voice_sel = 0; break;
         case HUB_TURF: open_turf(HUB); break;
@@ -3136,14 +3135,13 @@ void draw_rts(ImDrawList *dl, const Frame &f, const Pad &pad)
 // The account service's statistics in its text form (account_stats): "key=value" lines.
 struct StatsView {
     std::string name, favorite_name;
-    int matches = 0, wins = 0, losses = 0, draws = 0, win_rate = 0, streak = 0, best = 0, rank = 0, min = 3;
+    int matches = 0, wins = 0, losses = 0, draws = 0, win_rate = 0, streak = 0, best = 0;
     int favorite = -1;
     int ranked_rating = 0, ranked_games = 0;    // 0 games: not played ranked yet
-    // Team (2 vs 2) and Free for All / 3-Way, kept apart from the record above (which, like the
-    // leaderboard, is one on one): matches, wins, losses, draws; [0] < 0 when the service sent none.
+    // Team (2 vs 2) and Free for All / 3-Way, kept apart from the record above (which is one
+    // on one): matches, wins, losses, draws; [0] < 0 when the service sent none.
     int team[4] = { -1, 0, 0, 0 }, ffa[4] = { -1, 0, 0, 0 };
-    int board_page = 0, board_pages = 1;        // the leaderboard page shown (10 places each)
-    std::vector<std::vector<std::string>> recent, board;
+    std::vector<std::vector<std::string>> recent;
 };
 
 std::vector<std::string> split_bar(const std::string &v)
@@ -3178,14 +3176,9 @@ bool read_stats(StatsView &v)
             else if (k == "win_rate") v.win_rate = n;
             else if (k == "streak") v.streak = n;
             else if (k == "best_streak") v.best = n;
-            else if (k == "rank") v.rank = n;
-            else if (k == "min") v.min = n;
             else if (k == "favorite") v.favorite = n;
             else if (k == "favorite_name") v.favorite_name = val;
             else if (k == "recent") v.recent.push_back(split_bar(val));
-            else if (k == "board") v.board.push_back(split_bar(val));
-            else if (k == "board_page") v.board_page = n;
-            else if (k == "board_pages") v.board_pages = n > 0 ? n : 1;
             else if (k == "ranked") {
                 auto r = split_bar(val);
                 if (r.size() >= 2) { v.ranked_rating = atoi(r[0].c_str()); v.ranked_games = atoi(r[1].c_str()); }
@@ -3211,7 +3204,7 @@ void big_number(ImDrawList *dl, const Frame &f, float x, float y, const char *va
 void draw_stats(ImDrawList *dl, const Frame &f, const Pad &pad)
 {
     int &tab0 = ranked_stats_tab();
-    if (pad.x && tab0 <= NETRANK_MODES) account_fetch_stats_page(S.stats_page);
+    if (pad.x && tab0 <= NETRANK_MODES) account_fetch_stats();
     page_title(dl, f, "MY STATS");
     if (ranked_shown()) {   // build 83: the season's countdown under the title (every tab, SEASON REWARDS too)
         std::string c = season_countdown();
@@ -3242,7 +3235,7 @@ void draw_stats(ImDrawList *dl, const Frame &f, const Pad &pad)
         text(dl, f, g_title, 24, 320, 180, CREAM, "SIGN IN TO KEEP YOUR STATS", CENTER, 1.6f);
         text(dl, f, g_hand, 15, 320, 222, ORANGE, "IN THE LAUNCHER: ONLINE, SIGN IN WITH DISCORD", CENTER, 1.0f);
         text(dl, f, g_title, 13, 320, 256, GREY,
-             "Signed-in players get their wins, losses and last fights here, and a place on the leaderboard.",
+             "Signed-in players get their wins, losses and last fights here.",
              CENTER, 1.0f, 440);
         return;
     }
@@ -3263,12 +3256,10 @@ void draw_stats(ImDrawList *dl, const Frame &f, const Pad &pad)
         text(dl, f, g_hand, 13, 170, 124, ORANGE, "MAIN", LEFT, 1.0f);
         text(dl, f, g_title, 14, 170, 140, WHITE, v.favorite_name.c_str(), LEFT, 1.2f);
     }
-    if (v.rank) snprintf(num, sizeof(num), "#%d", v.rank);
-    else snprintf(num, sizeof(num), "%d MORE", std::max(0, v.min - v.matches));
-    text(dl, f, g_hand, 13, 170, 172, ORANGE, "LEADERBOARD", LEFT, 1.0f);
-    text(dl, f, g_title, 20, 170, 188, v.rank ? CREAM : GREY, num, LEFT, 1.4f);
-    if (!v.rank) text(dl, f, g_title, 11, 170, 214, GREY, "matches to get on it", LEFT, 1.0f);
-    // the record above and the leaderboard are one on one; Team and Free for All have their own rows below
+    snprintf(num, sizeof(num), "%d", v.matches);
+    text(dl, f, g_hand, 13, 170, 172, ORANGE, "MATCHES", LEFT, 1.0f);
+    text(dl, f, g_title, 20, 170, 188, CREAM, num, LEFT, 1.4f);
+    // this record is one on one; Team and Free for All have their own rows below
     text(dl, f, g_hand, 13, 308, 227, ORANGE, "ONE ON ONE", RIGHT, 1.0f);
     snprintf(num, sizeof(num), "%d", v.wins);
     big_number(dl, f, 78, 246, num, "WINS", GREEN);
@@ -3294,13 +3285,12 @@ void draw_stats(ImDrawList *dl, const Frame &f, const Pad &pad)
         text(dl, f, g_title, 12, 118, y0, WHITE, wl, LEFT, 1.0f);
         y0 += 15;
     }
-    // last fights: the lines end inside the panel (bottom 406); below Team or Free for All, two of them
-    bool extra = y0 > 326;
-    int fights = extra ? 2 : 3;
-    float pitch = extra ? 16.0f : 17.0f;
-    text(dl, f, g_hand, 13, 46, y0, ORANGE, "LAST FIGHTS", LEFT, 1.0f);
-    if (v.recent.empty()) text(dl, f, g_title, 12, 46, y0 + 18, GREY, "Play online while signed in.", LEFT, 1.0f);
-    for (size_t i = 0; i < v.recent.size() && (int)i < fights; i++) {
+    // right: the last fights. The casual leaderboard that was here is gone since build 123 (owner, 2026-12-20): only
+    // RANKED MATCH and the towers have one.
+    glass(dl, f, 330, 78, 276, 328);
+    text(dl, f, g_title, 20, 344, 92, ORANGE, "LAST FIGHTS", LEFT, 1.4f);
+    if (v.recent.empty()) text(dl, f, g_title, 12, 344, 130, GREY, "Play online while signed in.", LEFT, 1.0f);
+    for (size_t i = 0; i < v.recent.size() && i < 9; i++) {
         const auto &r = v.recent[i];
         if (r.size() < 4) continue;
         bool win = r[0] == "win", draw = r[0] == "draw";
@@ -3308,42 +3298,12 @@ void draw_stats(ImDrawList *dl, const Frame &f, const Pad &pad)
         // name its card shows); older records say "Created Fighter", or "Fighter 99" before b099207
         std::string mine = r[1] == "Fighter 99" ? std::string("Created Fighter") : r[1];
         std::string line = mine + " vs " + (r[2].empty() ? "?" : r[2]);
-        float y = y0 + 16 + i * pitch;
-        text(dl, f, g_title, 13, 46, y, win ? GREEN : draw ? GREY : IM_COL32(235, 90, 80, 255), win ? "W" : draw ? "D" : "L",
+        float y = 124 + i * 26;
+        text(dl, f, g_title, 15, 346, y, win ? GREEN : draw ? GREY : IM_COL32(235, 90, 80, 255), win ? "W" : draw ? "D" : "L",
              LEFT, 1.1f);
-        text(dl, f, g_title, 12, 64, y + 1, CREAM, line.c_str(), LEFT, 1.0f, 250);
+        text(dl, f, g_title, 13, 368, y + 1, CREAM, line.c_str(), LEFT, 1.0f, 228);
     }
-    // right: the leaderboard, ten places a page (left/right or LB/RB turn the page)
-    if (!stats_busy()) {
-        int want = v.board_page;
-        if ((pad.left || pad.lb) && v.board_page > 0) want = v.board_page - 1;
-        if ((pad.right || pad.rb) && v.board_page + 1 < v.board_pages) want = v.board_page + 1;
-        if (want != v.board_page) { S.stats_page = want; account_fetch_stats_page(want); }
-    }
-    glass(dl, f, 330, 78, 276, 328);
-    text(dl, f, g_title, 20, 344, 92, ORANGE, "LEADERBOARD", LEFT, 1.4f);
-    if (v.board_pages > 1) {
-        char pg[32];
-        snprintf(pg, sizeof(pg), "%s  %d / %d  %s", v.board_page > 0 ? "<" : " ", v.board_page + 1, v.board_pages,
-                 v.board_page + 1 < v.board_pages ? ">" : " ");
-        text(dl, f, g_title, 14, 468, 382, stats_busy() ? GREY : CREAM, pg, CENTER, 1.1f);
-    }
-    text(dl, f, g_title, 10, 592, 100, GREY, "ONE ON ONE, MOST WINS", RIGHT, 1.0f);
-    if (v.board.empty())
-        text(dl, f, g_title, 12, 344, 130, GREY, "Nobody yet. Three online matches signed in put you on it.", LEFT,
-             1.0f, 250);
-    for (size_t i = 0; i < v.board.size() && i < 10; i++) {
-        const auto &e = v.board[i];
-        if (e.size() < 5) continue;
-        float y = 120 + i * 26;
-        bool me = e[1] == v.name;
-        if (me) rect(dl, f, 336, y - 3, 264, 24, IM_COL32(255, 168, 26, 60), 4);
-        ImU32 col = e[0] == "1" ? IM_COL32(255, 205, 60, 255) : me ? CREAM : WHITE;
-        text(dl, f, g_title, 16, 362, y, col, e[0].c_str(), RIGHT, 1.2f);
-        text(dl, f, g_title, 15, 372, y + 1, col, e[1].c_str(), LEFT, 1.2f);
-        std::string wl = e[2] + "-" + e[3];
-        text(dl, f, g_title, 14, 592, y + 2, me ? CREAM : GREY, wl.c_str(), RIGHT, 1.1f);
-    }
+    if (ranked_shown()) text(dl, f, g_hand, 12, 344, 382, GREY, "LEADERBOARDS: RANKED MATCH AND TOWERS", LEFT, 1.0f);
 }
 
 // ---- room list ----
@@ -7437,7 +7397,7 @@ void gallery_step()
         S.room_server_cursor = p == "create-server";
     }
     else if (p == "voice") { S.page = VOICE; S.voice_sel = 1; }
-    else if (p == "stats" || p == "stats-1v1") { S.page = STATS; S.stats_page = 0; }
+    else if (p == "stats" || p == "stats-1v1") S.page = STATS;
     else if (p == "players") { S.page = PLAYERS; S.players_sel = 5; }   // build 96: a FIGHTING row chosen: A WATCH
     else if (p == "players-all") { S.page = PLAYERS; G.choice = NETCHOICE_ALL; }
     else if (p == "fighters") { S.page = FIGHTERS; S.fighter_sel = 9; S.fighter_top = 0; }

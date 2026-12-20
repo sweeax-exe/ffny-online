@@ -58,7 +58,6 @@ void open_locker()
 void open_season_rewards(int mode)
 {
     S.page = STATS;
-    S.stats_page = 0;
     ranked_stats_tab() = 1 + NETRANK_MODES;
     LK.rewards_mode = mode < 0 || mode >= NETRANK_MODES ? NETRANK_CLASSIC : mode;
     LK.rewards_sel = 0;
@@ -717,7 +716,6 @@ bool locker_gallery(const std::string &p)
     }
     if (p == "stats-rewards") {
         S.page = STATS;
-        S.stats_page = 0;
         ranked_stats_tab() = 1 + NETRANK_MODES;
         LK.rewards_mode = NETRANK_CLASSIC;
         LK.rewards_sel = 2;

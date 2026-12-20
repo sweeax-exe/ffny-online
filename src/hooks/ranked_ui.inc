@@ -214,7 +214,7 @@ void ranked_pick_fighter()
 void open_ranked_modes()
 {
     S.page = RANKED_MODES;
-    if (!gallery_on()) account_fetch_stats_page(0);    // each mode's rank on its card
+    if (!gallery_on()) account_fetch_stats();    // each mode's rank on its card
 }
 
 void draw_ranked_modes(ImDrawList *dl, const Frame &f, const Pad &pad)
@@ -640,7 +640,7 @@ void open_ranked_results(const NetRoom &r, const NetRankInfo &ri)
     S.page = RANKED_RESULTS;
     if (!gallery_on()) {
         netplay_lobby_leave();      // the set is over: nothing more starts in its room
-        account_fetch_stats_page(0);
+        account_fetch_stats();
     }
 }
 
@@ -728,7 +728,7 @@ void draw_ranked_results(ImDrawList *dl, const Frame &f, const Pad &pad)
     // the account service rates the set once both games' reports are in: ask again every 3 s, a minute
     if (!gallery_on() && !rated && t - R.results_since < 60000 && t - R.results_fetch > 3000 && !stats_busy()) {
         R.results_fetch = t;
-        account_fetch_stats_page(0);
+        account_fetch_stats();
     }
     char line[128];
     page_title(dl, f, "SET OVER");
@@ -942,7 +942,7 @@ void ranked_tick(const NetRoom &r)
         read_ranks(R.before);
         if (!R.before[ri.mode].valid) {     // not asked yet: ask, read again next frame
             static unsigned long long asked;
-            if (!stats_busy() && GetTickCount64() - asked > 3000) { asked = GetTickCount64(); account_fetch_stats_page(0); }
+            if (!stats_busy() && GetTickCount64() - asked > 3000) { asked = GetTickCount64(); account_fetch_stats(); }
         } else {
             R.have_before = true;
             snprintf(R.before_room, sizeof(R.before_room), "%s", r.code);
@@ -1591,7 +1591,7 @@ bool ranked_gallery(const std::string &p)
         R.have_before = true;
     } else if (p == "stats-ranked" || p == "stats-ranked-draft") {
         S.page = STATS;
-        S.stats_page = 0;
+        
         R.stats_tab = 1 + (p == "stats-ranked-draft" ? NETRANK_DRAFT : NETRANK_CLASSIC);
     }
     return true;
