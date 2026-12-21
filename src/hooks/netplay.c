@@ -75,6 +75,7 @@
 #include "towers.h"
 #include "towers_online.h"
 #include "illegal_tech.h"
+#include "wine_info.h"
 
 #define G_MATCH_PHASE   0x003B8F30u     /* test_telemetry.c G_PHASE */
 #define G_MATCH_WINNER  0x003B8F40u     /* test_telemetry.c G_WINNER: the winner's fighter slot */
@@ -7672,6 +7673,12 @@ static int report_json(const char *event, uint32_t winners, uint32_t left, int d
     /* F0: a ring bout names its ring's type ("ring":"cage"); mode stays 0, mode_name is display text */
     n = json_put(json, size, n, ring_type_id(ring) ? ring_type_title(ring) : mode ? mode->name : "");
     if (ring_type_id(ring)) n += snprintf(json + n, (size_t)(size - n), ",\"ring\":\"%s\"", ring_type_id(ring));
+    /* build 126: under Wine, its version and the system below it; in every event, "start" too, so a game that stops
+     * in the fight has said it already */
+    {
+        wine_info wine;
+        if (wine_info_read(&wine) && n < size - 80) n += wine_info_json(&wine, json + n, (size_t)(size - n));
+    }
     n += snprintf(json + n, (size_t)(size - n), ",\"venue\":%d,\"venue_name\":", m.venue);
     n = json_put(json, size, n, online_venue_name(m.venue));
     n += snprintf(json + n, (size_t)(size - n), ",\"you\":%d,\"players\":[", pos);

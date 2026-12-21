@@ -47,6 +47,7 @@
 #include "patches/picture.h"
 #include "patches/cheats.h"
 #include "run_end.h"
+#include "wine_info.h"
 
 /* Picture shape: the console's 4:3, stretched, or widescreen (docs/widescreen); the widescreen
  * choices are indices 2.. and are read once at start-up (src/patches/widescreen.c). */
@@ -1304,6 +1305,12 @@ int pc_settings_init(void)
         fprintf(stderr, "[SETTINGS] data folder %s\n", root);
     else
         fprintf(stderr, "[SETTINGS] no data folder found; saves use the runtime's default location\n");
+    {
+        wine_info wine;
+        if (wine_info_read(&wine))
+            fprintf(stderr, "[SYSTEM] under Wine %s on %s %s\n", wine.version, wine.host[0] ? wine.host : "(unknown)",
+                    wine.release);
+    }
     check_started_outside_launcher(have_root);
 #if defined(_WIN32)
     one_instance_only(have_root ? root : NULL);     /* before the controllers and the launcher */
