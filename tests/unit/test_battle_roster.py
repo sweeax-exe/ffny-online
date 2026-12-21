@@ -117,4 +117,25 @@ def test_roster_from_fighter_xml_loads():
             offered.append(fe)
     assert {85, 91, 92, 93} <= set(offered)
     assert 39 not in offered
-    assert len(offered) == len(set(offered)) == 73
+    assert len(offered) == len(set(offered)) == 73      # the CPU places' and the towers' list: Suspect is not in it
+
+
+def test_suspect_is_a_players_pick_only():
+    """Build 125: Suspect (60, "Shadowy Figure" in fighter.xml, no style) can be picked in CHOOSE FIGHTER. Every PC of a
+    room draws its CPU places from online_fighters() by index and the towers' pools are that list, so he is kept apart."""
+    load = ONLINE_DATA.split('static void load_fighters(void)', 1)[1].split('\n}\n', 1)[0]
+    own = load.split('if (!strcmp(disp, "Shadowy Figure")', 1)[1].split('continue;', 1)[0]
+    assert 'g_select_only[0]' in own and '"Suspect"' in own and 'g_fighters[' not in own and 'g_fighter_count' not in own
+    name = ONLINE_DATA.split('const char *online_fighter_name(int id)', 1)[1].split('\n}\n', 1)[0]
+    assert 'g_select_only[i].name' in name
+    screen = (ROOT / 'src/hooks/online_screen.cpp').read_text(encoding='utf-8')
+    roster = screen.split('const std::vector<OnlineFighter> &roster()', 1)[1].split('\n}\n', 1)[0]
+    assert 'online_select_only(&all)' in roster
+    grid = screen.split('const std::vector<OnlineFighter> &grid_fighters()', 1)[1].split('\n}\n', 1)[0]
+    assert 'S.towers_pick || (r.in_room && NETPLAY_IS_TOWER(r.settings.mode))' in grid and 'select_only(o.id)' in grid
+    netplay = (ROOT / 'src/hooks/netplay.c').read_text(encoding='utf-8')
+    towers = (ROOT / 'src/hooks/towers.c').read_text(encoding='utf-8')
+    assert 'online_select_only' not in netplay and 'online_select_only' not in towers
+    assert 60 in go_valid_fighters()
+    tower = (RELAY_SRC / 'tower.go').read_text(encoding='utf-8')
+    assert 'fighter == 60' in tower     # the relay's Team Tower refuses him too

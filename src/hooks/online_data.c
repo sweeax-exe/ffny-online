@@ -38,6 +38,8 @@ static const OnlineMode k_modes[] = {
 static OnlineFighter g_fighters[MAX_FIGHTERS];
 static OnlineVenue g_venues[MAX_VENUES];
 static int g_fighter_count, g_venue_count;
+static OnlineFighter g_select_only[1];     /* online_select_only: Suspect */
+static int g_select_only_count;
 #if !defined(_WIN32)
 static int g_loaded;
 #endif
@@ -165,6 +167,16 @@ static void load_fighters(void)
         int fe_id;
         if (!end) break;
         if (!field(p, end, "dispname", disp, sizeof(disp)) || !field(p, end, "ID", id, sizeof(id))) continue;
+        /* Build 125: Suspect ("Shadowy Figure" in fighter.xml, no style, a full Character row) is a player's pick only:
+         * every PC of a room draws its CPU places from online_fighters() by index, so one more entry there would give a
+         * build 124 player another CPU than a build 125 player; the towers' pools are the same list. */
+        if (!strcmp(disp, "Shadowy Figure") && battle_id(atoi(id)) >= 0) {
+            g_select_only_count = 1;
+            g_select_only[0].id = battle_id(atoi(id));
+            snprintf(g_select_only[0].name, sizeof(g_select_only[0].name), "Suspect");
+            g_select_only[0].style = "";
+            continue;
+        }
         paren = strrchr(disp, '(');
         if (!paren || strlen(paren) != 5 || paren[4] != ')') {
             /* Lauren is a Battle-mode fighter whose entry has no style (players asked for her) */
@@ -270,6 +282,7 @@ static void load(void)
 #endif
 
 int online_fighters(const OnlineFighter **out) { load(); *out = g_fighters; return g_fighter_count; }
+int online_select_only(const OnlineFighter **out) { load(); *out = g_select_only; return g_select_only_count; }
 
 /* Build 90: the styles the dump's fighters have (a style no offered fighter has is left out) */
 int online_styles(const char *const **out)
@@ -391,6 +404,7 @@ const char *online_fighter_name(int id)
     int i;
     load();
     for (i = 0; i < g_fighter_count; i++) if (g_fighters[i].id == id) return g_fighters[i].name;
+    for (i = 0; i < g_select_only_count; i++) if (g_select_only[i].id == id) return g_select_only[i].name;
     if (new_fighter_is_place(id)) {
         const OnlineFighter *nf;
         int n = online_new_fighters(&nf);

@@ -121,7 +121,7 @@ void draw_tower_room(ImDrawList *dl, const Frame &f, const Pad &pad, const NetRo
     std::string partner = tower_partner_name(r);
     ImU32 col = TOWER_COL[TOWER_TEAM - 1];
     int fighter = saved_fighter();
-    if (fighter == NETPLAY_CREATED_FIGHTER || fighter >= 99) fighter = 55;      // standard fighters only
+    if (fighter == NETPLAY_CREATED_FIGHTER || fighter >= 99 || select_only(fighter)) fighter = 55;      // standard fighters only, as the relay
     char code[32];
     snprintf(code, sizeof(code), "CODE  %s", r.code);
 

@@ -1900,6 +1900,15 @@ std::string fighter_label(int id, int slot = -1)
     return "Created fighter";
 }
 
+// Build 125: Suspect: a player's pick, never a tower's fighter (online_select_only).
+bool select_only(int id)
+{
+    const OnlineFighter *only;
+    int n = online_select_only(&only);
+    for (int i = 0; i < n; i++) if (only[i].id == id) return true;
+    return false;
+}
+
 // The fighters that have a portrait, by name.
 const std::vector<OnlineFighter> &roster()
 {
@@ -1917,6 +1926,8 @@ const std::vector<OnlineFighter> &roster()
             if (GetFileAttributesW(path.c_str()) != INVALID_FILE_ATTRIBUTES) list.push_back(all[i]);
         }
         if (list.empty()) for (int i = 0; i < n; i++) list.push_back(all[i]);
+        n = online_select_only(&all);       // build 125: Suspect
+        for (int i = 0; i < n; i++) list.push_back(all[i]);
         // new fighters (content packs, online_new_fighters): with or without their own art
         const OnlineFighter *added;
         int m = online_new_fighters(&added);
@@ -4112,6 +4123,10 @@ const std::vector<OnlineFighter> &grid_fighters()
     if (grid_locked(r) || (r.in_room && (standard_only(r.settings.fighter_rules) || NETPLAY_IS_TOWER(r.settings.mode))))
         list.erase(std::remove_if(list.begin(), list.end(), [](const OnlineFighter &o) { return ONLINE_NEW_FIGHTER(o.id) != 0; }),
                    list.end());
+    // build 125: Suspect is no tower fighter (the relay's towerReady and the towers' pools leave him out)
+    if (S.towers_pick || (r.in_room && NETPLAY_IS_TOWER(r.settings.mode)))
+        list.erase(std::remove_if(list.begin(), list.end(), [](const OnlineFighter &o) {
+                       return select_only(o.id); }), list.end());
     // build 115: COMMUNITY: the community fighters, and of the game's own only those with a skin (they play in one)
     const bool community = grid_kind(r) == FMODE_COMMUNITY;
     if (community)
@@ -6768,7 +6783,7 @@ void gallery_step()
                                          // build 47: every server's players (All servers)
                                          "players-all",
                                          // build 33: the grid at Eric Sermon, O.E, Santos and Teck
-                                         "fighters-91", "fighters-92", "fighters-93", "fighters-85", "room", "room-changing", "vote", "hill",
+                                         "fighters-60", "fighters-91", "fighters-92", "fighters-93", "fighters-85", "room", "room-changing", "vote", "hill",
                                          "up", "watch", "room-voice", "voice-p2p", "match",
                                          // build 67: the CPU level (CREATE A ROOM's row, the room's line)
                                          "create-cpu", "room-cpu",

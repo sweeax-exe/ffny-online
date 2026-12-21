@@ -44,6 +44,8 @@ typedef struct OnlineMode {
 /* Each returns the count and sets *out to a list that lives as long as the process. The two
  * from the dump are empty when it cannot be read. */
 int online_fighters(const OnlineFighter **out);
+/* Build 125: stock fighters a player may pick, but never a CPU place, a tower opponent or a draft pick: Suspect (60). */
+int online_select_only(const OnlineFighter **out);
 int online_venues(const OnlineVenue **out);
 int online_modes(const OnlineMode **out);
 /* Build 90: the fighting styles the dump's fighters have ("Street fighting", ...; fighter.xml's codes), in the order
