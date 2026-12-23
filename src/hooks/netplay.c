@@ -5165,10 +5165,17 @@ static void on_start_as(const uint8_t *b, int len, int watching)
         com = fmode_cpu_roster(ids, com, ids, NEW_FIGHTER_MAX);
         cpu_wanted = !tower_floor && !seat_n && fmode_of_rules(N.roomv.settings.fighter_rules) == FMODE_COMMUNITY;
         for (i = seat_n; i-- > 0;) {        /* 8-way: the seats without a player, by fighter slot */
+            uint32_t draw = mix32(seed ^ (0xC0FFEEu + (uint32_t)i));
+            int tries, id = 55;
             if (!cpu_slot(i)) continue;
+            for (tries = 0; tries < roster_count; tries++) {    /* the next fighter nobody plays yet */
+                id = roster[(draw + (uint32_t)tries) % (uint32_t)roster_count].id;
+                for (k = 0; k < seat_n; k++)
+                    if ((!cpu_slot(k) || k > i) && m.fighter[k] == id) break;
+                if (k == seat_n) break;
+            }
             m.pad[i] = -1;
-            cpu_stock[i] = cpu_com[i] = m.fighter[i] =
-                roster_count ? roster[mix32(seed ^ (0xC0FFEEu + (uint32_t)i)) % (uint32_t)roster_count].id : 55;
+            cpu_stock[i] = cpu_com[i] = m.fighter[i] = id;
         }
         if (seat_n) m.count = seat_n;
         for (i = count; mode && !seat_n && i < mode->fighters && i < MAXP4; i++) {
@@ -11246,6 +11253,42 @@ static void step_run(void)
             }
             fprintf(stderr, "%s\n", line);
             steplog_keep(s);
+        }
+        {   /* RECOMP_NETPLAY_MEMDUMP=<folder>,<from>,<to> (tests): the fight's memory as each of these steps starts, one
+             * file a step, to compare two copies byte by byte (tools/eightway-memdiff.py) */
+            static int from = -1, to;
+            static char folder[260];
+            if (from < 0) {
+                const char *v = getenv("RECOMP_NETPLAY_MEMDUMP"), *c = v ? strchr(v, ',') : NULL;
+                from = to = 0;
+                if (c && c - v < (int)sizeof(folder)) { memcpy(folder, v, (size_t)(c - v)); sscanf(c + 1, "%d,%d", &from, &to); }
+            }
+            if (from && (int)s >= from && (int)s <= to && !N.resim) {
+                static const struct { uint32_t at, size; } part[] = {
+                    { 0x003A0000u, 0x0002A000u } };
+                char path[320];
+                FILE *f;
+                snprintf(path, sizeof(path), "%s/p%d-s%05u.bin", folder, N.pos, s);
+                f = fopen(path, "wb");
+                if (f) {
+                    fwrite((const void *)XBOX_PTR(part[0].at), 1, part[0].size, f);
+                    fwrite((const void *)XBOX_PTR(eightway_actors()), 1, 0x40000u, f);
+                    {   /* each fighter's model object, then its three pose buffers (+0x17C) */
+                        static const uint8_t none[0xAD20];
+                        int k, b;
+                        for (k = 0; k < 8; k++) {
+                            uint32_t obj = MEM32(k < 4 ? 0x00375120u + 4u * (uint32_t)k : eightway_actors() + 0x0B680u + 4u * (uint32_t)(k - 4));
+                            int in = k < N.fighters && obj >= 0x10000u && obj < 0x04000000u;
+                            fwrite(in ? (const void *)XBOX_PTR(obj) : none, 1, 0xAD20u, f);
+                            for (b = 0; b < 3; b++) {
+                                uint32_t p = in ? MEM32(obj + 0x17Cu + 4u * (uint32_t)b) : 0;
+                                fwrite(p >= 0x80000000u && p < 0x84000000u ? (const void *)XBOX_PTR(p) : none, 1, 0x1200u, f);
+                            }
+                        }
+                    }
+                    fclose(f);
+                }
+            }
         }
     }
     if (N.resim) return;                /* a re-run: the entries are all known or predicted */
