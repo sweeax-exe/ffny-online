@@ -366,6 +366,17 @@ static void ew_status(void)
                 if (v >= 0x00011000u && v < 0x00260000u) { fprintf(stderr, " %08X", (unsigned)v); shown++; }
             }
             fprintf(stderr, "\n");
+            {   /* the fighter it loops in: two looks a moment apart */
+                static const uint16_t f[] = { 0x30, 0x34, 0x3C, 0x80, 0x84, 0x88, 0x8C, 0x9C, 0xA0, 0xA4, 0xA8, 0x2EC, 0x2F0, 0x2F4, 0x2F8,
+                                              0x2FC, 0x300, 0x304, 0x308, 0x30C, 0x310, 0x344, 0x3E4, 0x418, 0x454, 0x918, 0x91C, 0x928,
+                                              0x932, 0x934, 0x938, 0x940, 0x9E0, 0x9F0, 0xAFC, 0xF50, 0xF54, 0xF58, 0xFB4 };
+                uint32_t j, r = ((g_esi - base) % EW_STRIDE == 0u && g_esi - base < 8u * EW_STRIDE) ? g_esi : g_edi;
+                if ((r - base) % EW_STRIDE == 0u && r - base < 8u * EW_STRIDE) {
+                    fprintf(stderr, "[8WAY-STUCK2] slot %u:", (unsigned)((r - base) / EW_STRIDE));
+                    for (j = 0; j < sizeof(f) / sizeof(f[0]); j++) fprintf(stderr, " %X=%X", f[j], (unsigned)MEM32(r + f[j]));
+                    fprintf(stderr, "\n");
+                }
+            }
         }
     }
     for (k = 0; k < g_ew_slots; k++) {

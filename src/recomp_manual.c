@@ -3663,3 +3663,24 @@ void eightway_trace(const char *what);
 void sub_00045100_enter(void) { eightway_trace("text manager made (sub_00045100)"); }
 void sub_00045200_enter(void) { eightway_trace("text manager freed (sub_00045200)"); }
 void sub_00011060_enter(void) { eightway_trace("sub_00011060 (main's mode function)"); }
+
+#include "hooks/eightway.h"
+/* The move sets of a fight: one bank object with 4 sets of 0x2C bytes, one a fighter slot; a move number of a set is
+ * slot * 1000 + n (10000 and up are the common moves, another bank). Slots 4.. have no set of their own: they fight as
+ * the fighter they copy, so they read its set. Without this their own moves (grabs, holds) had no animation and a
+ * length of 0, and a grab ended and started again for ever in one step (2026-12-23). The first argument is the set. */
+static void ew_move_set(void)
+{
+    uint32_t set = MEM32(g_esp + 4u);
+    if (EW_WIDE && set >= 4u && set < g_ew_slots) MEM32(g_esp + 4u) = g_ew_src[set];
+}
+extern void sub_0009FFA0_gen(void);
+void sub_0009FFA0(void) { ew_move_set(); sub_0009FFA0_gen(); }
+extern void sub_0009FFF0_gen(void);
+void sub_0009FFF0(void) { ew_move_set(); sub_0009FFF0_gen(); }
+extern void sub_000A0040_gen(void);
+void sub_000A0040(void) { ew_move_set(); sub_000A0040_gen(); }
+extern void sub_000A0070_gen(void);
+void sub_000A0070(void) { ew_move_set(); sub_000A0070_gen(); }
+extern void sub_000A00B0_gen(void);
+void sub_000A00B0(void) { ew_move_set(); sub_000A00B0_gen(); }
