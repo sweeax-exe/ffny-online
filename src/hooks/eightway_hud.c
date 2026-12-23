@@ -18,16 +18,21 @@
  * from the game's place to the new one. So the art, the values, the fades and the animations are the game's.
  * Nothing the fight reads is changed: the snapshot is put back before the game's code goes on.
  *
- * All 8 stay inside the strips the widescreen placement knows (top y <= 146, bottom y >= 336; left x <= 300, right
- * x >= 340: ws_place_batch, toolkit nv2a_pb_exec.c), so in widescreen each half goes to its side of the screen. */
+ * Sizes and places: eightway_layout.h. */
 #include <stdint.h>
 #include <stdio.h>
 #include <string.h>
 #include "recomp/gen/recomp_types.h"
 #include "eightway.h"
 #include "eightway_hud.h"
+#include "eightway_layout.h"
+#include "../patches/story_map.h"
+#include "../patches/widescreen.h"
 #include "guest_call.h"
 
+extern void sub_0001B060(void);         /* text manager: choose a font (slot) */
+extern void sub_0001B0B0(void);         /* text manager: a font's scale (slot, axis 6 / 7, scale) */
+extern void sub_001DC994(void);         /* a string's box (font, string, 4 floats) */
 extern void sub_000B57A0(void);         /* build a panel: thiscall (hud), (name, slot) */
 extern void sub_000B2140(void);         /* a panel's two halves of the destructor, and the memory */
 extern void sub_000B61D0(void);
@@ -71,20 +76,12 @@ extern void sub_001A3D50_gen(void);     /* the snapshot: the game's own body, on
 #define EWH_THREAD __thread
 #endif
 
-/* The panel's place in the game's 640x480: a fighter's panel is about 222 wide there, its outer end at x 51 (589 on
- * the right), its texts from y 37 to 101 (443 to 379 at the bottom). */
-#define GAME_OUT_X      51.0f
-#define GAME_OUT_Y      36.0f
-#define SCALE           0.58f
-#define EDGE_X          10.0f
-#define EDGE_Y          10.0f
-#define STEP_X          137.0f          /* from the outer panel to the inner one */
-#define WORD_X          205.0f          /* from the name to the panel's inner end: why a fighter is out stands there */
 #define P_SIGN          0x450u          /* the "DANGER!" sign: 3 quads, 0xB8 bytes */
-#define SIGN_X          8.0f            /* it moves in by this: the inner one ended at x 303, and widescreen takes what
-                                         * passes x 300 for a part of the middle and draws it there */
+#define SIGN_X          8.0f            /* it moves in by this, off the next panel's name */
 
-typedef struct Place { float ax, bx, ay, by; } Place;      /* x' = ax * x + bx */
+#define NAME_FONT       7u
+
+typedef EwPlace Place;
 typedef struct Panel { uint32_t at; int place; } Panel;    /* the guest object, and which of the 8 places */
 
 static Panel s_panel[EW_MAX_SLOTS];
@@ -97,15 +94,17 @@ static uint8_t s_saved[4u * ENTRY_BYTES];       /* the game's 4 entries while on
 
 static uint32_t rec_at(uint32_t k) { return EW_BASE + k * EW_STRIDE; }
 
-/* 0..3: the outer places, as the game has them (top left, top right, bottom left, bottom right); 4..7: beside them */
+/* The renderer's own rule for widescreen (what is left of x 300 goes to the left edge) is too narrow for two panels,
+ * so they are placed here, up to the picture's real edges, and carry the tag that lets 2D into the side areas
+ * (nv2a_ws_set_extend_tag, set for the run in story_map.c). */
 static Place place_of(int place)
 {
+    float k = ws_k(), wide = ws_aspect(), reach = 1.0f;
     Place p;
-    int right = place & 1, bottom = place & 2;
-    float x = EDGE_X + (place >= 4 ? STEP_X : 0.0f);
-    p.ax = p.ay = SCALE;
-    p.bx = right ? (640.0f - x) - SCALE * (640.0f - GAME_OUT_X) : x - SCALE * GAME_OUT_X;
-    p.by = bottom ? (480.0f - EDGE_Y) - SCALE * (480.0f - GAME_OUT_Y) : EDGE_Y - SCALE * GAME_OUT_Y;
+
+    if (k < 1.0f && ws_hud_mode() == WS_HUD_CENTERED && wide > 16.0f / 9.0f) reach = 16.0f / 9.0f / wide;
+    p = ew_layout_place(place, k, reach);
+    if (k < 1.0f) p.by += (float)WS_STORY_MAP_TEXT_TAG;
     return p;
 }
 
@@ -170,6 +169,30 @@ static void lend(uint32_t k, Place *p)
     t_panel = s_panel[k].at;
 }
 
+/* A string's width in a font of the game's text manager, in its 640x480 (the way sub_000B08C0 measures) */
+static float text_width(uint32_t string, uint32_t font, float scale)
+{
+    uint32_t id = 7u, manager = guest_call(sub_00012CF0, 0x2FB148u, 1, &id), out = EW_BASE + EW_HUD_NAMES_OFF + 0x280u, i, none = 0;
+    uint32_t axis[3], args[6];
+    if (!manager) return 0.0f;
+    guest_call(sub_0001B060, manager, 1, &font);
+    axis[0] = font; memcpy(&axis[2], &scale, 4);
+    axis[1] = 6u; guest_call(sub_0001B0B0, manager, 3, axis);
+    axis[1] = 7u; guest_call(sub_0001B0B0, manager, 3, axis);
+    args[0] = MEM32(manager + font * 4u + 0x48u); args[1] = string;
+    for (i = 0; i < 4u; i++) { args[2u + i] = out + 4u * i; MEM32(out + 4u * i) = 0; }
+    guest_call(sub_001DC994, 0, 6, args);
+    guest_call(sub_0001B060, manager, 1, &none);
+    return MEMF(out + 8u) - MEMF(out);
+}
+
+/* The name a panel is built with: one that stays too long at its smallest size is cut */
+static void name_cut(uint32_t name)
+{
+    size_t n = strlen((const char *)XBOX_PTR(name));
+    while (n > 1u && text_width(name, NAME_FONT, 1.0f) * EWL_NAME_MIN > EWL_NAME) MEM8(name + (uint32_t)--n) = 0;
+}
+
 static void build(uint32_t hud, const int place[EW_MAX_SLOTS])
 {
     uint32_t k, names = EW_BASE + EW_HUD_NAMES_OFF, own[4], made = 0;
@@ -181,9 +204,10 @@ static void build(uint32_t hud, const int place[EW_MAX_SLOTS])
             char name[0x40];
             int i, n = eightway_fighter_name((int)k, name, (int)sizeof name);
             for (i = 0; i < n; i++) if (name[i] >= 'a' && name[i] <= 'z') name[i] -= 0x20;
-            if (n > 0) { memcpy((void *)XBOX_PTR(names + k * 0x40u), name, (size_t)n); continue; }
+            if (n > 0) { memcpy((void *)XBOX_PTR(names + k * 0x40u), name, (size_t)n); from = 0; }
         }
         if (from) memcpy((void *)XBOX_PTR(names + k * 0x40u), (const void *)XBOX_PTR(from + P_TEXTS), 0x3Fu);
+        name_cut(names + k * 0x40u);
     }
     for (k = 0; k < 4u; k++) {
         panel_free(MEM32(PANELS + 4u * k));
@@ -268,7 +292,8 @@ static void word_draw(uint32_t k)
     memcpy((void *)XBOX_PTR(text), (const void *)XBOX_PTR(s_panel[k].at + P_TEXTS), TEXT_BYTES);
     memset((void *)XBOX_PTR(text), 0, 0x40u);
     memcpy((void *)XBOX_PTR(text), word, strlen(word));
-    MEMF(text + 0x40u) += right ? -WORD_X : WORD_X;
+    MEMF(text + 0x40u) = right ? 640.0f - EWL_OUT_X - EWL_WORD_END : EWL_OUT_X + EWL_WORD_END;
+    MEMF(text + 0x68u) *= EWL_WORD_SCALE;
     MEM8(text + 0x4Cu) = 0xFF; MEM8(text + 0x4Du) = 0xFF; MEM8(text + 0x4Eu) = 0x50; MEM8(text + 0x4Fu) = 0x28;
     guest_call(sub_000B08C0, text, 4, args);
 }
@@ -354,14 +379,18 @@ void eightway_hud_vertex(void)
 
 void eightway_hud_text(void (*draw)(void))
 {
-    uint32_t text = g_ecx, x, y, scale;
-    float fx, fy;
+    uint32_t text = g_ecx, x, y, scale, which = (g_ecx - t_panel - P_TEXTS) / TEXT_BYTES;
+    float fx, fy, fit = 1.0f, from;
     if (!t_place) { draw(); return; }
     x = MEM32(text + 0x40u); y = MEM32(text + 0x44u); scale = MEM32(text + 0x68u);
     fx = MEMF(text + 0x40u); fy = MEMF(text + 0x44u);
     MEMF(text + 0x40u) = fx * t_place->ax + t_place->bx;
     MEMF(text + 0x44u) = fy * t_place->ay + t_place->by;
-    MEMF(text + 0x68u) = MEMF(text + 0x68u) * t_place->ay;
+    if (which < 7u && MEM8(text)) {             /* long texts stay in their panel */
+        from = (MEM32(t_panel + 0x10F4u) & 1u) ? fx - EWL_OUT_X : 640.0f - EWL_OUT_X - fx;
+        fit = ew_layout_text(text_width(text, MEM32(text + 0x64u), MEMF(text + 0x68u)), from < 0.0f ? 0.0f : from, which == 0);
+    }
+    MEMF(text + 0x68u) = MEMF(text + 0x68u) * t_place->ay * fit;
     MEMF(g_esp + 0xCu) = MEMF(g_esp + 0xCu) * t_place->ax;  /* its own small shift (the points sliding in) */
     MEMF(g_esp + 0x10u) = MEMF(g_esp + 0x10u) * t_place->ay;
     draw();
