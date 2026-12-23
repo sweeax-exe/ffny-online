@@ -1350,9 +1350,9 @@ int netservers_quick_move(int mode, int search_s, int alone_s, const char *code,
         LeaveCriticalSection(&g_cs);
         return -1;
     }
-    /* Run the Streets rooms hold up to four and are joined while they wait: the age rule below (the younger room's
-     * player moves to the older room), not the pool of pairs */
-    if (sum_on && mode != NETPLAY_MODE_RTS) {   /* build 91: the global pool (netservers_pool): every relay's waiting players, by ping sum */
+    /* Run the Streets rooms hold up to four, 8-way rooms up to eight, and are joined while they wait: the age rule below
+     * (the younger room's player moves to the older room), not the pool of pairs */
+    if (sum_on && mode != NETPLAY_MODE_RTS && !NETPLAY_IS_8WAY(mode)) {   /* build 91: the global pool (netservers_pool): every relay's waiting players, by ping sum */
         static NetQuickSeat seats[QUICK_POOL_MAX];
         int n = 0, me = -1, known = 0, j, mate = -1, to;
         for (j = 0; j < NETSERVER_COUNT; j++) known |= mine[j] > 0;

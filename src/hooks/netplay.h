@@ -132,7 +132,7 @@ typedef struct NetRoomSettings {
 #define NETPLAY_CPU_HARD   0
 #define NETPLAY_CPU_NORMAL 1
 #define NETPLAY_CPU_EASY   2
-#define NETPLAY_CPU_FILL(mode) ((mode) == 2 || (mode) == 3)    /* 3-Way, Free for All: free places go to CPUs */
+#define NETPLAY_CPU_FILL(mode) ((mode) == 2 || (mode) == 3 || NETPLAY_IS_8WAY(mode))   /* 3-Way, Free for All, 8-way: free places go to CPUs */
 /* Build 113 (server relay/team_cpu.go): a Team room for two or three players (NetRoomSettings.max) fills its free
  * places with CPU partners, at the room's CPU level, as a Free for All does: two players fight with places 1 and 2
  * against two CPUs, three with the third player and a CPU against the first two. A Team room for four waits for four,

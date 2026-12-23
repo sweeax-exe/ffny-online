@@ -6756,6 +6756,7 @@ int netplay_quick_kind(int mode)
 {
     const char *t = getenv("RECOMP_TEST_QUICK_ORIGINAL");       /* tests: 0 an all-fighters search, as builds before 115 */
     if (NETPLAY_IS_RTS(mode)) return FMODE_ALL;
+    if (NETPLAY_IS_8WAY(mode)) return FMODE_STANDARD;       /* the game's own fighters only (relay eightway.go) */
     if (t && t[0] == '0' && !t[1]) return FMODE_ALL;
     if (t && t[0] == '1' && !t[1]) return FMODE_STANDARD;
     return netplay_fighter_mode() == FMODE_COMMUNITY && netplay_community_ready() ? FMODE_COMMUNITY : FMODE_STANDARD;
