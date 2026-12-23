@@ -88,6 +88,7 @@ static std::string hub_quick_line(int type, int index)
     if (is_team(type)) return "TWO ON TWO, FOUR PLAYERS";
     if (NETPLAY_IS_KOTH(type)) return "KING OF THE HILL: UP TO 8 PLAYERS";
     if (NETPLAY_IS_FFAROT(type)) return "UP TO 8 PLAYERS, 4 FIGHT, WINNER STAYS";
+    if (NETPLAY_IS_8WAY(type)) return eight_quick_line(type);
     if (index > 0 && mode_name(type)) return upper(mode_name(type));
     return "";
 }
@@ -221,7 +222,8 @@ static bool hub_quick_tile(ImDrawList *dl, const Frame &f, const HubRect &r, boo
     std::string line = hub_quick_line(type, S.quick_mode);
     if (!line.empty()) text(dl, f, g_hand, 11, cx, my - 18, ORANGE, line.c_str(), CENTER, 0.8f, w - 20);
     const Tex &logo = tex(mode_logo(type));
-    if (!logo.srv) text(dl, f, g_title, 16, cx, my + 4, CREAM, mode_name(type), CENTER);
+    if (NETPLAY_IS_8WAY(type)) text(dl, f, g_title, 24, cx, my - 2, CREAM, upper(mode_name(type)).c_str(), CENTER, 1.4f);
+    else if (!logo.srv) text(dl, f, g_title, 16, cx, my + 4, CREAM, mode_name(type), CENTER);
     else image_fit(dl, f, logo, cx - 70, my, 140, 26);
     // the arrows (and LT / RT, L2 / R2 with PlayStation's), fading at the ends: the cycle does not wrap
     bool ps = ps_icons();
@@ -232,6 +234,10 @@ static bool hub_quick_tile(ImDrawList *dl, const Frame &f, const HubRect &r, boo
     text(dl, f, g_title, 9, x + w - 16, my + 25, with_alpha(CREAM, sel ? 0.8f : 0.4f), ps ? "R2" : "RT", CENTER, 0.6f);
     if (mouse_click(f, x + 4, my - 4, 26, 36)) { if (can_l) S.quick_mode--; used = true; }
     if (mouse_click(f, x + w - 30, my - 4, 26, 36)) { if (can_r) S.quick_mode++; used = true; }
+    if (NETPLAY_IS_8WAY(type)) {     // the game's own fighters only, so no switch: who waits for the mode in its place
+        eight_waiting_plate(dl, f, cx, y + h - 30, type, sel);
+        return used;
+    }
     // build 115: STANDARD | COMMUNITY, who this search meets (LB, or a click on a part)
     if (mode_switch(dl, f, cx, y + h - 30, sel)) used = true;
     // build 118: community fighters are off online: the service's sentence over the switch, between LT and RT

@@ -38,6 +38,8 @@
 
 #include "imgui.h"
 #include "eightway_hud.h"
+#include "automatch.h"
+#include "eightway_lobby.h"
 #include "rts.h"
 #include "imgui_internal.h"      // GetKeyData: the quick-chat wheel reads the sticks
 #include "online_screen.h"
@@ -1016,6 +1018,7 @@ struct State {
     bool settings_edit = false;     // SETTINGS changes the room's (host) instead of a new one
     bool ranked_pick = false;       // FIGHTERS picks the fighter for a ranked search
     bool rts_pick = false;          // FIGHTERS picks the fighter for an offline Run the Streets fight
+    bool eight_pick = false;        // and for an 8-way fight against the computer (CREATE A ROOM's X)
     int pick_cp = -1;               // the last pick's created fighter (cp_cards index), -1 another fighter
     bool towers_pick = false;       // FIGHTERS picks the climber of a tower (towers_ui.inc)
     int rts_sel = 0, rts_cpus = 3;  // RUN THE STREETS: the chosen entry, the CPU fighters of VS CPU (2..3)
@@ -1094,6 +1097,11 @@ struct State {
     int kick_sel = -1, kick_confirm = -1;
     bool kick_yes = false;
     char kick_name[25] = "";
+    // 8-way rooms (eightway_room_ui.inc): the seat under the cursor, this player's seat and the room it stood for; FIGHTER
+    // RULES before CREATE A ROOM went to an 8-way mode; the hub's Quick Match mode (quick_mode's index moves when the
+    // relay's answer adds modes)
+    int seat_sel = -1, seat_mine = -1, rules_before8 = NETPLAY_RULES_STANDARD, quick_type = -1;
+    char seat_room[7] = "";
 } S;
 
 // ---- the test gallery ----------------------------------------------------------------------------
@@ -1145,6 +1153,8 @@ struct Gallery {
     int rts_rules = 0;              // build 87: VS CPU's round rules on the gallery's pages (never the settings)
     int afk_left = 0;               // build 97: the AFK warning's seconds (0 none)
     int quick_max_ping = 0;         // build 97: the sample player's Quick Match max ping (ms, 0 off)
+    bool no_eight = false;          // the sample relay has no 8-way rooms
+    int eight_waiting = 0;          // the sample's players waiting for the 8-way mode in Quick Match
 } G;
 NetHillWatch G_hill_hud;            // build 70: the spectator HUD pages' sample (count 0: none)
 NetHillMenu G_hill_menu;            // build 73: the room menu pages' sample (results 0: not the results strip)
@@ -1791,6 +1801,8 @@ const char *mode_name(int type)
     if (NETPLAY_IS_FFAROT(type)) return "FFA Rotation";
     if (NETPLAY_IS_RTS(type)) return "Run the Streets";
     if (NETPLAY_IS_TOWER(type)) return "Team Tower";
+    if (type == NETPLAY_MODE_8FFA) return "8-Way";
+    if (type == NETPLAY_MODE_8TEAM) return "8-Way Teams";
     const OnlineMode *m = online_mode(type);
     return m ? m->name : "Match";
 }
@@ -1805,7 +1817,7 @@ int fixed_venue(int type)
 }
 bool many_fighters(int type)
 {
-    if (NETPLAY_IS_FFAROT(type)) return true;   // up to four fight: never the one-on-one venues
+    if (NETPLAY_IS_FFAROT(type) || NETPLAY_IS_8WAY(type)) return true;   // up to four (eight) fight: never the one-on-one venues
     const OnlineMode *m = online_mode(type);
     return m && m->fighters > 2;
 }
@@ -1825,6 +1837,8 @@ const char *mode_blurb(int type)
     case 11: return "One on one at The Dragon House. Ring out rules are always in effect.";
     case NETPLAY_MODE_FFAROT: return "Up to eight players. Four fight a Free for All; the winner stays on and the "
                                      "next three in the line come in.";
+    case NETPLAY_MODE_8FFA: return "Up to eight fighters in one Free for All. CPU fighters can fill the open seats.";
+    case NETPLAY_MODE_8TEAM: return "Three on three or four on four. Take a seat in the team you want; CPU fighters can fill the rest.";
     }
     return nullptr;
 }
@@ -1846,6 +1860,17 @@ bool rot_offered()
 // The modes CREATE A ROOM and QUICK MATCH cycle through: the game's online modes, then King of the
 // Hill and FFA rotation when the relay has them. `only_koth` / `no_koth`: a room's host cannot switch
 // between the kinds (the relay refuses it); `only_rot`: an FFA rotation room keeps its mode.
+// 8-way rooms (eightway_room_ui.inc)
+bool eight_offered();
+bool eight_team(int mode);
+void eight_settings_on(NetRoomSettings &s);
+void eight_settings_off(NetRoomSettings &s, int rules_before);
+void eight_settings_fit(NetRoomSettings &s, const NetRoom &r);
+int eight_cpus(const NetRoomSettings &s);
+unsigned eight_taken(const NetRoom &r);
+std::string eight_fighters_text(const NetRoomSettings &s);
+std::string eight_quick_line(int type);
+void eight_offline_start(const NetRoomSettings &s, int fighter, int skin);
 std::vector<int> mode_cycle(bool only_koth = false, bool no_koth = false, bool only_rot = false)
 {
     std::vector<int> out;
@@ -1853,7 +1878,13 @@ std::vector<int> mode_cycle(bool only_koth = false, bool no_koth = false, bool o
     const OnlineMode *modes;
     int n = online_modes(&modes);
     if (!only_koth)
-        for (int i = 0; i < n; i++) out.push_back(modes[i].type);
+        for (int i = 0; i < n; i++) {
+            out.push_back(modes[i].type);
+            if (modes[i].type == 3 && eight_offered()) {    // after Free for All: the same with up to eight, and in teams
+                out.push_back(NETPLAY_MODE_8FFA);
+                out.push_back(NETPLAY_MODE_8TEAM);
+            }
+        }
     if (!no_koth && (koth_offered() || only_koth)) out.push_back(NETPLAY_MODE_KOTH_RANDOM);
     if (!no_koth && !only_koth && rot_offered()) out.push_back(NETPLAY_MODE_FFAROT);
     return out;
@@ -2614,6 +2645,8 @@ void draw_hub(ImDrawList *dl, const Frame &f, const Pad &pad)
     std::vector<int> quick_modes = mode_cycle();     // King of the Hill last, when the relay has it
     int mode_count = (int)quick_modes.size();
     if (S.quick_mode >= mode_count) S.quick_mode = 0;
+    // the relay's answer can add modes in the middle: the chosen one stays chosen
+    if (mode_count && S.quick_type >= 0 && quick_modes[S.quick_mode] != S.quick_type && !gallery_on()) S.quick_mode = cycle_index(quick_modes, S.quick_type);
     turf_poll();
     tset_poll();
     rings_poll();
@@ -2638,7 +2671,9 @@ void draw_hub(ImDrawList *dl, const Frame &f, const Pad &pad)
     if (!tiles && S.hub_sel == 0 && (pad.left || pad.right) && mode_count)
         S.quick_mode = std::max(0, std::min(mode_count - 1, S.quick_mode + (pad.right ? 1 : -1)));
     // build 115: LB switches STANDARD and COMMUNITY (one choice for every quick type, remembered)
-    if (S.hub_sel == 0 && pad.lb && mode_count)
+    if (S.hub_sel == 0 && pad.lb && mode_count && NETPLAY_IS_8WAY(quick_modes[S.quick_mode]))
+        say(std::string(mode_name(quick_modes[S.quick_mode])) + " is played with the game's own fighters only.");
+    else if (S.hub_sel == 0 && pad.lb && mode_count)
         search_kind_set(search_kind() == FMODE_COMMUNITY ? FMODE_STANDARD : FMODE_COMMUNITY);     // build 118: locked: says why
 
     page_title(dl, f, "ONLINE");
@@ -2777,14 +2812,17 @@ void draw_hub(ImDrawList *dl, const Frame &f, const Pad &pad)
             text(dl, f, g_hand, 12, 463 + door_dx(), 378, ORANGE, "KING OF THE HILL: UP TO 8 PLAYERS", CENTER, 0.8f, 200);
         else if (NETPLAY_IS_FFAROT(type))
             text(dl, f, g_hand, 12, 463 + door_dx(), 378, ORANGE, "UP TO 8 PLAYERS, 4 FIGHT, WINNER STAYS", CENTER, 0.8f, 200);
+        else if (NETPLAY_IS_8WAY(type))
+            text(dl, f, g_hand, 12, 463 + door_dx(), 378, ORANGE, eight_quick_line(type).c_str(), CENTER, 0.8f, 200);
         else if (S.quick_mode > 0 && mode_name(type))
             text(dl, f, g_hand, 12, 463 + door_dx(), 378, ORANGE, upper(mode_name(type)).c_str(), CENTER, 0.8f, 200);
         // build 115: STANDARD or COMMUNITY, between the text and the mode; LB (or a click) switches
-        mode_switch(dl, f, 463 + dx, 352, true);
+        if (!NETPLAY_IS_8WAY(type)) mode_switch(dl, f, 463 + dx, 352, true);
         community_note(dl, f, 463 + dx, 394, 200, 11, 2, ORANGE);       // build 118
     }
 
     }   // the list (RECOMP_HUB_LIST=1)
+    if (mode_count) S.quick_type = quick_modes[S.quick_mode];
 
     if (pad.a) {
         bool needs_account = S.hub_sel == 0 || S.hub_sel == 2 || S.hub_sel == 3 || S.hub_sel == HUB_TSET || S.hub_sel == HUB_FACTION;
@@ -2798,14 +2836,14 @@ void draw_hub(ImDrawList *dl, const Frame &f, const Pad &pad)
         } else switch (S.hub_sel) {
         case 0:
             if (mode_count) {
-                int type = quick_modes[S.quick_mode], kind = search_kind();
+                int type = quick_modes[S.quick_mode], kind = NETPLAY_IS_8WAY(type) ? (int)FMODE_STANDARD : search_kind();
                 if (kind == FMODE_COMMUNITY && lobby_caps() < 0) {      // the relay has not said yet whether it takes it
                     say("One moment: asking the server for COMMUNITY...");
                     break;
                 }
                 const OnlineMode *qm = online_mode(type);
                 // King of the Hill (FFA rotation): the fullest open room of it, or a new one for eight
-                int qmax = NETPLAY_IS_HILL(type) ? 8 : qm ? std::min(4, qm->fighters) : 2;
+                int qmax = NETPLAY_IS_HILL(type) || NETPLAY_IS_8WAY(type) ? 8 : qm ? std::min(4, qm->fighters) : 2;
                 S.last_quick = type;
                 S.last_quick_max = qmax;
                 S.auto_moves = 0;
@@ -3396,6 +3434,8 @@ void draw_rooms(ImDrawList *dl, const Frame &f, const Pad &pad)
         else if (NETPLAY_IS_TOWER(r.mode))
             snprintf(where, sizeof(where), "Team Tower: climb with the host, 2 vs 2 against the CPU pairs. Signed in only. ");
         else if (NETPLAY_IS_FFAROT(r.mode)) snprintf(where, sizeof(where), "Four fight a Free for All. ");
+        else if (r.mode == NETPLAY_MODE_8FFA) snprintf(where, sizeof(where), "One Free for All of up to eight. ");
+        else if (r.mode == NETPLAY_MODE_8TEAM) snprintf(where, sizeof(where), "Two teams of three or four. ");
         snprintf(players, sizeof(players), "%s%d of %d players. %s", where, r.players, r.max,
                  pad_text(NETPLAY_IS_HILL(r.mode) ? (open ? "Winner stays on. Press {a} to join the line." : "Full.") :
                           r.phase == 1 ? "Voting on the venue right now." : r.phase == 2 ? "A match is on." :
@@ -3776,10 +3816,10 @@ void draw_settings(ImDrawList *dl, const Frame &f, const Pad &pad, const NetRoom
 {
     // the rows; a King of the Hill room has one more, how each fight's venue is chosen
     enum Row { R_MODE, R_VENUE_CHOICE, R_PLAYERS, R_POOL, R_LISTED, R_OPEN, R_CPU, R_RULES, R_PING, R_CONTENT, R_RTS_TIME,
-               R_RTS_KOS, R_RTS_MODE, R_SERVER };
+               R_RTS_KOS, R_RTS_MODE, R_SERVER, R_8FIGHTERS, R_8FILL, R_8CPUS };
     static const char *const labels[] = { "MODE", "VENUE OF EACH FIGHT", "PLAYERS", "VENUES", "LISTED", "", "CPU LEVEL",
                                           "FIGHTER RULES", "MAX PING", "FIGHTERS", "TIME LIMIT", "KO TARGET",
-                                          "ROUND MODE", "SERVER" };
+                                          "ROUND MODE", "SERVER", "FIGHTERS", "OPEN SEATS", "CPU SEATS" };
     NetRoomSettings &s = S.settings;
     g_settings_on_pool = false;
     if (S.venue_pick) { draw_venue_pick(dl, f, pad, s); return; }       // build 110: the CUSTOM checklist (its B closes only it)
@@ -3795,12 +3835,17 @@ void draw_settings(ImDrawList *dl, const Frame &f, const Pad &pad, const NetRoom
     // build 95: the round mode (Knockouts or Points) before the time limit, on relays that keep it
     if (rts && rts_points_offered()) rows_of.insert(rows_of.begin() + 1, R_RTS_MODE);
     if (was_koth) rows_of.insert(rows_of.begin() + 1, R_VENUE_CHOICE);
+    const bool was_eight = NETPLAY_IS_8WAY(s.mode);     // how many fight, and who the CPU fighters are, for PLAYERS
+    if (was_eight) {
+        eight_settings_fit(s, S.settings_edit ? room : NetRoom());
+        rows_of = { R_MODE, R_8FIGHTERS, R_8FILL, R_8CPUS, R_POOL, R_LISTED, R_OPEN };
+    }
     // build 67: how strong the CPU fighters are that fill a 3-Way's or Free for All's free places
-    if (cpu_level_offered(s.mode, s.max)) rows_of.insert(rows_of.begin() + (rts ? (rts_points_offered() ? 5 : 4) : 2), R_CPU);
+    if (cpu_level_offered(s.mode, s.max)) rows_of.insert(rows_of.begin() + (rts ? (rts_points_offered() ? 5 : 4) : was_eight ? 4 : 2), R_CPU);
     // build 68: which fighters may be picked, and the highest ping a joining player may have (before LISTED)
     // build 115: before them FIGHTERS (STANDARD, COMMUNITY, ALL FIGHTERS), when this PC has community content; a
     // COMMUNITY room has no FIGHTER RULES
-    if (content_switch_offered() && !rts) rows_of.insert(rows_of.end() - 2, R_CONTENT);
+    if (content_switch_offered() && !rts && !was_eight) rows_of.insert(rows_of.end() - 2, R_CONTENT);
     if (rules_offered() && !community_only(s.fighter_rules)) rows_of.insert(rows_of.end() - 2, R_RULES);
     if (rules_offered()) rows_of.insert(rows_of.end() - 2, R_PING);
     // a quick room keeps the mode its players searched for (the relay refuses anything else)
@@ -3826,6 +3871,7 @@ void draw_settings(ImDrawList *dl, const Frame &f, const Pad &pad, const NetRoom
         if (NETPLAY_IS_RTS(mode)) return NETPLAY_RTS_SLOTS;
         if (NETPLAY_IS_KOTH(mode)) return NETPLAY_ROOM_SLOTS;
         if (NETPLAY_IS_FFAROT(mode)) return NETPLAY_FFAROT_SLOTS;
+        if (NETPLAY_IS_8WAY(mode)) return NETPLAY_8WAY_MAX;
         const OnlineMode *om = online_mode(mode);
         return om ? std::min(4, om->fighters) : 2;
     };
@@ -3837,6 +3883,9 @@ void draw_settings(ImDrawList *dl, const Frame &f, const Pad &pad, const NetRoom
                 s.mode = cycle[(cycle_index(cycle, s.mode) + step + (int)cycle.size()) % (int)cycle.size()];
                 if (NETPLAY_IS_KOTH(s.mode) && !was_koth) s.max = 6;     // a fresh hill: room for a line
                 if (NETPLAY_IS_FFAROT(s.mode) && !was_rot) s.max = NETPLAY_FFAROT_SLOTS;
+                if (NETPLAY_IS_8WAY(s.mode) && !was_eight) { S.rules_before8 = s.fighter_rules; eight_settings_on(s); drop_new_venues(s, -1); }
+                if (!NETPLAY_IS_8WAY(s.mode) && was_eight) { eight_settings_off(s, S.rules_before8); if (!NETPLAY_IS_HILL(s.mode)) s.max = most_of(s.mode); }
+                if (NETPLAY_IS_8WAY(s.mode)) eight_settings_fit(s, S.settings_edit ? room : NetRoom());
                 fit_pool(s, old_mode, old_preset);
             }
             break;
@@ -3867,6 +3916,19 @@ void draw_settings(ImDrawList *dl, const Frame &f, const Pad &pad, const NetRoom
             }
             break;
         case R_LISTED: s.is_public = !s.is_public; break;
+        case R_8FIGHTERS:       // never fewer than the players in the room
+            s.fighters = std::max(ewr_fighters(s.fighters, eight_team(s.mode), step),
+                                  S.settings_edit ? ewr_fighters(room.player_count, eight_team(s.mode), 0) : 0);
+            eight_settings_fit(s, S.settings_edit ? room : NetRoom());
+            break;
+        case R_8FILL: s.fill = !s.fill; break;
+        case R_8CPUS: {
+            const int most = ewr_most_cpus(s.fighters, S.settings_edit ? room.player_count : 0);
+            s.cpu_seats = (int)ewr_cpu_seats(s.fighters, eight_team(s.mode), std::max(0, std::min(most, eight_cpus(s) + step)),
+                                             S.settings_edit ? eight_taken(room) : 0);
+            eight_settings_fit(s, S.settings_edit ? room : NetRoom());
+            break;
+        }
         case R_CPU: {    // left easier, right harder
             static const int order[] = { NETPLAY_CPU_EASY, NETPLAY_CPU_NORMAL, NETPLAY_CPU_HARD };
             int at = 2;
@@ -3875,6 +3937,7 @@ void draw_settings(ImDrawList *dl, const Frame &f, const Pad &pad, const NetRoom
             break;
         }
         case R_RULES:       // the NETPLAY_RULES_* order; STANDARD ONLY stays as it is
+            if (was_eight) { s.fighter_rules ^= NETPLAY_RULES_NO_BANNED; break; }     // never created fighters there
             s.fighter_rules = (NETPLAY_RULES_FIGHTERS(s.fighter_rules) + step + 4) % 4 | (s.fighter_rules & NETPLAY_RULES_STANDARD);
             break;
         case R_CONTENT: {   // STANDARD, COMMUNITY (where the relay and this PC have it), ALL FIGHTERS
@@ -3916,6 +3979,8 @@ void draw_settings(ImDrawList *dl, const Frame &f, const Pad &pad, const NetRoom
         S.settings_sel = 0;
         was_koth = NETPLAY_IS_KOTH(s.mode);
     }
+    const bool eight = NETPLAY_IS_8WAY(s.mode);
+    if (eight != was_eight) S.settings_sel = 0;     // the row list changed too
     bool koth = NETPLAY_IS_KOTH(s.mode), rot = NETPLAY_IS_FFAROT(s.mode);
     // up to 11 rows above the hints (build 111: SERVER makes an 11th for a hill room with every other row)
     float row_step = rows >= 11 ? 27 : rows >= 10 ? 29 : rows >= 9 ? 33 : rows >= 7 ? 37 : rows >= 6 ? 46 : 54,
@@ -3935,7 +4000,7 @@ void draw_settings(ImDrawList *dl, const Frame &f, const Pad &pad, const NetRoom
             if (mouse_click(f, x, y, w, h)) const_cast<Pad &>(pad).a = true;
             continue;
         }
-        text(dl, f, g_title, 12, x + 12, y + 4, GREY,
+        text(dl, f, g_title, 12, x + 12, eight ? y + h / 2 - 8 : y + 4, GREY,
              row == R_POOL && fixed_venue(s.mode) ? "VENUE (THE MODE'S OWN)" : labels[row]);
         std::string value;
         char buf[64];
@@ -3952,8 +4017,17 @@ void draw_settings(ImDrawList *dl, const Frame &f, const Pad &pad, const NetRoom
             if (int v = fixed_venue(s.mode)) { value = online_venue_name(v); break; }
             { int p = preset_of(s); value = p >= 0 ? presets()[p].name : "Custom"; snprintf(buf, sizeof(buf), " (%d)", s.pool_count); value += buf; } break;
         case R_LISTED: value = s.is_public ? "In the room list" : "By code only"; break;
+        case R_8FIGHTERS: value = eight_fighters_text(s); break;
+        case R_8FILL: value = s.fill ? "CPU fighters take them" : "Wait until all are taken"; break;
+        case R_8CPUS: {
+            const int c = eight_cpus(s);
+            value = !c ? "None" : std::to_string(c) + (c == 1 ? " seat" : " seats") + " always CPU";
+            break;
+        }
         case R_CPU: value = cpu_level_text(s.cpu_level); break;
-        case R_RULES: value = rules_text(s.fighter_rules); break;
+        case R_RULES:
+            value = !eight ? rules_text(s.fighter_rules) : s.fighter_rules & NETPLAY_RULES_NO_BANNED ? "No banned tier" : "Banned tier allowed";
+            break;
         case R_PING: value = s.max_ping > 0 ? "Up to " + max_ping_text(s.max_ping) : "Off: anyone joins"; break;
         case R_CONTENT: value = kind_word(fmode_of_rules(s.fighter_rules)); break;
         case R_RTS_TIME: value = rts_time_text(s.rounds); break;
@@ -3963,7 +4037,9 @@ void draw_settings(ImDrawList *dl, const Frame &f, const Pad &pad, const NetRoom
         }
         float vsize = row_h < 30 ? 14 : row_h < 34 ? 15 : 17;
         if (row == R_SERVER && value.size() > 22) vsize = std::max(12.0f, vsize - 2);   // "Automatic: Asia (Singapore), 168 ms"
-        text(dl, f, g_title, vsize, x + 12, y + (row_h < 30 ? 12 : row_h < 34 ? 14 : row_h < 40 ? 16 : 19), sel ? WHITE : GREY, value.c_str());
+        if (eight)      // eleven rows: the value beside its name, not under it
+            text(dl, f, g_title, fit_size(f, g_title, 14, value.c_str(), 146), x + w - 38, y + h / 2 - 9, sel ? WHITE : GREY, value.c_str(), RIGHT);
+        else text(dl, f, g_title, vsize, x + 12, y + (row_h < 30 ? 12 : row_h < 34 ? 14 : row_h < 40 ? 16 : 19), sel ? WHITE : GREY, value.c_str());
         // a fixed row (a special match's venue and players) has nothing to step through
         bool fixed = (fixed_venue(s.mode) && (row == R_POOL || row == R_PLAYERS)) ||
                      (is_team(s.mode) && row == R_PLAYERS && !team_cpu_offered()) ||
@@ -4002,6 +4078,14 @@ void draw_settings(ImDrawList *dl, const Frame &f, const Pad &pad, const NetRoom
              pad_text("FOUR FIGHT A FREE FOR ALL, THE OTHERS WAIT IN LINE. THE WINNER STAYS ON, THE NEXT THREE COME IN. "
                       "WHEN YOU'RE CALLED, PRESS {A} WITHIN 20 SECONDS.").c_str(), LEFT, 1.0f, 202);
         venues_y = 196;
+    } else if (eight) {
+        text(dl, f, g_title, 24, 463 + dx, 92, CREAM, upper(mode_name(s.mode)).c_str(), CENTER, 1.6f);
+        text(dl, f, g_hand, 13, 463 + dx, 120, ORANGE, upper(eight_fighters_text(s).c_str()).c_str(), CENTER, 1.0f);
+        std::string d = eight_team(s.mode) ? "TWO TEAMS IN ONE FIGHT, THE LAST TEAM STANDING WINS. "
+                                           : "EVERYONE FOR THEMSELVES, THE LAST ONE STANDING WINS. ";
+        d += s.fill ? "IT STARTS WHEN EVERYONE IN THE ROOM IS READY." : "IT STARTS WHEN EVERY SEAT IS TAKEN AND EVERYONE IS READY.";
+        text(dl, f, g_body, 12, 362 + dx, 138, WHITE, d.c_str(), LEFT, 1.0f, 202);
+        venues_y = 196;
     } else {
         image_fit(dl, f, tex(mode_logo(s.mode)), 372 + dx, 96, 170, 36);
         venues_y = 142;
@@ -4031,6 +4115,12 @@ void draw_settings(ImDrawList *dl, const Frame &f, const Pad &pad, const NetRoom
         venue_showcase(dl, f, s, 356 + dx, venues_y, 214, (g_game_door ? 438 : DOOR_Y + DOOR_H - 6) - venues_y);
     g_settings_on_pool = rows_of[S.settings_sel] == R_POOL && !fixed_venue(s.mode);
     if (pad.a && g_settings_on_pool) { open_venue_pick(s); return; }     // build 110: the CUSTOM checklist
+    if (eight && !S.settings_edit && pad.x) {       // the same fight without a room: this player and CPU fighters
+        S.eight_pick = true;
+        S.rts_pick = S.ranked_pick = false;
+        S.page = FIGHTERS;
+        return;
+    }
     if (pad.a && rows_of[S.settings_sel] == R_OPEN) {
         remember_venue_choice(s);       // build 110: a Custom room makes the next one start on the checklist
         if (S.settings_edit) { netplay_lobby_settings(&s); S.page = HUB; say("Settings saved; everyone readies again."); }
@@ -4096,6 +4186,7 @@ int grid_kind(const NetRoom &r)
     if (r.in_room) return fmode_of_rules(r.settings.fighter_rules);
     if (S.rts_pick) return FMODE_ALL;
     if (S.towers_pick) return towers_ui_originals_only() ? FMODE_STANDARD : FMODE_ALL;
+    if (S.eight_pick) return FMODE_STANDARD;
     if (S.ranked_pick) return FMODE_STANDARD;       // build 124: ranked is the base roster only
     return gallery_on() ? G.mode : search_kind();
 }
@@ -4141,7 +4232,7 @@ const std::vector<OnlineFighter> &grid_fighters()
         int caps = netplay_lobby_caps();
         hill_cp = caps > 0 && (caps & NETPLAY_CAP_HILL_CREATED) && !crew_room(r, &cb);
     }
-    if (!community && cp_available() && ranked_created_ok(r) && tset_created_ok(r) && (!(r.in_room && NETPLAY_IS_HILL(r.settings.mode)) || hill_cp) &&
+    if (!community && cp_available() && !(S.eight_pick && !r.in_room) && ranked_created_ok(r) && tset_created_ok(r) && (!(r.in_room && NETPLAY_IS_HILL(r.settings.mode)) || hill_cp) &&
         !fighter_blocked(r, NETPLAY_CREATED_FIGHTER)) {     // build 68: FIGHTER RULES without created fighters
         const std::vector<CpCard> cards = cp_cards();
         styles.assign(cards.size(), std::string());
@@ -4544,7 +4635,7 @@ void draw_fighters(ImDrawList *dl, const Frame &f, const Pad &pad_in, bool *chos
         text(dl, f, g_title, 15, gx + cols * (cw + 4) / 2, gy + 130, CREAM, msg.c_str(), CENTER, 1.0f);
         text(dl, f, g_title, 11, gx + cols * (cw + 4) / 2, gy + 154, GREY, "Y: ANOTHER STYLE    LT / RT: ANOTHER TAB", CENTER, 0.6f);
         S.fighters_cp = -1;
-        if (pad.b) { S.page = S.ranked_pick ? RANKED_MODES : S.rts_pick ? RTS : S.towers_pick ? TOWERS : HUB; S.rts_pick = S.towers_pick = false; }
+        if (pad.b) { S.page = S.ranked_pick ? RANKED_MODES : S.rts_pick ? RTS : S.towers_pick ? TOWERS : S.eight_pick ? SETTINGS : HUB; S.rts_pick = S.towers_pick = S.eight_pick = false; }
         if (pad.b) { S.fsearch_on = false; S.fsearch.clear(); }
         return;
     }
@@ -4825,8 +4916,8 @@ void draw_fighters(ImDrawList *dl, const Frame &f, const Pad &pad_in, bool *chos
     }
     // BACK from a ranked search's pick goes back to the mode chooser, not to the online menu (a player
     // who wanted another fighter for ranked landed on the hub, 2026-11-03)
-    if (pad.b) S.page = S.ranked_pick ? RANKED_MODES : S.rts_pick ? RTS : S.towers_pick ? TOWERS : HUB;
-    if (pad.b) S.rts_pick = S.towers_pick = false;
+    if (pad.b) S.page = S.ranked_pick ? RANKED_MODES : S.rts_pick ? RTS : S.towers_pick ? TOWERS : S.eight_pick ? SETTINGS : HUB;
+    if (pad.b) S.rts_pick = S.towers_pick = S.eight_pick = false;
     if (pad.a || pad.b) { S.fsearch_on = false; S.fsearch.clear(); }
 }
 
@@ -4889,7 +4980,7 @@ void draw_vote(ImDrawList *dl, const Frame &f, const Pad &pad, const NetRoom &r)
         }
         // the votes, as stars
         for (int k = 0; k < nv; k++)
-            text(dl, f, g_title, 26, x + w / 2 + (k - (nv - 1) / 2.0f) * 26, y + w + 34, ORANGE, "*", CENTER, 1.2f);
+            text(dl, f, g_title, 26, x + w / 2 + (k - (nv - 1) / 2.0f) * ewr_star_step(nv, w), y + w + 34, ORANGE, "*", CENTER, 1.2f);
         if (is_rnd) text(dl, f, g_body, 11, x + w / 2, y + 236, GREY, "ANY VENUE OF THE ROOM", CENTER, 0.8f, w - 8);
         char votes[24];
         snprintf(votes, sizeof(votes), "%d VOTE%s", nv, nv == 1 ? "" : "S");
@@ -5625,6 +5716,7 @@ bool any_input_now()
 }
 
 void draw_tower_room(ImDrawList *dl, const Frame &f, const Pad &pad, const NetRoom &r);    // towers_online_ui.inc
+#include "eightway_room_ui.inc"      // 8-way rooms: eight seats in two rows, the versus screen, Quick Match's count
 const unsigned long long OFFER_AFTER_S = 20;    // build 115: alone in a Quick Match this long: the other mode is offered
 
 // The offer taken: the mode changes (remembered), this room is left and the same Quick Match starts where the player waits.
@@ -5685,7 +5777,10 @@ void draw_room(ImDrawList *dl, const Frame &f, const Pad &pad, const NetRoom &r)
     // build 110: the mode logo and the code sit below the corner notice when there is one (page_subtitle_y)
     // (one row then: the logo left of the code, the server line below stays clear)
     float logo_y = page_subtitle_y(22), code_y = logo_y > 22 ? logo_y + 4 : 58;
-    if (logo_y > 22) image_fit(dl, f, tex(mode_logo(r.settings.mode)), 330, logo_y, 150, 22);
+    const bool eight = NETPLAY_IS_8WAY(r.settings.mode);
+    if (eight) text(dl, f, g_title, logo_y > 22 ? 14 : 20, logo_y > 22 ? 405.0f : 470.0f, logo_y > 22 ? logo_y + 4 : 26, CREAM,
+                    upper(mode_name(r.settings.mode)).c_str(), CENTER, 1.4f);
+    else if (logo_y > 22) image_fit(dl, f, tex(mode_logo(r.settings.mode)), 330, logo_y, 150, 22);
     else image_fit(dl, f, tex(mode_logo(r.settings.mode)), 360, 22, 220, 30);
     if (ranked) ranked_banner(dl, f, r, ri, 50);     // a little higher: the cards' rank patches under it
     else if (tour) tset_banner(dl, f, r, tset, 50);
@@ -5708,6 +5803,7 @@ void draw_room(ImDrawList *dl, const Frame &f, const Pad &pad, const NetRoom &r)
         }
         if (a >= 0 && b >= 0) worst = (a + b) / 2;
     }
+    float line_left = 470;
     {
         float sx = 590;
         if (cur >= 0) {
@@ -5728,8 +5824,9 @@ void draw_room(ImDrawList *dl, const Frame &f, const Pad &pad, const NetRoom &r)
             sx -= text_width(f, g_title, 10, rt.c_str()) + 12;
         }
         // build 68: the room's rules, when not the defaults
-        if (NETPLAY_RULES_FIGHTERS(r.settings.fighter_rules) != NETPLAY_RULES_ALL) {
-            std::string rl = upper(rules_text(r.settings.fighter_rules));
+        // (an 8-way room never takes created fighters: only the host's own choice)
+        if (eight ? (r.settings.fighter_rules & NETPLAY_RULES_NO_BANNED) != 0 : NETPLAY_RULES_FIGHTERS(r.settings.fighter_rules) != NETPLAY_RULES_ALL) {
+            std::string rl = upper(rules_text(eight ? NETPLAY_RULES_NO_BANNED : r.settings.fighter_rules));
             text(dl, f, g_title, 10, sx, 73, ORANGE, rl.c_str(), RIGHT, 0.6f);
             sx -= text_width(f, g_title, 10, rl.c_str()) + 12;
         }
@@ -5747,6 +5844,7 @@ void draw_room(ImDrawList *dl, const Frame &f, const Pad &pad, const NetRoom &r)
         }
         // build 82: community content off in this room; build 115: COMMUNITY, no stock looks
         if (int kind = fmode_of_rules(r.settings.fighter_rules)) room_tag(dl, f, sx, 72, kind_word(kind), 9);
+        line_left = sx - text_width(f, g_title, 9, "STANDARD") - 14;
         // build 112: a crew-only Faction War room: which crew this player picks from
         if (int side = fw_crew_side(r)) fw_crew_plate(dl, f, 48, 52, side, 10, false);
     }
@@ -5794,9 +5892,10 @@ void draw_room(ImDrawList *dl, const Frame &f, const Pad &pad, const NetRoom &r)
             if (v & 2) rb_restart++;
         }
     }
-    if (rb_room && rb_any_on && rb_off_count && (!ranked || rb_must)) {
+    if (rb_room && rb_any_on && rb_off_count && (!ranked || rb_must) && !(eight && worst > 150)) {
         char line[160];
         bool you_only = rb_off_count == 1 && rb_off == "you";
+        if (eight && rb_off_count > 2) rb_off = std::to_string(rb_off_count) + " players";     // the cards say who
         if (rb_restart == rb_off_count)
             snprintf(line, sizeof(line), "%s MUST RESTART THE GAME FOR ROLLBACK: THIS MATCH PLAYS IN LOCKSTEP",
                      upper(rb_off.c_str()).c_str());
@@ -5809,7 +5908,7 @@ void draw_room(ImDrawList *dl, const Frame &f, const Pad &pad, const NetRoom &r)
             snprintf(warn, sizeof(warn), "HIGH PING (ABOUT %d MS): INPUTS WILL FEEL DELAYED", worst);
             bx += text_width(f, g_title, 11, warn) + 20;
         }
-        float room_w = 470 - bx - 14;
+        float room_w = (eight ? line_left : 470) - bx - 14;
         float size = fit_size(f, g_title, 11, line, room_w);
         float lw = text_width(f, g_title, size, line);
         rect(dl, f, bx, 61, lw + 14, 18, IM_COL32(20, 70, 150, 220), 5);
@@ -5823,7 +5922,7 @@ void draw_room(ImDrawList *dl, const Frame &f, const Pad &pad, const NetRoom &r)
     // (the players in slot order, then the CPUs): its places after the room's PLAYERS are CPU cards.
     const bool cpu_team = is_team(r.settings.mode) && r.settings.max < 4;
     int places = cpu_team ? 4 : std::max(r.settings.max, r.player_count);
-    bool team = is_team(r.settings.mode) && places == 4;
+    bool team = !eight && is_team(r.settings.mode) && places == 4;
     int venue = fixed_venue(r.settings.mode);
     float w = 128, gap = 10, x0 = 320 - (places * w + (places - 1) * gap) / 2, top = 86;
     if (team) { gap = 6; x0 = 320 - (4 * w + 2 * gap + 30) / 2; top = 80; }
@@ -5864,7 +5963,12 @@ void draw_room(ImDrawList *dl, const Frame &f, const Pad &pad, const NetRoom &r)
         if (p.ready) m.was_ready = true;
         return !p.ready && m.was_ready && p.slot != r.you;
     };
-    for (int i = 0; i < places; i++) {
+    bool seat_asked = false;
+    int kick_click = -1;
+    if (eight)      // eightway_room_ui.inc: a card a seat, two rows; its cursor rests while a prompt is open
+        seat_asked = eight_room_cards(dl, f, pad, r, fighter, r.phase == 0 && !watcher && S.kick_confirm < 0, kickable, rb_room,
+                                      rb_must, results_slots, changing, &kick_click);
+    for (int i = 0; !eight && i < places; i++) {
         float x = card_x(i), y = top;
         // a Team room's card is its room slot (the side), the others list the players in order
         int at = i;
@@ -5958,7 +6062,6 @@ void draw_room(ImDrawList *dl, const Frame &f, const Pad &pad, const NetRoom &r)
         }
     }
     // build 97: REMOVE on another member's card for the host: under the mouse, or the card LB chose
-    int kick_click = -1;
     for (int s = 0; kickable && s < NETPLAY_ROOM_SLOTS; s++) {
         if (kick_x[s] < 0) continue;
         bool chosen = S.kick_mode && S.kick_sel == s;
@@ -5981,7 +6084,7 @@ void draw_room(ImDrawList *dl, const Frame &f, const Pad &pad, const NetRoom &r)
     if (watcher) {      // a spectator: the players' cards, a banner, and only LEAVE
         rect(dl, f, 48, 61, text_width(f, g_title, 11, "SPECTATING") + 14, 18, IM_COL32(20, 70, 150, 220), 5);
         text(dl, f, g_title, 11, 55, 63, WHITE, "SPECTATING", LEFT, 0.8f);
-        text(dl, f, g_hand, 15, 320, team ? 374 : 366, ORANGE,
+        text(dl, f, g_hand, 15, 320, team || eight ? 374 : 366, ORANGE,
              r.phase == 2 ? "A match is on: you watch from the next one." : "You watch: the match plays here when it starts.",
              CENTER, 0.8f);
         hint(dl, f, 54, 392, "b", "LEAVE ROOM");
@@ -6006,7 +6109,7 @@ void draw_room(ImDrawList *dl, const Frame &f, const Pad &pad, const NetRoom &r)
                            who.empty() ? "Waiting for the others to leave the results..." :
                                          "Waiting for " + who + " to leave the results...";
         float size = fit_size(f, g_hand, 15, line.c_str(), 540);
-        text(dl, f, g_hand, size, 320, team ? 374 : 366, ORANGE, line.c_str(), CENTER, 0.8f);
+        text(dl, f, g_hand, size, 320, team || eight ? 374 : 366, ORANGE, line.c_str(), CENTER, 0.8f);
         hint(dl, f, 54, 392, "b", "LEAVE ROOM");     // leaving a ranked room while it plays is no forfeit
         if (pad.b) { netplay_lobby_leave(); S.page = HUB; say("You left the room."); }
         return;
@@ -6060,7 +6163,7 @@ void draw_room(ImDrawList *dl, const Frame &f, const Pad &pad, const NetRoom &r)
         }
         if (scope) S.quick_scope = scope;
     }
-    float my = team ? 374 : ranked ? 370 : 366;
+    float my = team || eight ? 374 : ranked ? 370 : 366;
     const int room_kind = fmode_of_rules(r.settings.fighter_rules);
     // Build 115: alone for OFFER_AFTER_S while a player waits in the other mode: LB (free while there is nobody to
     // remove) switches: the remembered mode changes and the same Quick Match starts on that player's relay. Gone with
@@ -6102,6 +6205,9 @@ void draw_room(ImDrawList *dl, const Frame &f, const Pad &pad, const NetRoom &r)
         snprintf(line, sizeof(line), "Team is two on two: waiting for %d more player%s...", 4 - r.player_count,
                  4 - r.player_count == 1 ? "" : "s");
         text(dl, f, g_hand, 15, 320, my, ORANGE, line, CENTER, 0.8f);
+    } else if (eight && !(red_ping && !ready && r.player_count >= 2)) {
+        std::string l = eight_line(r, ready);
+        text(dl, f, g_hand, fit_size(f, g_hand, 15, l.c_str(), 560), 320, my, ORANGE, l.c_str(), CENTER, 0.8f);
     } else if (r.player_count < 2) text(dl, f, g_hand, 15, 320, my, ORANGE, "Waiting for another player...", CENTER, 0.8f);
     else if (red_ping && !ready && !ranked)
         text(dl, f, g_hand, 15, 320, my, IM_COL32(235, 70, 60, 255), "High ping: the fight may stutter. Rollback helps: Settings > Online",
@@ -6151,14 +6257,24 @@ void draw_room(ImDrawList *dl, const Frame &f, const Pad &pad, const NetRoom &r)
             return;
         }
     }
-    if (kickable && pad.lb_once) {
+    if (eight && kickable && pad.lb_once) {     // the player under the cursor; the next free one when it is on none
+        const NetRoomPlayer *p = eight_player(r, S.seat_sel);
+        for (int i = 0; (!p || p->slot == r.you) && i < r.seat_count; i++) {
+            const NetRoomPlayer *q = eight_player(r, i);
+            if (q && q->slot != r.you) { p = q; S.seat_sel = i; }
+        }
+        if (p && p->slot != r.you) { S.kick_confirm = p->slot; S.kick_yes = false; return; }
+    }
+    if (kickable && !eight && pad.lb_once) {
         for (int s = 0; s < NETPLAY_ROOM_SLOTS && !S.kick_mode; s++)
             if (kick_x[s] >= 0) { S.kick_mode = true; S.kick_sel = s; }
         if (S.kick_mode) return;
     }
-    hx += hint(dl, f, hx, hy, "a", ready ? "NOT READY" : "READY");
+    if (seat_asked) const_cast<Pad &>(pad).a = false;       // that press took a seat
+    const bool on_open = eight && S.seat_sel >= 0 && S.seat_sel < r.seat_count && r.seats[S.seat_sel] == NETPLAY_SEAT_OPEN;
+    hx += hint(dl, f, hx, hy, "a", on_open ? "SIT HERE" : ready ? "NOT READY" : "READY");
     if (!ready) hx += hint(dl, f, hx, hy, "x", "CHOOSE FIGHTER");
-    if (kickable) hx += hint(dl, f, hx, hy, "lb", "REMOVE");
+    if (kickable && !on_open) hx += hint(dl, f, hx, hy, "lb", "REMOVE");
     if (ranked || tour) host = false;       // a ranked or tournament room's settings are the set's
     if (host && !ready) hx += hint(dl, f, hx, hy, "y", "ROOM SETTINGS");
     hx += hint(dl, f, hx, hy, "rb", "VOICE");
@@ -6553,11 +6669,14 @@ void versus_page(ImDrawList *dl, ImVec2 display, const NetVersus &v)
     backdrop(dl, f, display, true, LOOK_MATCH);
     bool rot = NETPLAY_IS_FFAROT(v.room_mode);
     bool koth = !rot && (NETPLAY_IS_KOTH(v.room_mode) || v.king >= 0);
-    int n = v.count < 2 ? 2 : v.count > 4 ? 4 : v.count;
+    int n = v.count < 2 ? 2 : v.count > NETPLAY_MAX_PLAYERS ? NETPLAY_MAX_PLAYERS : v.count;
 
     // the header: the mode's logo (King of the Hill: the crown and its name), the room, the server
     int k = dl->VtxBuffer.Size;
-    if (koth || rot) {
+    const bool eight = n > 4;
+    if (eight) {
+        text(dl, f, g_title, 28, 320, 20, CREAM, upper(mode_name(v.room_mode)).c_str(), CENTER, 1.6f);
+    } else if (koth || rot) {
         crown(dl, f, 320, 24, 30);
         text(dl, f, g_title, 22, 320, 38, GOLD, rot ? "FFA ROTATION" : "KING OF THE HILL", CENTER, 1.4f);
     } else if (v.type != 2 && tex(mode_logo(v.type)).srv) {    // (3-Way shares Free for All's logo: in words)
@@ -6595,8 +6714,10 @@ void versus_page(ImDrawList *dl, ImVec2 display, const NetVersus &v)
 
     // the fighters
     int order[4] = { 0, 1, 2, 3 };
-    if (n == 2 && v.king == 0) std::swap(order[0], order[1]);     // the king on the right, as on the hill
-    if (n == 2) {
+    if (eight) eight_versus(dl, f, v, t);
+    else if (n == 2 && v.king == 0) std::swap(order[0], order[1]);     // the king on the right, as on the hill
+    if (eight) {
+    } else if (n == 2) {
         // a ranked set's cards (build 52): lower, the rank patch and plate over the portrait (ranked_versus)
         const bool rk = ranked_versus_on(v);
         const float w = 196, ph = rk ? RANK_VS_PH : 214, y = rk ? RANK_VS_Y : 70, pad = rk ? RANK_VS_PAD : 0;
@@ -6663,13 +6784,15 @@ void versus_page(ImDrawList *dl, ImVec2 display, const NetVersus &v)
     shift_fade(dl, f, all, 0, 0, v.alpha);     // the fade as the fight starts
 }
 
-// The gallery's versus samples: "versus-1v1", "versus-3way", "versus-ffa", "versus-team", "versus-koth".
+// The gallery's versus samples: "versus-8way" and "versus-8team" (-5, -6: fewer), "versus-1v1", "versus-3way", "versus-ffa", "versus-team", "versus-koth".
 NetVersus sample_versus(const std::string &page)
 {
     static const char *const names[] = { "Ann", "Ben", "Cal", "Dee" };
     const auto &list = roster();
     NetVersus v = {};
-    v.count = page == "versus-3way" ? 3 : page == "versus-ffa" || page == "versus-team" || page == "versus-rot" ? 4 : 2;
+    const bool eight = page.rfind("versus-8", 0) == 0;
+    static const char *const names8[] = { "Ann", "Brooklyn_Bruiser_1998", "Cal", "xX_Uptown_Fox_Xx", "Eve", "Fox", "Gus", "Hal" };
+    v.count = eight ? page == "versus-8way-5" ? 5 : page == "versus-8team-6" ? 6 : 8 : page == "versus-3way" ? 3 : page == "versus-ffa" || page == "versus-team" || page == "versus-rot" ? 4 : 2;
     v.type = page == "versus-3way" ? 2 : page == "versus-ffa" || page == "versus-rot" ? 3 : page == "versus-team" ? 1 : 0;
     // The Foundation and Red Hook Tire Co. (no subtitle: the photo alone, the name in words in a row),
     // The Subway and The Terror Dome (their subtitle banners)
@@ -6680,8 +6803,20 @@ NetVersus sample_versus(const std::string &page)
     for (int i = 0; i < v.count; i++) {
         v.fighter[i] = list.empty() ? 55 : list[(i * 7 + 3) % list.size()].id;
         v.cpu[i] = page == "versus-ffa" && i == 3;
-        if (!v.cpu[i]) snprintf(v.name[i], sizeof(v.name[i]), "%s", names[i]);
+        if (!v.cpu[i]) snprintf(v.name[i], sizeof(v.name[i]), "%s", names[i % 4]);
         v.ping[i] = v.cpu[i] ? -1 : 38 + 41 * i;
+        v.side[i] = -1;
+        if (eight) {        // the game's slots: a team fight's sides are 0, 1, 4, 5 (0, 1, 4 of six) and the rest
+            v.cpu[i] = i == 3 || i == 6;
+            snprintf(v.name[i], sizeof(v.name[i]), "%s", v.cpu[i] ? "" : names8[i]);
+            v.ping[i] = v.cpu[i] ? -1 : 22 + 17 * i;
+            if (page.rfind("versus-8team", 0) == 0) v.side[i] = !(i < 2 || i == 4 || (v.count == 8 && i == 5));
+        }
+    }
+    if (eight) {
+        v.room_mode = page.rfind("versus-8team", 0) == 0 ? NETPLAY_MODE_8TEAM : NETPLAY_MODE_8FFA;
+        v.type = v.room_mode == NETPLAY_MODE_8TEAM ? 1 : 3;
+        v.venue = 4;
     }
     // build 109: the pair line ("versus-1v1" a delay-based fight, the others rollback)
     v.path_ms = page == "versus-1v1" ? 95 : page == "versus-rboff" ? 38 : 41;
@@ -6744,6 +6879,51 @@ NetRoom sample_room(int mode, int max, int count)
 
 #include "rank_art.inc"
 #include "tower_frames.inc"      // build 104: the Towers rewards' card frames and titles
+
+// The 8-way pages' sample rooms: eight players with short and very long names, or fewer and the computer.
+void eight_gallery_room(const std::string &p)
+{
+    static const char *const names[] = { "Ann", "Brooklyn_Bruiser_1998", "Cal", "WWWWWWWWWWWWWWWWWWWWWWWW", "Eve", "xX_Uptown_Fox_Xx", "Gus", "Hal" };
+    const bool team = p.rfind("room-8team", 0) == 0, open = p.find("-open") != std::string::npos || p.find("-wait") != std::string::npos;
+    const int n = p == "room-8way-5" ? 5 : p == "room-8team-6" ? 6 : 8;
+    const int players = p == "room-8way-quick" ? 1 : p == "room-8way-5" ? 3 : open ? 4 : n;
+    NetRoom &r = G.room = sample_room(team ? NETPLAY_MODE_8TEAM : NETPLAY_MODE_8FFA, 8, players);
+    eight_settings_on(r.settings);
+    r.settings.fighters = n;
+    r.settings.fill = p != "room-8way-wait";
+    r.settings.cpu_level = NETPLAY_CPU_NORMAL;
+    if (p == "room-8way-5") r.settings.cpu_seats = 0x10;
+    if (p == "room-8team-open") r.settings.cpu_seats = 0x80;
+    r.settings.max = n - eight_cpus(r.settings);
+    r.seat_count = n;
+    static const int spread[8] = { 0, 4, 1, 5, 2, 6, 3, 7 };       // team rooms fill the sides in turn
+    for (int i = 0; i < NETPLAY_8WAY_MAX; i++) r.seats[i] = NETPLAY_SEAT_OPEN;
+    for (int i = 0; i < players; i++) {
+        snprintf(r.players[i].name, sizeof(r.players[i].name), "%s", names[i]);
+        r.seats[open && team ? spread[i] : i] = (signed char)i;
+        G.room_pings[i] = i == 3 ? 168 : i == 5 ? 104 : 24 + 9 * i;
+    }
+    for (int i = 0; i < n; i++) if (r.settings.cpu_seats >> i & 1) r.seats[i] = NETPLAY_SEAT_CPU;
+    S.seat_mine = 0;
+    S.seat_sel = p == "room-8way-open" ? 4 : p == "room-8team-open" ? 6 : p == "room-8way-remove" ? 1 : 0;
+    snprintf(S.seat_room, sizeof(S.seat_room), "%s", r.code);
+    if (p == "room-8way-quick") {
+        snprintf(r.settings.name, sizeof(r.settings.name), "Quick: Ann");
+        snprintf(S.quick_room, sizeof(S.quick_room), "%s", r.code);
+        S.last_quick = r.settings.mode;
+    }
+    if (p == "room-8way-watch") { r.you = NETPLAY_SLOT_SPECTATOR; r.spectator_count = 1; snprintf(r.spectators[0], sizeof(r.spectators[0]), "Ivy"); }
+    if (p == "room-8way-results") {
+        r.phase = 2;
+        for (int i = 0; i < players; i++) r.players[i].ready = 1;
+        G.results_wait = true;
+        G.results_slots = 0xD2u;
+    }
+    if (p == "room-8team" || p == "room-8way") {
+        G.rollback = true;
+        for (int i = 0; i < players; i++) G.room_rb[i] = i == 5 ? 0 : 1;
+    }
+}
 #include "ranked_ui.inc"
 #include "ranked_board.inc"
 #include "social_ui.inc"
@@ -6766,7 +6946,15 @@ NetRoom sample_room(int mode, int max, int count)
 void gallery_step()
 {
     static const char *const pages[] = { "connecting", "offline", "hub", "hub-signin", "hub-voice", "hub-crew", "hub-crew-signin", "hub-team",
-                                         "hub-special", "hub-koth", "rooms", "rooms-special", "code",
+                                         "hub-special", "hub-koth",
+                                         // 8-way rooms: Quick Match, CREATE A ROOM, the room (full, five fighters, teams,
+                                         // six in teams, seats open, results, the prompt), the vote, the versus screen
+                                         "hub-8way", "hub-8team", "hub-no8", "rooms-8way", "create-8way", "create-8team",
+                                         "create-8way-cpus", "room-8way", "room-8way-5", "room-8way-open", "room-8way-wait",
+                                         "room-8way-quick", "room-8way-watch", "room-8way-results", "room-8way-remove", "room-8team",
+                                         "room-8team-6", "room-8team-open", "vote-8way", "versus-8way", "versus-8way-5",
+                                         "versus-8team", "versus-8team-6",
+                                         "rooms", "rooms-special", "code",
                                          "create", "create-3", "create-6", "create-1", "create-koth",
                                          "create-koth-3", "create-koth-6", "create-koth-1",
                                          // Team (2 vs 2) and the special matches
@@ -7030,6 +7218,9 @@ void gallery_step()
     S.note_until = 0;
     S.settings_edit = false;
     G.afk_left = G.quick_max_ping = 0;      // build 97
+    G.no_eight = false;
+    G.eight_waiting = 0;
+    S.seat_mine = S.seat_sel = -1;
     S.kick_mode = false;
     S.kick_confirm = -1;
     {   // the relays as a player in Europe sees them, the hub on Europe
@@ -7256,6 +7447,26 @@ void gallery_step()
         S.quick_mode = cycle_index(cycle, p == "hub-team" ? 1 : p == "hub-koth" ? NETPLAY_MODE_KOTH_RANDOM
                                           : p == "hub-rot" ? NETPLAY_MODE_FFAROT : 7);
     }
+    else if (p == "hub-8way" || p == "hub-8team" || p == "hub-no8") {     // QUICK MATCH with 8-Way; an older relay's hub
+        S.page = HUB;
+        S.hub_sel = 0;
+        G.no_eight = p == "hub-no8";
+        G.eight_waiting = p == "hub-8way" ? 3 : 0;
+        std::vector<int> cycle = mode_cycle();
+        S.quick_mode = cycle_index(cycle, p == "hub-8team" ? NETPLAY_MODE_8TEAM : p == "hub-8way" ? NETPLAY_MODE_8FFA : 3);
+    }
+    else if (p == "rooms-8way") {
+        S.page = ROOMS;
+        S.rooms_sel = 1;
+        for (size_t i = 1; i < G.rooms.size() && i < 4; i++) {
+            NetRoomInfo &r = G.rooms[i];
+            r.mode = i == 2 ? NETPLAY_MODE_8TEAM : NETPLAY_MODE_8FFA;
+            r.max = 8;
+            r.players = i == 1 ? 3 : i == 2 ? 6 : 1;
+            r.rules = NETPLAY_RULES_STANDARD | NETPLAY_RULES_NO_CREATED;
+            if (i == 3) snprintf(r.name, sizeof(r.name), "Quick: Gus");
+        }
+    }
     else if (p == "rooms" || p == "rooms-special" || p == "rooms-standard") {
         S.page = ROOMS;
         S.rooms_sel = p == "rooms-special" ? 5 : p == "rooms-standard" ? 4 : 1;
@@ -7352,6 +7563,13 @@ void gallery_step()
         default_settings(S.settings);
         snprintf(S.settings.name, sizeof(S.settings.name), "Ann's room");
         if (p.find("koth") != std::string::npos) { S.settings.mode = NETPLAY_MODE_KOTH_RANDOM; S.settings.max = 8; }
+        if (p.rfind("create-8", 0) == 0) {
+            S.settings.mode = p == "create-8team" ? NETPLAY_MODE_8TEAM : NETPLAY_MODE_8FFA;
+            eight_settings_on(S.settings);
+            S.settings.max = 8;
+            if (p == "create-8way-cpus") { S.settings.fighters = 7; S.settings.cpu_seats = 0x70; S.settings.fill = 0; }
+            apply_preset(S.settings, 0);
+        }
         if (p == "create-rot") { S.settings.mode = NETPLAY_MODE_FFAROT; S.settings.max = NETPLAY_FFAROT_SLOTS; apply_preset(S.settings, 0); }
         char last = p.back();
         if (last == '3') apply_preset(S.settings, 1);
@@ -7497,6 +7715,7 @@ void gallery_step()
         S.fighter_top = 0;
         for (size_t i = 0; i < list.size(); i++) if (list[i].id == id) S.fighter_sel = (int)i;
     }
+    else if (p.rfind("room-8", 0) == 0) { S.page = HUB; eight_gallery_room(p); }
     else if (p == "room") { S.page = HUB; G.room = sample_room(2, 4, 3); }
     else if (p == "room-changing") {    // build 96: Ben was READY and went back to CHOOSE FIGHTER: CHANGING FIGHTER
         S.page = HUB;
@@ -7621,6 +7840,17 @@ void gallery_step()
         G.room.ms_left = 0;
         S.vote_sel = 0;
         G.maint_secs = 45;
+    }
+    else if (p == "vote-8way") {     // eight votes on one venue
+        S.page = HUB;
+        eight_gallery_room("room-8way");
+        G.room.phase = 1;
+        G.room.candidate_count = 3;
+        G.room.candidates[0] = 4; G.room.candidates[1] = 13; G.room.candidates[2] = 21;
+        G.room.votes[1] = 8;
+        for (int i = 0; i < 8; i++) G.room.players[i].voted = 1;
+        G.room.ms_left = 9000;
+        S.vote_sel = 1;
     }
     else if (p == "vote") {
         S.page = HUB;
@@ -9090,11 +9320,16 @@ bool draw_pages(ImVec2 display)
         if (chosen) {
             // build 115: remembered for the mode it was picked in (READY's skin goes by it too: netplay.c)
             int pick_kind = room.in_room ? (kind_room(room) ? fmode_of_rules(room.settings.fighter_rules) : (int)FMODE_ALL)
-                          : S.rts_pick || S.ranked_pick || S.towers_pick ? (int)FMODE_ALL : search_kind();
+                          : S.rts_pick || S.ranked_pick || S.towers_pick || S.eight_pick ? (int)FMODE_ALL : search_kind();
             if (grid_locked(room)) pick_kind = FMODE_STANDARD;      // build 118: the community pick stays remembered
             netplay_remember_pick(pick_kind, fighter, S.pick_skin);
             if (S.rts_pick && !room.in_room) {
                 rts_fighter_chosen(fighter);
+            } else if (S.eight_pick && !room.in_room) {
+                eight_offline_start(S.settings, fighter, S.pick_skin);
+                say("Your fight against the CPU starts.");
+                g_rts_close = true;
+                S.page = HUB;
             } else if (S.ranked_pick && !room.in_room) {
                 ranked_search(fighter);
                 S.page = RANKED;
@@ -9115,9 +9350,9 @@ bool draw_pages(ImVec2 display)
                 S.page = HUB;
             }
             S.ranked_pick = false;
-            S.rts_pick = false;
+            S.rts_pick = S.eight_pick = false;
         }
-        if (S.page == HUB) S.ranked_pick = S.rts_pick = false;
+        if (S.page == HUB) S.ranked_pick = S.rts_pick = S.eight_pick = false;
         if (S.page == FIGHTERS && !S.unl_open) {     // build 86: the community window has its own hints
             float hx = 54;
             hx += hint(dl, f, hx, 420, "a", "PICK");
@@ -9144,6 +9379,7 @@ bool draw_pages(ImVec2 display)
             hint(dl, f, hx, 392, "b", "DONE");
         } else {
             hx += hint(dl, f, hx, 392, "a", g_settings_on_pool ? "CHOOSE VENUES" : "CHOOSE");
+            if (!S.settings_edit && NETPLAY_IS_8WAY(S.settings.mode)) hx += hint(dl, f, hx, 392, "x", "PLAY OFFLINE VS CPU");
             hint(dl, f, hx, 392, "b", "BACK");
         }
     } else if (S.page == PLAYERS && !room.in_room) {
@@ -9220,7 +9456,7 @@ bool draw_pages(ImVec2 display)
                 hx += hint(dl, f, hx, 424, "a", "SELECT");
                 hx += hint(dl, f, hx, 424, "b", "BACK");
             }
-            if (S.hub_sel == 0 && !community_locked()) hx += hint(dl, f, hx, 424, "lb", search_kind() == FMODE_COMMUNITY ? "STANDARD" : "COMMUNITY");    // build 115
+            if (S.hub_sel == 0 && !community_locked() && !NETPLAY_IS_8WAY(S.quick_type)) hx += hint(dl, f, hx, 424, "lb", search_kind() == FMODE_COMMUNITY ? "STANDARD" : "COMMUNITY");    // build 115
             hint(dl, f, hx, 424, "rb", "MY MUSIC");     // build 82: the player's songs, their order
             if (pad.rb && S.page == HUB) open_music();
         }
