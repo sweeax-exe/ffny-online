@@ -186,11 +186,12 @@ void fighter_skins_remember(int fe_id, int index)
 
 /* ---- the match's looks ---- */
 
-static int g_slot_fe[4] = { -1, -1, -1, -1 }, g_slot_skin[4];
+static int g_slot_fe[8] = { -1, -1, -1, -1, -1, -1, -1, -1 }, g_slot_skin[8];
+static int g_slot_base;                /* fighter_skins_extra */
 
 void fighter_skins_set_slot(int slot, int fe_id, int skin)
 {
-    if (slot < 0 || slot > 3) return;
+    if (slot < 0 || slot > 7) return;      /* 4..7: 8-way (fighter_skins_extra) */
     if (skin < 0 || skin > FIGHTER_SKINS_PER) skin = 0;
     if (g_slot_skin[slot] != skin || (skin && g_slot_fe[slot] != fe_id))
         fprintf(stderr, "[SKINS] slot %d: feID %d, skin %d\n", slot, fe_id, skin);
@@ -204,12 +205,19 @@ void fighter_skins_clear_slots(void)
     for (s = 0; s < 4; s++) g_slot_fe[s] = -1, g_slot_skin[s] = 0;
 }
 
-int fighter_skins_slot(int slot) { return slot >= 0 && slot < 4 ? g_slot_skin[slot] : 0; }
+void fighter_skins_extra(int on) { g_slot_base = on ? 4 : 0; }
+
+int fighter_skins_slot(int slot)
+{
+    if (slot >= 0 && slot < 4) slot += g_slot_base;
+    return slot >= 0 && slot < 8 ? g_slot_skin[slot] : 0;
+}
 
 int fighter_skins_slot_gameplay(int slot, int fe_id, uint32_t *word3, uint32_t *word11)
 {
     FighterSkin skin;
-    if (slot < 0 || slot >= 4 || !g_slot_skin[slot] || g_slot_fe[slot] != fe_id) return 0;
+    if (slot >= 0 && slot < 4) slot += g_slot_base;
+    if (slot < 0 || slot >= 8 || !g_slot_skin[slot] || g_slot_fe[slot] != fe_id) return 0;
     if (!fighter_skin_get(fe_id, g_slot_skin[slot], &skin) || !skin.has_gameplay) return 0;
     *word3 = skin.gp_word3;
     *word11 = skin.gp_word11;
@@ -251,9 +259,10 @@ void fighter_skins_start_game_done(uint32_t gd)
         char was[24];
         int fe = (int)MEM8(gd + GD_FIGHTER + 5u * (uint32_t)s), k;
         uint32_t at;
-        if (!g_slot_skin[s]) continue;
-        if (fe != g_slot_fe[s] || !fighter_skin_get(fe, g_slot_skin[s], &skin)) {
-            fprintf(stderr, "[SKINS] slot %d: feID %d has no skin %d here; its own look\n", s, fe, g_slot_skin[s]);
+        if (!g_slot_skin[g_slot_base + s]) continue;
+        if (fe != g_slot_fe[g_slot_base + s] || !fighter_skin_get(fe, g_slot_skin[g_slot_base + s], &skin)) {
+            fprintf(stderr, "[SKINS] slot %d: feID %d has no skin %d here; its own look\n", g_slot_base + s, fe,
+                    g_slot_skin[g_slot_base + s]);
             continue;
         }
         guest_text(MEM32(gd + GD_MODEL + 4u * (uint32_t)s), was, sizeof was);

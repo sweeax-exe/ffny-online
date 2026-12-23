@@ -223,14 +223,15 @@ static uint32_t game_data(void) { return MEM32(MANAGERS + GAMEDATA_SLOT * 4); }
  * has its own gameplay (fighter_skins.h) has the skin's, except in a tournament room (g_skins_as_template, taken at
  * the match's start: the room is the same on every PC of the match). */
 static FighterGameplay g_bank_gp[FB_BANKS];
-static FighterGameplay g_skin_gp[4];
+static FighterGameplay g_skin_gp[8];
 static int g_skins_as_template;
 static const FighterGameplay *slot_gameplay(uint32_t gd, int s, int *fe_out)
 {
     int fe, b;
     if (gd < 0x10000u) return NULL;
-    fe = (int)MEM8(gd + GD_FIGHTER + 5u * (uint32_t)s);
+    fe = s < 4 ? (int)MEM8(gd + GD_FIGHTER + 5u * (uint32_t)s) : eightway_fighter(s);   /* slots 4..7: 8-way */
     if (fe_out) *fe_out = fe;
+    if (fe < 0) return NULL;
     if (!new_fighter_is_place(fe)) {
         uint32_t w3, w11;
         if (g_skins_as_template || !fighter_skins_slot_gameplay(s, fe, &w3, &w11)) return NULL;
@@ -340,9 +341,9 @@ void new_fighters_fight_setup(void)
     uint32_t gd = game_data();
     int s, fe;
     dump_stock_stats();
-    for (s = 0; s < 4; s++) {
+    for (s = 0; s < (int)g_ew_slots; s++) {
         const FighterGameplay *g = slot_gameplay(gd, s, &fe);
-        uint32_t at = CHAR_INDEX + 4u * (uint32_t)s, was = MEM32(at);
+        uint32_t at = eightway_setup_at((uint32_t)s, CHAR_INDEX, 4u), was = MEM32(at);
         if (!g) continue;
         if ((int)was != slot_fighter_core(fe) - 1) {
             fprintf(stderr, "[NEWFIGHTER] slot %d feID %d: character index %u is not the template's; left\n", s,
@@ -352,7 +353,7 @@ void new_fighters_fight_setup(void)
         if (g->moveset)
             MEM32(at) = (uint32_t)fighter_gameplay_char_index(g);
         fprintf(stderr, "[NEWFIGHTER] slot %d feID %d: character index %u -> %u (set-up core for the AI %u)\n", s,
-                fe, was, MEM32(at), MEM32(SLOT_CORE + 4u * (uint32_t)s));
+                fe, was, MEM32(at), MEM32(eightway_setup_at((uint32_t)s, SLOT_CORE, 4u)));
     }
 }
 
@@ -360,11 +361,11 @@ void new_fighters_blazins(void)
 {
     uint32_t gd = game_data();
     uint32_t r;
-    for (r = 0; r < 4; r++) {
+    for (r = 0; r < g_ew_slots; r++) {
         uint32_t rec = RECORDS + r * RECORD_SIZE, slot = MEM32(rec + REC_SLOT), idx = MEM32(rec + REC_CHAR_INDEX);
         const FighterGameplay *g;
         int fe = -1;
-        if (slot > 3u) continue;
+        if (slot >= g_ew_slots) continue;
         g = slot_gameplay(gd, (int)slot, &fe);
         if (g && idx < CP_FIRST_INDEX) {
             MEM32(rec + REC_BLAZINS + 0) = (uint32_t)g->blazins[1];
@@ -374,9 +375,9 @@ void new_fighters_blazins(void)
         }
         if (g && idx >= CP_FIRST_INDEX)     /* the game's body copies these (keys 1, 3, 0, 2) into the record */
             fprintf(stderr, "[NEWFIGHTER] record %u: index %u, the set-up's Blazins %d %d %d %d go in as the game "
-                    "does for a created fighter\n", r, idx, (int)MEM32(0x003B9288u + 16u * slot),
-                    (int)MEM32(0x003B9288u + 16u * slot + 4), (int)MEM32(0x003B9288u + 16u * slot + 8),
-                    (int)MEM32(0x003B9288u + 16u * slot + 12));
+                    "does for a created fighter\n", r, idx, (int)MEM32(eightway_setup_at(slot, 0x003B9288u, 16u)),
+                    (int)MEM32(eightway_setup_at(slot, 0x003B9288u, 16u) + 4), (int)MEM32(eightway_setup_at(slot, 0x003B9288u, 16u) + 8),
+                    (int)MEM32(eightway_setup_at(slot, 0x003B9288u, 16u) + 12));
         if (g || getenv("RECOMP_NF_STATS_DUMP"))
             fprintf(stderr, "[NEWFIGHTER] record %u (slot %u, fighter %d): index %u styles %d %d %d stats %d %d %d %d "
                     "%d %d %d Blazins %d %d %d %d%s, max health %.1f\n", r, slot, fe, idx, (int)MEM32(rec + REC_STYLES),

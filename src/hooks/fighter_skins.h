@@ -57,6 +57,9 @@ void fighter_skins_remember(int fe_id, int index);
 void fighter_skins_set_slot(int slot, int fe_id, int skin);
 void fighter_skins_clear_slots(void);
 int fighter_skins_slot(int slot);
+/* 8-way: set-up slots 4..7 have a look too. 1: the functions here take 0..3 for 4..7 (while the game sets those four
+ * up, eightway_own.c), 0: back. */
+void fighter_skins_extra(int on);
 /* Build 113: 1 and the two gameplay words when set-up slot `slot` plays a skin of fe_id with its own gameplay. */
 int fighter_skins_slot_gameplay(int slot, int fe_id, uint32_t *word3, uint32_t *word11);
 

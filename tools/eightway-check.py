@@ -44,6 +44,17 @@ def unwrap(s, name, fn):
 
 def norm4(s):
     s = s.replace(' eightway_ai_links();', '')   # sub_001B0EC0: a host call added (slots 4.. only)
+    s = re.sub(r'if \(EW_WIDE\) \{ eightway_\w+\(\w*\); \} ?', '', s)       # host calls for slots 4.. (FUNC_SUBS)
+    s = unwrap(s, 'EW_HIST', lambda a: '%s + %s * 4' % (a[0], a[1]))
+    s = s.replace('EW_PADROW(eax + ebx) + 4', 'eax + ebx + 4')
+    s = unwrap(s, 'EW_MATE', lambda a: 'MEM32(%s + 8)' % a[0])
+    s = s.replace('if (EW_WIDE && eightway_fallers()) { esp += 4; return; } ', '')
+    s = s.replace('if (EW_WIDE) { eightway_time_up(MEM32(esp + 4)); esp += 4; return; } ', '')
+    s = unwrap(s, 'EW_WINNER', lambda a: a[1])
+    s = unwrap(s, 'EW_RBIT', lambda a: a[1])
+    s = unwrap(s, 'EW_PADROW', lambda a: a[0])
+    s = unwrap(s, 'EW_FE', lambda a: a[0])
+    s = unwrap(s, 'EW_FEI', lambda a: a[0])
     s = unwrap(s, 'EW_SWRAP', lambda a: '%s & 3' % a[0])
     s = unwrap(s, 'EW_IX', lambda a: a[3])
     s = unwrap(s, 'EW_TEND', lambda a: '0x%X' % (int(a[0].rstrip('u'), 16) + 4 * int(a[1].rstrip('u'), 16) + int(a[3].rstrip('u'), 16)))

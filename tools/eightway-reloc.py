@@ -5,7 +5,7 @@ set-up's per-slot tables.
     python tools/eightway-reloc.py <8-way folder> --list       print the functions to wrap (from a lift
                                                                  made WITHOUT the 8-way wrappers)
 
-Runs after the lift. eightway-merge.py wraps each function in kit/eightway-funcs.txt in recomp_manual.c, so
+Runs after the lift. eightway-merge.py wraps each function in tools/eightway-funcs.txt in recomp_manual.c, so
 the lifter keeps the game's own body as sub_X_gen. This reads those bodies and writes sub_X_8w copies.
 
 What moves: the 4 fighter records (0x3B92E0, 0x12E8 each), to the 8-way block (EW_BASE):
@@ -39,7 +39,7 @@ OLD_SLOTS = 4
 def regions(root):
     """[(name, old start, entry size, offset in the block)], the records first."""
     head = None
-    for p in (os.path.join(root, 'kit', 'src', 'hooks', 'eightway.h'), os.path.join(root, 'src', 'hooks', 'eightway.h')):
+    for p in (os.path.join(root, 'src', 'hooks', 'eightway.h'), os.path.join(root, 'kit', 'src', 'hooks', 'eightway.h')):
         if os.path.exists(p):
             head = open(p, encoding='utf-8').read()
             break
@@ -133,7 +133,7 @@ LOOP_RAISE = {
     # its stack for layers 2..4); raised, it read past the list and wrote layers 5..8 over the record (8 fighters: crash).
     'sub_001B3EA0': {'esi'},   # the next slot (slot + 1 < 4)
     'sub_001C1FF0': {'ebp'},   # slot counter over the characters
-    'sub_001C2400': {'ecx'},   # the next slot (slot + 1 < 4), fighter loading
+    # NOT sub_001C2400: its pointer walks are plain addresses; slots 4.. are done by eightway_char_moves (FUNC_SUBS)
     'sub_001AB2A0': {'ebx'},   # a weapon against every fighter (its list: EW_LIST9, FUNC_SUBS)
 }
 
@@ -159,6 +159,30 @@ FUNC_SUBS = {
     # asks all of them (2026-12-23: the match ended with fighters 5.. still standing)
     'sub_001A6750': [('SET_LO8(eax, MEM8(0x3B907E));',
                       'if (EW_WIDE) { eax = eightway_decided(); esp += 4; return; } SET_LO8(eax, MEM8(0x3B907E));', 1)],
+    # somebody is out: the arena kind where several can go at once asks its 4 records one by one; the winner named is
+    # whoever the last loser faced, who may be out himself with more fighters
+    'sub_001A7140': [('eax = MEM32(0x3B9084);', 'if (EW_WIDE && eightway_fallers()) { esp += 4; return; } eax = MEM32(0x3B9084);', 1),
+                     ('ebx = MEM32(ecx + 0x28);', 'ebx = EW_WINNER(esi, MEM32(ecx + 0x28));', 1)],
+    # the round's time is over (teams: the side with more health)
+    'sub_001A6E40': [('edx = 0;', 'if (EW_WIDE) { eightway_time_up(MEM32(esp + 4)); esp += 4; return; } edx = 0;', 1)],
+    # the result entry's winner / loser bits: 4 slots each, none for slots 4..
+    'sub_001A6A80': [('SET_LO16(ebp, MEM16(esp + ebp * 2 + 0xC));', 'SET_LO16(ebp, EW_RBIT(ebp, MEM16(esp + ebp * 2 + 0xC)));', 2)],
+    # the pads (eightway.h PADS): the AI writes its fighter's row through a base in ebx; rows 4.. start each step at rest
+    'sub_001AD380': [('MEM32(eax + ebx + 4)', 'MEM32(EW_PADROW(eax + ebx) + 4)', 1),
+                     ('eax = eax + ebx;', 'eax = EW_PADROW(eax + ebx);', 1),
+                     ('eax = MEM32(0x3C03E0);', 'if (EW_WIDE) { eightway_pads_rest(); } eax = MEM32(0x3C03E0);', 1)],
+    # what each fighter did last, [type][slot] x 5 words: slots 4.. have rows of their own (EW_HIST)
+    'sub_001AD600': [('eax = eax + ecx * 4;', 'eax = EW_HIST(eax, ecx);', 1)],
+    'sub_001AD660': [('ecx = eax + ecx * 4;', 'ecx = EW_HIST(eax, ecx);', 1)],
+    'sub_001ADFE0': [('eax = esi + edi * 4;', 'eax = EW_HIST(esi, edi);', 1)],
+    'sub_001AD260': [('ecx = 0x154;', 'if (EW_WIDE) { eightway_ai_rest(); } ecx = 0x154;', 1)],
+    # start positions: the game has 4 a venue and match class
+    'sub_001B2130': [('MEM32(esi + 0x48) = 0x42C80000;', 'if (EW_WIDE) { eightway_start_pos(esi); } MEM32(esi + 0x48) = 0x42C80000;', 1)],
+    # opponent, partner and side of slots 4.. (after the game's own team part)
+    'sub_001B3110': [('loc_001B3395: ;', 'loc_001B3395: ; if (EW_WIDE) { eightway_links(esi); }', 1)],
+    # the characters' own moves of slots 4.. whose character an earlier slot has too
+    'sub_001C2400': [('RECOMP_ABI_CALL(0x001C1FF0u, sub_001C1FF0);',
+                      'RECOMP_ABI_CALL(0x001C1FF0u, sub_001C1FF0); if (EW_WIDE) { eightway_char_moves(); }', 1)],
     'sub_001AB2A0': [('eax = esp + 0x18;', 'eax = EW_LIST9(esp + 0x18);', 1),
                      ('esi = MEM32(esp + ebx * 4 + 0x18);', 'esi = MEM32(EW_LIST9(esp + 0x18) + ebx * 4);', 1)],
 }
@@ -180,6 +204,29 @@ NO_RAISE = {'sub_001A3D50'}
 # Functions run from a host function of eightway.c that runs their moved copy on records 0-3, then 4-7: EW_BASE in
 # them is g_ew_view.
 VIEW_FUNCS = {'sub_001C5B50'}
+
+
+# "Is he my team mate?": a record's own two team-mate pointers (+ 4, + 8) are compared with another record, always both.
+# With 4 against 4 a fighter has three: the + 8 compare goes through EW_MATE(record, other) (eightway.h).
+MATE_FUNCS = {'sub_001BCDD0', 'sub_001C24D0', 'sub_001C5B50', 'sub_001C5FC0', 'sub_001C6CD0', 'sub_001C9610',
+              'sub_001C99B0', 'sub_001CD3A0', 'sub_001CEE50', 'sub_001CF100', 'sub_001D8B40', 'sub_001D8BD0'}
+MATE_A = re.compile(r'_fa = \(uint32_t\)\(MEM32\((e\w\w) \+ 8\)\)(.*?); _fb = \(uint32_t\)\((e\w\w)\)')
+MATE_B = re.compile(r'_fa = \(uint32_t\)\((e\w\w)\)(.*?); _fb = \(uint32_t\)\(MEM32\((e\w\w) \+ 8\)\)')
+
+
+def mate_pass(lines, name):
+    if name not in MATE_FUNCS:
+        return lines, 0
+    out, n = [], 0
+    for l in lines:
+        code, com = split_comment(l)
+        code, a = MATE_A.subn(r'_fa = (uint32_t)(EW_MATE(\1, \3))\2; _fb = (uint32_t)(\3)', code)
+        code, b = MATE_B.subn(r'_fa = (uint32_t)(\1)\2; _fb = (uint32_t)(EW_MATE(\3, \1))', code)
+        n += a + b
+        out.append(code + com)
+    if not n:
+        sys.exit('eightway-reloc: %s: no team-mate compare found (needs a look by hand)' % name)
+    return out, n
 
 
 def func_subs(lines, name):
@@ -369,16 +416,17 @@ def walkers(lines, tabs):
 
 # The match code that sets up each slot's fighter object (2026-12-09). Per function: the slot registers.
 #  * the front end's per-slot data (a register + slot (* 4) + one of FE_SLOT_OFFS) is read for the slot copied:
-#    EW_SRC(slot) (slots 0-3 unchanged);
+#    EW_FE / EW_FEI (slots 0-3 unchanged; a slot with a fighter of its own reads its own data);
 #  * `slot * 0xAD20 + this` (+ 0x540) lands on the 8-way fighter objects for slots 4..: EW_OBJ(...).
 MATCH_SLOT_FUNCS = {'sub_0008B440': ('ebx', 'esi'), 'sub_00089310': ('ebp',)}
 
 # Loops over the match's fighters that must include slots 4..: their reads of the count (register + 0xC) go through
 # EW_MCOUNT (the 8-way count only for the match object set up for 4). Reviewed 2026-12-10: each of them touches no
 # per-fighter array of the match object but the fighter pointers (this + 0x2B9C0). NOT raised (they also step the
-# match's camera / HUD / targeting / result fields, which have 4 entries): sub_000891A0, sub_00089310, sub_000898E0,
+# match's camera / HUD / targeting / result fields, which have 4 entries): sub_000898E0,
 # sub_00089BC0, sub_00089F20, sub_0008BB00, sub_00087E20. (sub_00089310 was in this list: now raised, see below.)
 COUNT_RAISE = {
+    'sub_000891A0',    # Rematch: each fighter object put back to its start (its one loop)
     'sub_00086F40',    # per-frame update: subsystems once, then each fighter (sub_0009DEB0)
     'sub_00087840',    # each fighter, a corner offset by slot & 3
     'sub_00087980',    # each fighter (sub_0009E3C0)
@@ -442,9 +490,9 @@ def match_rules(lines, name):
             mul[m.group(1)] = i
         for r in slots:
             new = re.sub(r'\b((?:eax|ecx|edx|edi|esi|ebx) \+ )%s((?: \* 4)? \+ (?:%s))\b' % (r, fe),
-                         lambda q: q.group(1) + 'EW_SRC(%s)' % r + q.group(2), code)
+                         lambda q: 'EW_FE(%s, %s) + EW_FEI(%s)%s' % (q.group(1)[:3], r, r, q.group(2)), code)
             if new != code:
-                n += new.count('EW_SRC(') - code.count('EW_SRC(')
+                n += new.count('EW_FEI(') - code.count('EW_FEI(')
                 code = new
         m = re.match(r'^(\s*)(eax|ebx|ecx|edx|esi|edi) = (eax|ebx|ecx|edx|esi|edi) \+ ebp( \+ 0x540)?;$', code)
         if m and m.group(3) in mul and i - mul[m.group(3)] <= 4:
@@ -462,7 +510,8 @@ def rewrite(lines, regs, name=''):
     lines, lr = line_rules(lines, name)
     lines, fr = func_subs(lines, name)
     lines, pr = pair_pass(lines, name)
-    out, n, ends, ix = [], 0, 0, mr + lr + fr + pr
+    lines, mt = mate_pass(lines, name)
+    out, n, ends, ix = [], 0, 0, mr + lr + fr + pr + mt
     walk = steps(lines)
     wk = walkers(lines, tabs) if name not in TABLE_SKIP else {}
     raise_regs = LOOP_RAISE.get(name, set())
@@ -582,14 +631,14 @@ def main():
         for name in sorted(k for k, (b, g) in funcs.items() if touches(b, regs, k)):
             print(name)
         return
-    want = [l.split('#')[0].strip() for l in open(os.path.join(root, 'kit', 'eightway-funcs.txt'))]
+    want = [l.split('#')[0].strip() for l in open(os.path.join(root, 'tools', 'eightway-funcs.txt'))]
     want = [w for w in want if w]
     problems = []
     for w in want:
         if w not in funcs or not funcs[w][1]:
             problems.append('%s: no generated body sub_X_gen (is it wrapped in recomp_manual.c?)' % w)
     for s in sorted(k for k, (b, g) in funcs.items() if k not in want and k not in KEEP_GAME and touches(b, regs, k)):
-        problems.append('%s: addresses the records or indexes a set-up table but is not in kit/eightway-funcs.txt' % s)
+        problems.append('%s: addresses the records or indexes a set-up table but is not in tools/eightway-funcs.txt' % s)
     out = ['/* FFNY 8-Way: GENERATED by tools/eightway-reloc.py at build time. Do not edit; edit the tool. */',
            '#include "detmath/detmath_redirect.h"',
            '#define RECOMP_GENERATED_CODE',

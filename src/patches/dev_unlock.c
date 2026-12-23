@@ -67,6 +67,7 @@
 #include "hooks/new_fighters.h"
 #include "hooks/fighter_skins.h"
 #include "hooks/item_ext.h"
+#include "hooks/eightway.h"
 
 extern void sub_000158F0(void);
 
@@ -322,6 +323,7 @@ static void start_game_wrapper(void)
         fprintf(stderr, "\n");
         fflush(stderr);
     }
+    eightway_start_game(real, gd);      /* 8-way: the set-up data of fighters 5..8 first (src/hooks/eightway_own.c) */
     if (real)
         real();
     cheats_start_game_done(gd);

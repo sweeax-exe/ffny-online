@@ -716,7 +716,8 @@ void sub_000AA0D0_enter(void)
     defjam_crowd_seed(g_ecx, g_esp);
     netplay_on_seed(g_esp, 2, g_ecx);
 }
-void sub_000C8820_enter(void) { defjam_test_logic_seed(g_ecx, g_esp); }
+void eightway_ai_skill(void);
+void sub_000C8820_enter(void) { defjam_test_logic_seed(g_ecx, g_esp); eightway_ai_skill(); }
 /* Every draw (RECOMP_TEST_DRAWS): the C runtime's rand, the match generator, and the two
  * wrappers the object-form generators are drawn through; then the background crowd's update. */
 void sub_00200820_enter(void) { defjam_test_draw(1, MEM32(g_esp)); }
@@ -3370,6 +3371,9 @@ void sub_001AD380(void) { sub_001AD380_8w(); }
 extern void sub_001AD440_gen(void);
 extern void sub_001AD440_8w(void);
 void sub_001AD440(void) { sub_001AD440_8w(); }
+extern void sub_001AD600_gen(void);
+extern void sub_001AD600_8w(void);
+void sub_001AD600(void) { sub_001AD600_8w(); }
 extern void sub_001AD660_gen(void);
 extern void sub_001AD660_8w(void);
 void sub_001AD660(void) { sub_001AD660_8w(); }
@@ -3509,6 +3513,25 @@ void sub_001BD210(void) { sub_001BD210_8w(); }
 extern void sub_001BE0B0_gen(void);
 extern void sub_001BE0B0_8w(void);
 void sub_001BE0B0(void) { sub_001BE0B0_8w(); }
+/* teams of more than two: who is a team mate (EW_MATE) */
+extern void sub_001BCDD0_gen(void);
+extern void sub_001BCDD0_8w(void);
+void sub_001BCDD0(void) { sub_001BCDD0_8w(); }
+extern void sub_001C24D0_gen(void);
+extern void sub_001C24D0_8w(void);
+void sub_001C24D0(void) { sub_001C24D0_8w(); }
+extern void sub_001C5FC0_gen(void);
+extern void sub_001C5FC0_8w(void);
+void sub_001C5FC0(void) { sub_001C5FC0_8w(); }
+extern void sub_001D8B40_gen(void);
+extern void sub_001D8B40_8w(void);
+void sub_001D8B40(void) { sub_001D8B40_8w(); }
+extern void sub_001D8BD0_gen(void);
+extern void sub_001D8BD0_8w(void);
+void sub_001D8BD0(void) { sub_001D8BD0_8w(); }
+extern void sub_001C1F70_gen(void);
+extern void sub_001C1F70_8w(void);
+void sub_001C1F70(void) { sub_001C1F70_8w(); }
 extern void sub_001C1FF0_gen(void);
 extern void sub_001C1FF0_8w(void);
 void sub_001C1FF0(void) { sub_001C1FF0_8w(); }
@@ -3666,14 +3689,22 @@ void sub_00011060_enter(void) { eightway_trace("sub_00011060 (main's mode functi
 
 #include "hooks/eightway.h"
 /* The move sets of a fight: one bank object with 4 sets of 0x2C bytes, one a fighter slot; a move number of a set is
- * slot * 1000 + n (10000 and up are the common moves, another bank). Slots 4.. have no set of their own: they fight as
- * the fighter they copy, so they read its set. Without this their own moves (grabs, holds) had no animation and a
+ * slot * 1000 + n (10000 and up are the common moves, another bank). Slots 4.. with a fighter of their own have a second
+ * bank (eightway_own_moves); the others fight as the fighter they copy, so they read its set. Without this their own moves (grabs, holds) had no animation and a
  * length of 0, and a grab ended and started again for ever in one step (2026-12-23). The first argument is the set. */
 static void ew_move_set(void)
 {
     uint32_t set = MEM32(g_esp + 4u);
-    if (EW_WIDE && set >= 4u && set < g_ew_slots) MEM32(g_esp + 4u) = g_ew_src[set];
+    if (!EW_WIDE || set < 4u || set >= g_ew_slots) return;
+    if (ew_is_own(set)) g_ecx = g_ew_actors + EW_WRES_OFF;      /* slots 4..7 are the second bank's sets 0..3 */
+    MEM32(g_esp + 4u) = EW_FEI(set);
 }
+extern void sub_00087090_gen(void);     /* the match's move animations: the four slots', then slots 4..'s own */
+void sub_00087090(void) { sub_00087090_gen(); eightway_own_moves(1); }
+extern void sub_0009FE50_gen(void);
+void sub_0009FE50(void) { eightway_own_moves(0); sub_0009FE50_gen(); }
+extern void sub_000C9110_gen(void);     /* the fighters' AI files */
+void sub_000C9110(void) { eightway_own_ai(MEM32(g_esp + 4u)); sub_000C9110_gen(); }
 extern void sub_0009FFA0_gen(void);
 void sub_0009FFA0(void) { ew_move_set(); sub_0009FFA0_gen(); }
 extern void sub_0009FFF0_gen(void);

@@ -89,6 +89,7 @@ uint32_t eightway_actors(void)
         memcpy((void *)XBOX_PTR(a + (off) + k * (size)), (const void *)XBOX_PTR((old) + k * (size)), (size)); }
     EW_TABLES(EW_X_DATA)
 #undef EW_X_DATA
+    g_ew_hist = (a + EW_HIST_OFF - 0x3BFE90u + 19u) / 20u;     /* EW_HIST: whole entries (20 bytes) from the game's table */
     g_ew_actors = a;
     g_ew_view = a;
     s_once = 2;
@@ -136,16 +137,18 @@ void eightway_fight_setup(void)
                                        (const void *)XBOX_PTR((old) + src * (size)), (size));
         EW_TABLES(EW_X_SETUP)
 #undef EW_X_SETUP
+        MEM32(base + EW_T_CPU + (k - 4) * 4u) = eightway_human(k) ? 0u : 1u;
+        /* its own pad entry, also for a CPU fighter (the AI writes its fighter's pad): the pad code (sub_001BAA00,
+         * sub_001B5090, sub_001AD380) indexes the pad states (0x3B8F48 + pad * 0x20) with it, and entries 4..7 are the
+         * block's (EW_TABLES PADS). Never -1: "pad -1" is the match's phase and clock state (2026-12-11), and 4..7
+         * without the block's rows would be other match state again. */
+        MEM32(base + EW_T_PADMAP + (k - 4) * 4u) = k;
         g_ew_src[k] = src;
-        MEM32(base + EW_T_CPU + (k - 4) * 4u) = 1;                 /* a CPU fighter */
-        /* PADMAP stays the copied slot's: the pad code (sub_001BAA00, sub_001B5090) indexes the pad states
-         * (0x3B8F48 + pad * 0x20) with it for CPU fighters too; -1 read and wrote "pad -1" = 0x3B8F28..0x3B8F47,
-         * the match's phase and clock state (timer stuck at 00:00, phase full of floats, P5 fed junk input,
-         * 2026-12-11) */
-        MEMF(base + EW_T_START + (k - 4) * 12u) += 25.0f * (float)(1 + (k - 4) / na);   /* beside the one it copies */
-        fprintf(stderr, "[8WAY] slot %u: copy of slot %u (character %d), CPU level %u\n", (unsigned)k, (unsigned)src,
-                (int)MEM32(0x3B90B8u + 4u * src), (unsigned)MEM32(base + EW_T_LEVEL + (k - 4) * 4u));
+        if (g_ew_own[k]) eightway_own_setup(k);
+        else fprintf(stderr, "[8WAY] slot %u: copy of slot %u (character %d), CPU level %u\n", (unsigned)k, (unsigned)src,
+                     (int)MEM32(0x3B90B8u + 4u * src), (unsigned)MEM32(base + EW_T_LEVEL + (k - 4) * 4u));
     }
+    if (MEM32(0x3C0494u)) eightway_ai_links();     /* a Rematch loads no AI again: the pointers cleared above */
     /* the match object's fighters: 4 are built into it; slots 4.. get theirs in the block, built once, the way the
      * match object's constructor (sub_0008CB90) builds its own (sub_000624D0, this = the object, no arguments) */
     if (!s_objs_built) {
@@ -178,8 +181,12 @@ void eightway_ai_links(void)
     uint32_t base = eightway_actors(), k, from, copy;
     for (k = 4; k < g_ew_slots && k < EW_MAX_SLOTS; k++) {
         /* its own copy of that AI (2026-12-11: sharing one, P5 grabbed and wandered: the slot AI may keep state) */
-        from = MEM32(0x3C0494u + 4u * g_ew_src[k]);
         copy = base + EW_AI_COPY_OFF + (k - 4u) * EW_AI_BYTES;
+        if (eightway_own_ai_ready(k)) {         /* its own files, loaded there (eightway_own_ai) */
+            MEM32(base + EW_T_S3C0494 + (k - 4u) * 4u) = copy;
+            continue;
+        }
+        from = MEM32(0x3C0494u + 4u * g_ew_src[k]);
         if (from) memcpy((void *)XBOX_PTR(copy), (const void *)XBOX_PTR(from), EW_AI_BYTES);
         MEM32(base + EW_T_S3C0494 + (k - 4u) * 4u) = from ? copy : 0u;
         if (g_ew_guard)
@@ -349,6 +356,19 @@ static void ew_status(void)
             "(%.2f s), dt %.4f\n", (unsigned)MEM32(EW_MATCH + 0xCu), (unsigned)MEM32(0x3B8F30u),
             (unsigned)MEM32(0x3B9054u), (unsigned)MEM32(0x3B9058u), (unsigned)MEM8(0x3B907Eu),
             (unsigned)MEM32(0x3B9040u), (unsigned)MEM32(0x3B9044u), (double)MEMF(0x3B904Cu), (double)MEMF(0x3B8F2Cu));
+    {   /* the game's heaps (sub_001E9E70; the list at 0x3C9158): a circle of free blocks from heap + 0x10 */
+        uint32_t h, p, i, n = 0, sum = 0, big = 0;
+        for (i = 0; i < 64u; i++) {
+            h = MEM32(0x3C9158u + 4u * i);
+            if (!h) continue;
+            for (p = MEM32(h + 0x20u); n < 20000u && MEM16(p) == 0x4246u; p = MEM32(p + 0x10u), n++) {
+                sum += MEM32(p + 4u);
+                if (MEM32(p + 4u) > big) big = MEM32(p + 4u);
+            }
+        }
+        fprintf(stderr, "[8WAY-STATUS] heap: %u KB free in %u blocks, the largest %u KB\n", (unsigned)(sum / 1024u), (unsigned)n,
+                (unsigned)(big / 1024u));
+    }
     {   /* debug: the fight clock stands still in phase 1: a loop; what runs, and the return addresses on the stack */
         static float at; static unsigned same, told;
         float c = MEMF(0x3B904Cu);
