@@ -28,7 +28,7 @@ static float getf(uint32_t a) { float v; memcpy(&v, memory + a, 4); return v; }
 static void fighters(float distance)
 {
     int n;
-    for (n = 0; n < 4; n++) put32(ACTOR(n) + 0x28, 0xFFFFFFFFu);
+    for (n = 0; n < 8; n++) put32(ACTOR(n) + 0x28, 0xFFFFFFFFu);      /* 4..7: only in 8-way fights */
     for (n = 0; n < 2; n++) {
         put32(ACTOR(n) + 0x28, (uint32_t)n);
         put32(ACTOR(n) + 0x30, 1);                                    /* standing */
