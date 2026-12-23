@@ -70,7 +70,7 @@ import subprocess
 import sys
 
 sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
-from djlib import logparse, machine, roots, scenarios  # noqa: E402
+from djlib import eight_rooms, logparse, machine, roots, scenarios  # noqa: E402
 
 
 def say(msg):
@@ -151,6 +151,8 @@ def cmd_scenario(a):
         r = scenarios.overlay_room(timeout=a.timeout or 150, relay_port=a.relay_port, extra_env=env, **common)
     elif a.kind == "modeoffer":
         r = scenarios.mode_offer(timeout=a.timeout or 420, relay_port=a.relay_port, extra_env=env, **common)
+    elif a.kind == "eightrooms":
+        r = eight_rooms.run(case="rooms" if a.case == "rooms" else "quick", timeout=a.timeout or 900, relay_port=a.relay_port, extra_env=env, **common)
     elif a.kind == "socialonline":
         r = scenarios.social_online(timeout=a.timeout or 200, relay_port=a.relay_port, extra_env=env, out_dir=a.out, **common)
     elif a.kind == "social":
@@ -296,7 +298,7 @@ def main(argv=None):
     sc.add_argument("kind", choices=["online", "offline", "boot", "gallery", "social", "roomchat",
                                               "crewbattle", "turf", "tset", "socialonline", "mute", "lobby97", "towers",
                                               "towerrewards", "towersteam", "towersteamai", "towerscreated", "factionwar", "towersweekly", "towersonline",
-                                              "towersteam-online", "overlayroom", "modeoffer"])
+                                              "towersteam-online", "overlayroom", "modeoffer", "eightrooms"])
     sc.add_argument("--variant", default="climb", choices=["climb", "leave", "desync", "soak", "quit"],
                     help="towersonline: climb (public room, list join, resume, loss, new climb), leave (away and back, "
                          "then the 3-minute save), desync (a forced void), soak (10 floors, unequal loads), quit (the partner leaves "

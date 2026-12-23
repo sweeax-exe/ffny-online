@@ -35,6 +35,7 @@
 #include "input_host.h"
 #include "input_map.h"
 #include "pc_ui.h"
+#include "online_screen.h"
 #include "recomp_settings.h"
 #pragma comment(lib, "ws2_32.lib")
 
@@ -147,6 +148,8 @@ static void state(char *out, size_t size)
     json_str(out, size, &len, status);
     PUT(",\"lockstep\":");
     if (len < size) len += (size_t)netplay_debug_json(out + len, (int)(size - len));
+    PUT(",\"screen\":");     /* the online screens' page, cursors and room */
+    if (len < size) len += (size_t)online_test_state_json(out + len, (int)(size - len));
     PUT("},\"overlay\":");
     {
         char ov[64];
