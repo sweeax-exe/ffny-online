@@ -2376,6 +2376,7 @@ void sub_000BD400(void)
 extern void sub_00068BA0(void);
 extern void xbox_NoteAnchorEvent(const char *text);
 extern void defjam_unlock_all_on_funccall(const char *text);
+extern void eightway_on_funccall(const char *text);
 
 static void funccall_hook(void)
 {
@@ -2414,6 +2415,7 @@ static void funccall_hook(void)
         cheats_on_funccall(text);          /* Story tracking and Story cheats, src/patches/cheats.c; never online */
     sub_00068BA0();
     fighter_banks_funccall_after(text);    /* the loading/versus/result screens name a bound bank's fighter */
+    eightway_on_funccall(text);            /* Story after an 8-way fight (src/hooks/eightway_own.c) */
     new_fighters_after_funccall(text);     /* new fighters in cells of their own */
     options_audio_after_funccall(text);
     /* RECOMP_FE_INJECT: commands of a test's own, after a chosen call (src/hooks/fe_inject.c). */

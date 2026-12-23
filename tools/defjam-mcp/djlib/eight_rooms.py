@@ -7,7 +7,8 @@ quick:  one copy opens the QUICK MATCH of 8-way, a second joins; both ready star
 rooms:  CREATE A ROOM in teams, two copies join by typing the code, one takes a seat in the other team, one is removed; the
         fight, the summary, the room; the host leaves and another player is host; the next fight.
 old:    one copy on a relay without the mode (RECOMP_TEST_NO_8WAY): neither QUICK MATCH nor CREATE A ROOM offers it.
-offline: CREATE A ROOM's X: a fighter, then the same fight against the computer, without a room."""
+offline: CREATE A ROOM's X: a fighter, then the same fight against the computer, without a room.
+then: offline, and right after it a match for four from the game's own menus (no automatch): it must have four."""
 import glob
 import os
 import re
@@ -120,9 +121,18 @@ def accept_summaries(players, code, secs=90):
         raise Step("copies %s: not back in the room: %s" % ([x.i for x in left], left[0].raw()))
 
 
+# Free for All with a player and three CPU fighters, as the menus set it up (two lists: a rule holds 383 bytes)
+MENU_FIGHT = [["Game.StartBattleMode()", "Game.ResetMatchTypeList()", "Game.ResetMatchData()", "Game.SetMatchType(3)",
+               "Game.SetMatchRules(0)", "Controller.ControllerBind(-1)", "Controller.ControllerBind(0)",
+               "Battle.LoadCreatePlayerData(1)", "Controller.ControllerSetup(-1,0,0,0)", "Game.ResetFighterList()"],
+              ["Controller.ControllerSetup(0,0,55,0)", "Controller.ControllerSetup(1,-1,22,1)",
+               "Controller.ControllerSetup(2,-1,72,2)", "Controller.ControllerSetup(3,-1,77,3)", "Game.ResetVenueList(0)",
+               "Game.ChooseVenue(1)", "Game.GetMatchInfo()", "Game.StartGame()"]]
+
+
 def run(case="quick", timeout=900, relay_port=27900, lock_timeout=None, log=None, keep_roots=False, extra_env=None, fast_ko=1500):
     t0 = time.time()
-    n = 1 if case in ("old", "offline") else 3
+    n = 1 if case in ("old", "offline", "then") else 3
     s = copies.Session("eightrooms", lock_timeout=lock_timeout, log=log, keep_roots=keep_roots).open()
     result = {"scenario": "eightrooms", "case": case, "ok": False}
     done, facts = [], {}
@@ -149,6 +159,8 @@ def run(case="quick", timeout=900, relay_port=27900, lock_timeout=None, log=None
                         "RECOMP_OVERLAY_SHOT_DIR": shots, "RECOMP_OVERLAY_SHOT_MS": "1000"})
             if case == "old":
                 env["RECOMP_TEST_NO_8WAY"] = "1"
+            if case == "then":              # the match type screen after the results: what its own menus would call
+                env["RECOMP_FE_INJECT"] = "|".join("game.resetmatchdata#1=>" + ";".join(c) for c in MENU_FIGHT)
             env.update(extra_env or {})
             s.launch(i, env=env, watch=scenarios.WATCH)
             time.sleep(3)
@@ -169,7 +181,7 @@ def run(case="quick", timeout=900, relay_port=27900, lock_timeout=None, log=None
                 bad = [i for i in who if not s.copies[i].alive()]
                 if bad:
                     raise Step("copy %s ended in fight %d" % (bad, k))
-                if case == "offline" and "match_start" in text(0):      # help cards and the winner's scene wait for a press
+                if case in ("offline", "then") and "match_start" in text(0):      # help cards and the winner's scene wait for a press
                     p[0].press("a")
                     time.sleep(3)
                 time.sleep(0.5)
@@ -204,7 +216,7 @@ def run(case="quick", timeout=900, relay_port=27900, lock_timeout=None, log=None
             if {FFA, TEAM} & set(seen):
                 raise Step("8-way is offered: %s" % seen)
             ok("not offered", modes=sorted(set(seen)))
-        elif case == "offline":
+        elif case in ("offline", "then"):
             p[0].hub_to(HUB_CREATE)
             p[0].press("a")
             p[0].until("CREATE A ROOM", lambda u: u["page"] == SETTINGS)
@@ -216,6 +228,21 @@ def run(case="quick", timeout=900, relay_port=27900, lock_timeout=None, log=None
             p[0].press("a")
             fight_over(1, (0,))
             ok("offline fight of 8")
+            if case == "then":
+                end = time.time() + 90
+                while "[FE-INJECT]" not in text(0).split("rule(s) armed", 1)[-1]:
+                    if time.time() > end:
+                        raise Step("the match type screen did not come back")
+                    p[0].press("a")
+                    time.sleep(1.2)
+                at = len(text(0))
+                fight_over(2, (0,))
+                after = text(0)[at:]
+                more = [x for x in after.splitlines() if x.startswith("[8WAY]")]
+                facts["later_8way_lines"] = more[:10]
+                if any("slot 4" in x or "panels built" in x or "set up for" in x for x in more) or "GetMatchSummary(4)" in after:
+                    raise Step("the next match from the menus has fighters 5..8: %s" % more[:6])
+                ok("the next match from the menus has 4 fighters")
         elif case == "quick":
             for i in (0, 1):
                 p[i].press_until("QUICK MATCH's 8-way", "right_trigger", lambda u: u["quick_type"] == FFA)

@@ -152,7 +152,7 @@ def cmd_scenario(a):
     elif a.kind == "modeoffer":
         r = scenarios.mode_offer(timeout=a.timeout or 420, relay_port=a.relay_port, extra_env=env, **common)
     elif a.kind == "eightrooms":
-        r = eight_rooms.run(case=a.case if a.case in ("rooms", "old", "offline") else "quick", timeout=a.timeout or 900, relay_port=a.relay_port, extra_env=env, **common)
+        r = eight_rooms.run(case=a.case if a.case in ("rooms", "old", "offline", "then") else "quick", timeout=a.timeout or 900, relay_port=a.relay_port, extra_env=env, **common)
     elif a.kind == "socialonline":
         r = scenarios.social_online(timeout=a.timeout or 200, relay_port=a.relay_port, extra_env=env, out_dir=a.out, **common)
     elif a.kind == "social":
@@ -313,7 +313,7 @@ def main(argv=None):
                     "forced (-faction-crew-from): the restricted CHOOSE FIGHTER, a scored fight, a refused one")
     sc.add_argument("--crew-from", default="2026-11", help="factionwar --crew: the service's first crew-only season")
     sc.add_argument("--twists", help="towersweekly: the twists to climb (comma list; default all six)")
-    sc.add_argument("--case", default="kick", help="lobby97 (build 97): kick, quick, quickmax or afk; eightrooms: quick, rooms, old or offline")
+    sc.add_argument("--case", default="kick", help="lobby97 (build 97): kick, quick, quickmax or afk; eightrooms: quick, rooms, old, offline or then")
     sc.add_argument("--via", default="voice", choices=["voice", "chat"], help="mute: the VOICE CHAT page's call, or the chat window's MUTE IN ROOM")
     sc.add_argument("--off", action="store_true", help="social: the service's switch off, no RECOMP_SOCIAL (nothing may show)")
     sc.add_argument("--stress", action="store_true", help="social: more accounts with emoji, Arabic, combining-mark "

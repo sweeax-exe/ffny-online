@@ -349,6 +349,7 @@ static int put_device(char *json, int size, int n, int with_pc)
 static DWORD WINAPI check_thread(LPVOID unused)
 {
     char buf[4096], token[65], device[512] = "{}";
+    char why[160] = "";
     int status = 1;
     (void)unused;
     AcquireSRWLockShared(&g_lock);
@@ -366,10 +367,10 @@ static DWORD WINAPI check_thread(LPVOID unused)
         forget();
         set_reason("Your sign-in ran out; sign in again.");
         set_state(ACCOUNT_OUT);
-    } else if (status == 403) {     /* banned, a banned PC, a virtual machine: the service says which */
-        char why[160] = "";
-        json_str(buf, "error", why, sizeof(why));
-        set_reason(why[0] ? why : "You can't play online with this account right now.");
+    } else if (status == 403 && json_str(buf, "error", why, sizeof(why)) && why[0]) {
+        /* banned, a banned PC, a virtual machine: the service says which. A 403 without its text is a proxy's or a
+         * hotel network's: no answer about this account, as if nobody was there. */
+        set_reason(why);
         set_state(ACCOUNT_FAILED);      /* account.dat stays: the next start asks again */
     } else {
         set_state(ACCOUNT_IN);      /* the service is unreachable: keep the saved name */

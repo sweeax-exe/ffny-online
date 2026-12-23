@@ -35,7 +35,7 @@
 #define LOG_STEPS       300u            /* CLogic's state changes logged over the first steps */
 
 static int s_enabled = -1;
-static uint32_t s_steps, s_told, s_logic, s_match;
+static uint32_t s_steps, s_told, s_logic, s_match, s_held;     /* s_held: bit per fighter slot held at rest */
 static int s_offline_on, s_online, s_said;   /* [gameplay] offline_countdown at the setup; the fight went online */
 
 int start_countdown_enabled(void)
@@ -58,6 +58,7 @@ void start_countdown_match_start(void)
 {
     s_steps = 0;
     s_told = 0;
+    s_held = 0;
     s_logic = 0xFFFFFFFFu;
     s_match++;
     s_offline_on = recomp_settings_get("gameplay", "offline_countdown", 0) != 0;
@@ -102,17 +103,22 @@ void start_countdown_hold(uint32_t actor, uint32_t step, int online)
     if (!start_countdown_held_at(1, step)) {
         if (s_told == 1u && step > START_COUNTDOWN_STEPS) {
             s_told = 2u;
-            fprintf(stderr, "[COUNTDOWN] fight %u: FIGHT at step %u, the fighters' input is free\n",
-                    (unsigned)s_match, (unsigned)step);
+            fprintf(stderr, "[COUNTDOWN] fight %u: FIGHT at step %u, the fighters' input is free (held: slots %02X)\n",
+                    (unsigned)s_match, (unsigned)step, (unsigned)s_held);
         }
         return;
     }
     slot = MEM32(actor + F_SLOT);
     if (slot >= 8u) return;
-    pad = MEM32(PAD_MAP + slot * 4u);
-    if (pad >= PADS) return;
-    base = PAD_TABLE + pad * 0x20u;
+    if (slot < 4u) {
+        pad = MEM32(PAD_MAP + slot * 4u);
+        if (pad >= PADS) return;
+        base = PAD_TABLE + pad * 0x20u;
+    } else if (!(base = eightway_pad_row(slot))) {      /* fighters 5..8: rows of their own (eightway_own.c) */
+        return;
+    }
     for (i = 0; i < 7u; i++) MEM32(base + i * 4u) = 0;
+    s_held |= 1u << slot;
     if (!s_told) {
         s_told = 1u;
         fprintf(stderr, "[COUNTDOWN] fight %u: input held at rest for steps 1..%u (from step %u)\n",

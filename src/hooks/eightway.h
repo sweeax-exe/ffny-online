@@ -154,7 +154,8 @@ static inline uint32_t ew_hist(uint32_t slot, uint32_t type)
 /* ---- fighters 5..8 of their own (src/hooks/eightway_own.c) ----
  *
  * One call before Game.StartGame says who fights in slots 4..7; slots 0..3 stay the front end's (automatch.h,
- * Controller.ControllerSetup). It holds until the next call, so a Rematch keeps it. Every value must be the same on
+ * Controller.ControllerSetup). It is for that one Game.StartGame: a Rematch (no Game.StartGame) keeps it, the next match
+ * from the game's own menus has 4 again. Every value must be the same on
  * every PC of an online match: all of it goes into the fight's state. */
 typedef struct EwFighter {
     int fighter;        /* the fighter id of the select screen (0..255); -1: a copy of one of the first four */
@@ -172,6 +173,8 @@ int eightway_fighter(int slot);         /* the fighter id in slot 0..7 (a copy: 
 int eightway_fighter_name(int slot, char *out, int size);   /* its display name; the length, 0 none */
 uint32_t eightway_setup_at(uint32_t slot, uint32_t first, uint32_t size);   /* a set-up table's entry of a slot */
 void eightway_start_game(void (*real)(void), uint32_t gd);  /* Game.StartGame: the set-up data of slots 4..7 first */
+void eightway_not_battle(void);         /* fight set-up: only a Battle match has more than 4 */
+void eightway_on_funccall(const char *text);    /* the menus' calls: Story starts with the game's own 4 */
 void eightway_own_setup(uint32_t k);    /* fight set-up of slot k (eightway_fight_setup) */
 void eightway_own_ai(uint32_t desc);    /* the AI files of slots 4..7, before the game loads its own four */
 void eightway_own_moves(int load);      /* their move animations: after the match's, or freed with them */

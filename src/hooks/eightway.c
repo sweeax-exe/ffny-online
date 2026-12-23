@@ -108,7 +108,9 @@ void eightway_stages_fight(void);      /* the stages' audio entry (src/hooks/eig
 
 void eightway_fight_setup(void)
 {
-    uint32_t base = eightway_actors(), n = g_ew_slots, k, src, active[4], na = 0, s;
+    uint32_t base = eightway_actors(), n, k, src, active[4], na = 0, s;
+    eightway_not_battle();
+    n = g_ew_slots;
     eightway_stages_fight();
     for (k = 4; k < EW_MAX_SLOTS; k++) {
         memset((void *)XBOX_PTR(base + k * EW_STRIDE), 0, EW_STRIDE);

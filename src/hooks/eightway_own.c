@@ -53,7 +53,7 @@ void fighter_skins_start_game_done(uint32_t gd);
 static EwFighter s_extra[4] = { { -1, 0, 0, -1, -1 }, { -1, 0, 0, -1, -1 }, { -1, 0, 0, -1, -1 }, { -1, 0, 0, -1, -1 } };
 static int s_count;                     /* the fighters asked for; 0: RECOMP_8WAY_FIGHTERS as read with the block */
 static int s_set, s_env_read;
-static int s_online;                    /* the count was set for an online match: it ends with that session */
+static int s_due;                       /* the count was set for the next Game.StartGame, which takes it */
 static int s_fe_first[4] = { -1, -1, -1, -1 };  /* the ids of slots 0..3 at the last Game.StartGame */
 static int s_moves_loaded, s_ai_loaded;
 uint8_t g_ew_own[8];
@@ -64,7 +64,7 @@ void eightway_set_match(int count, const EwFighter extra[4])
     int i;
     s_count = count < 4 ? 4 : count > EW_MAX_SLOTS ? EW_MAX_SLOTS : count;
     s_set = 1;
-    s_online = netplay_active();
+    s_due = 1;
     for (i = 0; i < 4; i++) {
         if (extra) s_extra[i] = extra[i];
         else s_extra[i].fighter = -1, s_extra[i].skin = 0, s_extra[i].human = 0, s_extra[i].level = s_extra[i].side = -1;
@@ -132,6 +132,27 @@ uint32_t eightway_pad_row(uint32_t slot)
 
 /* ---- Game.StartGame ---- */
 
+/* The fight set-up and the Story's start: Story builds its fights without the count of the last match (its mode is 0) */
+void eightway_not_battle(void)
+{
+    uint32_t gd = MEM32(0x2FB148u + 0x18u * 4u);
+    if (!s_set || g_ew_slots <= 4u || gd < 0x10000u || MEM32(gd + GD_MODE) == 1u) return;
+    fprintf(stderr, "[8WAY] not a Battle match (mode %u): the game's own 4 fighters\n", (unsigned)MEM32(gd + GD_MODE));
+    eightway_set_match(4, NULL);
+    s_due = 0;
+    g_ew_slots = 4;
+    memset(g_ew_own, 0, sizeof g_ew_own);
+}
+
+void eightway_on_funccall(const char *text)
+{
+    if (!s_set || g_ew_slots <= 4u || strncmp(text, "Game.StartStoryMode", 19)) return;
+    eightway_set_match(4, NULL);
+    s_due = 0;
+    g_ew_slots = 4;
+    memset(g_ew_own, 0, sizeof g_ew_own);
+}
+
 void eightway_start_game(void (*real)(void), uint32_t gd)
 {
     uint32_t base = eightway_actors(), args[3], game = g_ecx, k;
@@ -142,7 +163,10 @@ void eightway_start_game(void (*real)(void), uint32_t gd)
     if (gd < 0x10000u) return;
     for (k = 0; k < 4; k++) s_fe_first[k] = MEM8(gd + GD_FIGHTER + 5u * k);
     env_read();
-    if (s_online && !netplay_active()) eightway_set_match(4, NULL);     /* a match from the menus after an online one */
+    /* A match from the game's own menus (nobody said who fights in slots 4..) and one of another mode have the game's 4.
+     * A Rematch does not come here and keeps its count. */
+    if (s_set && (!s_due || MEM32(gd + GD_MODE) != 1u)) eightway_set_match(4, NULL);
+    s_due = 0;
     if (s_set) g_ew_slots = (uint32_t)s_count;
     if (g_ew_slots <= 4u || !real || MEM32(gd + GD_MODE) != 1u) return;
     for (k = 4; k < g_ew_slots; k++) {
