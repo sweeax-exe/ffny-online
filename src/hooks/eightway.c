@@ -344,6 +344,22 @@ static void ew_watch_ranges(void)
 static uint32_t s_last[8];
 static unsigned s_last_n;
 
+/* Entry of the fight step (sub_00087700). Bits 0 and 2 of a skeleton's pose flags say "keep the root bone at x = z = 0":
+ * the DRAW code (sub_000230A0) then writes the zeros into the pose the fight reads. The scene that opens a match takes
+ * them off fighters 0-3 (sub_0009E640), so there no frame changes the fight. Slots 4.. are in no scene and kept them:
+ * the next step started from another pose when a PC drew no frame between two steps, and the online fights went apart
+ * (2026-12-23). Both skeletons, as the game does it for 0-3. */
+void eightway_step(void)
+{
+    uint32_t k;
+    if (!EW_WIDE || !s_objs_built) return;
+    for (k = 4; k < g_ew_slots; k++) {
+        uint32_t o = g_ew_actors + EW_OBJS + (k - 4u) * EW_FOBJ_SIZE;
+        MEM32(o + 0x30u + 0x140u) &= ~5u;
+        MEM32(o + 0x470u + 0x140u) &= ~5u;
+    }
+}
+
 /* RECOMP_8WAY_GUARD: every 2 s, each fighter slot's state (fields: RAGDOLL-HANDOFF.md section 5) */
 static void ew_status(void)
 {

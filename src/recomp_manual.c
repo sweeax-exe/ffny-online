@@ -224,8 +224,10 @@ static void ws_hud_heartbeat(void)
  * Read-only, except that RECOMP_TEST_RNG_SEED replaces the seed argument. */
 /* Online play (src/hooks/netplay.c) uses the same points: it counts the steps, and in a
  * session it replaces every seed with one both PCs derive from the session. */
+void eightway_step(void);
 void sub_00087700_enter(void)
 {
+    eightway_step();
     defjam_crowd_step();
     defjam_test_step();
     netplay_on_step();

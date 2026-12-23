@@ -222,6 +222,7 @@ void eightway_trace(const char *what);   /* RECOMP_8WAY_GUARD: who called (entry
 #define EW_LIST_SCR_OFF 0xC240u         /* 4 words, eightway_targets' own */
 #define EW_LIST9(a)     (EW_WIDE ? g_ew_actors + EW_LIST9_OFF : (uint32_t)(a))
 extern uint32_t g_ew_view;              /* the 4 records sub_001C5B50's moved copy looks at (eightway_targets) */
+void eightway_step(void);               /* sub_00087700, the fight step: slots 4.. drawn without changing the fight */
 void eightway_targets(void);
 uint32_t eightway_decided(void);        /* sub_001A6750 for more than 4 fighters */
 /* fighters 5..8 for the overlay (eightway_hud_ui.inc): the game's HUD has 4 panels */
