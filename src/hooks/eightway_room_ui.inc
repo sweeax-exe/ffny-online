@@ -208,10 +208,13 @@ bool eight_room_cards(ImDrawList *dl, const Frame &f, const Pad &pad, const NetR
         snprintf(S.seat_room, sizeof(S.seat_room), "%s", r.code);
     }
     if (S.seat_sel < 0 || S.seat_sel >= n) S.seat_sel = std::max(0, mine);
+    // the player under the cursor left (or was removed): back to the own seat, or the next A would sit there, not ready
+    if (S.seat_taken && r.seats[S.seat_sel] == NETPLAY_SEAT_OPEN) S.seat_sel = std::max(0, mine);
     if (live) {
         const int dx = (pad.right ? 1 : 0) - (pad.left ? 1 : 0), dy = (pad.down ? 1 : 0) - (pad.up ? 1 : 0);
         if (dx || dy) S.seat_sel = ewr_move(S.seat_sel, n, team, dx, dy);
     }
+    S.seat_taken = r.seats[S.seat_sel] >= 0;
     int ask = -1;
     for (int side = 0; team && side < 2; side++) {
         EwBox s = ewr_strip(side, n);
@@ -221,7 +224,7 @@ bool eight_room_cards(ImDrawList *dl, const Frame &f, const Pad &pad, const NetR
     for (int i = 0; i < n; i++) {
         const EwBox b = ewr_card(EWR_ROOM, i, n, team);
         const float cx = b.x + b.w / 2;
-        if (live && mouse_pick(f, b.x, b.y, b.w, b.h)) S.seat_sel = i;
+        if (live && mouse_pick(f, b.x, b.y, b.w, b.h)) { S.seat_sel = i; S.seat_taken = r.seats[i] >= 0; }
         const bool here = live && S.seat_sel == i;
         const NetRoomPlayer *p = eight_player(r, i);
         if (!p) {

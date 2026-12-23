@@ -1101,6 +1101,7 @@ struct State {
     // RULES before CREATE A ROOM went to an 8-way mode; the hub's Quick Match mode (quick_mode's index moves when the
     // relay's answer adds modes)
     int seat_sel = -1, seat_mine = -1, rules_before8 = NETPLAY_RULES_STANDARD, quick_type = -1;
+    bool seat_taken = false;        // somebody sat under the cursor last frame
     char seat_room[7] = "";
 } S;
 
@@ -1117,6 +1118,7 @@ struct Gallery {
     bool in_lobby = true;
     NetRoom room = {};
     std::vector<NetRoomInfo> rooms;
+    std::vector<NetRoomInfo> rooms_kept;     // the sample list before "rooms-8way" changed it
     std::vector<NetPlayer> players;
     int queue = NETQUEUE_SEARCHING;
     enum AccountState account = ACCOUNT_IN;
@@ -6913,6 +6915,7 @@ void eight_gallery_room(const std::string &p)
     }
     for (int i = 0; i < n; i++) if (r.settings.cpu_seats >> i & 1) r.seats[i] = NETPLAY_SEAT_CPU;
     S.seat_mine = 0;
+    S.seat_taken = false;
     S.seat_sel = p == "room-8way-open" ? 4 : p == "room-8team-open" ? 6 : p == "room-8way-remove" ? 1 : 0;
     snprintf(S.seat_room, sizeof(S.seat_room), "%s", r.code);
     if (p == "room-8way-quick" || count) {
@@ -7478,6 +7481,7 @@ void gallery_step()
     else if (p == "rooms-8way") {
         S.page = ROOMS;
         S.rooms_sel = 1;
+        if (G.rooms_kept.empty()) G.rooms_kept = G.rooms;
         for (size_t i = 1; i < G.rooms.size() && i < 4; i++) {
             NetRoomInfo &r = G.rooms[i];
             r.mode = i == 2 ? NETPLAY_MODE_8TEAM : NETPLAY_MODE_8FFA;
@@ -7488,6 +7492,7 @@ void gallery_step()
         }
     }
     else if (p == "rooms" || p == "rooms-special" || p == "rooms-standard") {
+        if (!G.rooms_kept.empty()) G.rooms = G.rooms_kept;
         S.page = ROOMS;
         S.rooms_sel = p == "rooms-special" ? 5 : p == "rooms-standard" ? 4 : 1;
         for (size_t i = 0; i < G.rooms.size(); i++)     // build 82: Dee's rules and Ann's room switched community content off

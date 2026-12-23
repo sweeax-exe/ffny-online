@@ -7837,11 +7837,6 @@ static int net_json(char *json, int size, int n)
     return n < size ? n : size;
 }
 
-static const char *eight_title(int type, int count)
-{
-    return type == ONLINE_MODE_TEAM ? count == 8 ? "4 vs 4" : "3 vs 3" : "8-Way Free for All";
-}
-
 static int report_json(const char *event, uint32_t winners, uint32_t left, int draw, char *json, int size)
 {
     AutoMatch m;
@@ -7862,7 +7857,7 @@ static int report_json(const char *event, uint32_t winners, uint32_t left, int d
     mode = online_mode(m.type);
     n += snprintf(json + n, (size_t)(size - n), "{\"key\":\"%s\",\"mode\":%d,\"mode_name\":", key, m.type);
     /* F0: a ring bout names its ring's type ("ring":"cage"); mode stays 0, mode_name is display text */
-    n = json_put(json, size, n, N.eight ? eight_title(m.type, m.count) : ring_type_id(ring) ? ring_type_title(ring) : mode ? mode->name : "");
+    n = json_put(json, size, n, N.eight ? (m.type == ONLINE_MODE_TEAM ? NETPLAY_8WAY_TEAM_NAME : NETPLAY_8WAY_NAME) : ring_type_id(ring) ? ring_type_title(ring) : mode ? mode->name : "");
     /* 8-way: what the account service keeps it apart by, and each side's fighters' slots */
     if (N.eight) {
         n += snprintf(json + n, (size_t)(size - n), ",\"eightway\":\"%s\"", m.type == ONLINE_MODE_TEAM ? "team" : "ffa");
