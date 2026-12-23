@@ -875,6 +875,7 @@ static struct {
     char report_key[32];
     int report_ring;                /* F0: the ring type (RING_*) of the room START came in, RING_NONE: not a ring */
     int reported, fighting_seen, last_late;
+    uint32_t eight_left;                /* 8-way: who left this fight so far (positions); its result names them */
     int streak_counted;             /* build 98: this match's decision went into the room streaks (hud_stats.c) */
     int start_reported;             /* this match's "start" went to the account service */
     int seed_bypass;                /* crowd_reset seeds a generator with its own words */
@@ -1114,6 +1115,7 @@ static unsigned room_rb_class(void)
     if (N.rank.valid && N.rank.has_set && !memcmp(N.rank_room, N.roomv.code, 6) && !NETPLAY_IS_HILL(mode))
         return NETPLAY_RB_RANKED;
     if (NETPLAY_IS_FFAROT(mode)) return NETPLAY_RB_KOTH;    /* one fight per START, as on the hill */
+    if (NETPLAY_IS_8WAY(mode)) return NETPLAY_RB_8WAY;
     if (NETPLAY_IS_RTS(mode)) return NETPLAY_RB_FFA;
     if (NETPLAY_IS_TOWER(mode)) return NETPLAY_RB_TEAM;     /* a Team Tower Online floor: a Team match with two CPUs */
     if (NETPLAY_IS_KOTH(mode))
@@ -4433,7 +4435,8 @@ static void on_room(const uint8_t *b, int len)
         set_status("A player left the match; it finishes offline.");
         if (N.fighting_seen && MEM32(G_MATCH_PHASE) < 2u) {
             report_left(left);
-            toast(10000, "A player left the fight: it counts as their loss if they were signed in. START quits.");
+            toast(10000, N.eight ? "A player left the fight. START quits." :      /* 8-way: needs two who stayed */
+                  "A player left the fight: it counts as their loss if they were signed in. START quits.");
         }
     }
 }
@@ -5311,6 +5314,7 @@ static void on_start_as(const uint8_t *b, int len, int watching)
     }
     N.report_ring = ring_type;
     N.reported = N.fighting_seen = 0;
+    N.eight_left = 0;
     N.streak_counted = 0;
     disarm_crash_report();
     /* King of the Hill: one fight, then RESULT and back to the hill */
@@ -5681,11 +5685,12 @@ static void on_packet(const uint8_t *b, int len)
                 int known = (N.relay_caps & CAPS_RB_MODES) && len >= 14;
                 unsigned modes = known ? get32(b + 10) & NETPLAY_RB_ALL : 0;
                 if (known != N.rb_modes_known || modes != N.rb_modes)
-                    fprintf(stderr, "[NETPLAY] the relay makes rollback mandatory in: %s%s%s%s%s%s%s\n",
+                    fprintf(stderr, "[NETPLAY] the relay makes rollback mandatory in: %s%s%s%s%s%s%s%s\n",
                             !known ? "nothing (an older relay; the setting decides)" : !modes ? "nothing (the setting decides)" : "",
                             modes & NETPLAY_RB_1V1 ? "1v1 " : "", modes & NETPLAY_RB_TEAM ? "team " : "",
                             modes & NETPLAY_RB_FFA ? "ffa " : "", modes & NETPLAY_RB_KOTH ? "koth " : "",
-                            modes & NETPLAY_RB_CREW ? "crew " : "", modes & NETPLAY_RB_RANKED ? "ranked" : "");
+                            modes & NETPLAY_RB_CREW ? "crew " : "", modes & NETPLAY_RB_RANKED ? "ranked " : "",
+                            modes & NETPLAY_RB_8WAY ? "8way" : "");
                 N.rb_modes_known = known;
                 N.rb_modes = modes;
                 if (known) rollback_server_modes((N.relay_caps & CAPS_ROLLBACK) ? modes : 0);
@@ -8073,7 +8078,7 @@ void netplay_on_result(uint32_t winners, uint32_t losers, uint32_t code)
     }
     fprintf(stderr, "[NETPLAY] match result: winners 0x%X, code 0x%X%s; reporting it when signed in\n",
             (unsigned)winners, (unsigned)code, voided ? " (void: illegal tech)" : "");
-    report_event("result", winners, 0, (code & 4u) != 0);
+    report_event("result", winners, fslots(N.eight_left), (code & 4u) != 0);
 }
 
 /* Back in the menus after a room match whose decision was recorded but never reported: a ring out
@@ -8117,6 +8122,9 @@ static void report_left(uint32_t left)
     int send;
     EnterCriticalSection(&g_cs);
     send = N.lobby && N.match_live && N.match_seen && N.start_reported && !N.reported && !N.desync && left && !N.watching;
+    /* 8-way: the fight goes on for the others and still has a result: that one names everybody who left. A "left" of its
+     * own would settle the match at the service before the fight is over (relay accounts/eightway.go). */
+    if (send && N.eight) { N.eight_left |= left; send = 0; }
     if (send) N.reported = 1;
     LeaveCriticalSection(&g_cs);
     if (!send) return;
@@ -9813,6 +9821,7 @@ static void match_start_body(void)
                  (unsigned)N.match_count);
     }
     N.reported = N.fighting_seen = N.start_reported = 0;
+    N.eight_left = 0;
     N.streak_counted = 0;
     N.decided_alone = 0;
     InterlockedExchange(&N.on_results, 0);      /* a rematch's fight: the results are behind */

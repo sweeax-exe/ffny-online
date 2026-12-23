@@ -278,7 +278,8 @@ int netplay_room_chat_send(const char *text);
 #define NETPLAY_RB_KOTH   8u
 #define NETPLAY_RB_CREW   16u
 #define NETPLAY_RB_RANKED 32u
-#define NETPLAY_RB_ALL    63u
+#define NETPLAY_RB_8WAY   64u     /* 8-way fights (NETPLAY_IS_8WAY); only a relay whose switch names them sends it */
+#define NETPLAY_RB_ALL    127u
 /* 1 when the relay makes rollback mandatory for the mode of this PC's room (and allows rollback): the
  * room shows a ROLLBACK tag instead of each player's choice. */
 int netplay_room_rollback_mandatory(void);

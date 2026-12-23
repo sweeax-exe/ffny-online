@@ -3147,7 +3147,8 @@ def online_rows(analyses, matches, require_hits=False, problems=None):
         if len(reported) > 1:
             problems.append("m%d: the copies report different winners: %s" % (k + 1, ", ".join(sorted(reported))))
         if (st.get("type") == 1 and st.get("players") == 4 and row.get("reported") is not None
-                and row["reported"] not in ([0, 1], [2, 3]) and not any(m.get("desync") for m in per.values())):
+                and row["reported"] not in ([0, 1], [2, 3], [0, 1, 4, 5], [2, 3, 6, 7], [0, 1, 4], [2, 3, 5])   # 8-way sides too
+                and not any(m.get("desync") for m in per.values())):
             problems.append("m%d: a Team result names %s, not a whole side" % (k + 1, row["reported"]))
         landed = [x for x in row["hits"] if x]
         if not landed:
