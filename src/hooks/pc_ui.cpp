@@ -2639,16 +2639,24 @@ static void account_card(ImVec2 a, ImVec2 b, float s)
     } else {
 #if defined(_WIN32)
         bool offered = account_password_offered(nullptr, nullptr, 0) != 0;
-        card_line(dl, at, s, state == ACCOUNT_FAILED ? k_error : ImVec4(0.80f, 0.80f, 0.82f, 1),
+        // a refusal (a banned account or PC, a virtual machine) is up to three lines: smaller, from the title down, over
+        // lower buttons
+        ImFont *font = ImGui::GetFont();
+        bool tall = state == ACCOUNT_FAILED && text[0] && font->CalcTextSizeA(14 * s, FLT_MAX, wrap, text).y > 22 * s;
+        float top = b.y - (tall ? 28 : 40) * s, height = (tall ? 22 : 30) * s;
+        if (tall)
+            dl->AddText(font, 12 * s, ImVec2(at.x, a.y + 28 * s), col(k_error), text, nullptr, wrap);
+        else
+            card_line(dl, at, s, state == ACCOUNT_FAILED ? k_error : ImVec4(0.80f, 0.80f, 0.82f, 1),
                   state == ACCOUNT_FAILED && text[0] ? text : offered ? "Sign in to fight online and to play ranked."
                   : "Sign in to play ranked and to fight under your Discord name.",
                   false, wrap);
-        if (glass_button("##signin", "Sign in with Discord", ImVec2(at.x, b.y - 40 * s), ImVec2(offered ? 170 * s : 190 * s, 30 * s), s,
+        if (glass_button("##signin", "Sign in with Discord", ImVec2(at.x, top), ImVec2(offered ? 170 * s : 190 * s, height), s,
                          GLASS_DISCORD, bold_font(), 14 * s))
             account_sign_in();
         // no Discord (blocked in some countries, or none): a username and a password (pc_launcher_password.inc)
-        if (offered && glass_button("##signin_pw", "Without Discord", ImVec2(at.x + 178 * s, b.y - 40 * s),
-                                    ImVec2(b.x - 20 * s - (at.x + 178 * s), 30 * s), s, GLASS_PLAIN, bold_font(), 13 * s))
+        if (offered && glass_button("##signin_pw", "Without Discord", ImVec2(at.x + 178 * s, top),
+                                    ImVec2(b.x - 20 * s - (at.x + 178 * s), height), s, GLASS_PLAIN, bold_font(), 13 * s))
             password_dialog_open(0);
 #else
         card_line(dl, at, s, ImVec4(0.80f, 0.80f, 0.82f, 1), "Signing in with Discord comes to this system with online play.",

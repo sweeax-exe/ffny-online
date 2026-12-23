@@ -11,6 +11,7 @@ is then given the same hardware under another "pc", as after a new Windows. Step
   saved-on   hardware-ban-enabled exists: the saved sign-in is refused with the service's sentence
   signin-on  so is a new sign-in
   signin-off, saved-off  the file is gone: signing in and the saved sign-in work again
+  saved-vm   vm-block-enabled exists and the proxy says "VirtualBox" for the game: refused with that sentence
 
 Prints one JSON line per step (how many values, never which).
 """
@@ -31,6 +32,7 @@ pw = importlib.util.module_from_spec(spec)
 spec.loader.exec_module(pw)
 UA = {'User-Agent': 'FFNY-Online-Launcher/1', 'Content-Type': 'application/json'}
 SENT = []       # (path, body) of the requests that name a PC
+FAKE = {}       # put into those requests on their way
 
 
 def call(port, method, path, body=None, headers=UA):
@@ -48,6 +50,8 @@ def proxy(port, service):
             body = self.rfile.read(int(self.headers.get('Content-Length') or 0))
             if b'"pc"' in body:
                 SENT.append((self.path, json.loads(body)))
+                if FAKE:
+                    body = json.dumps({**SENT[-1][1], **FAKE}).encode()
             keep = {k: v for k, v in self.headers.items() if k in ('User-Agent', 'Content-Type', 'Authorization')}
             try:
                 status, answer = call(service, self.command, self.path, body or None, keep)
@@ -127,6 +131,9 @@ def main():
         # signed in again while the block is off, then the saved sign-in is checked
         step('signin-off', sign, lambda t: ('sign-in without Discord (sign-in): HTTP 200' in t, 'signed in'))
         step('saved-off', {}, lambda t: ('saved session checked: HTTP 200' in t, 'let in'))
+        FAKE['vm'] = 'VirtualBox'
+        (run / 'vm-block-enabled').write_text('')
+        step('saved-vm', {}, lambda t: ('saved session checked: HTTP 403' in t, 'refused'))
         leads = [(l['kind'], len(l.get('values') or [])) for l in internal('GET', '/internal/leads')]
         devices = [p for p, _ in SENT if p == '/api/me/device']
         good = ('banned-hardware', len(hw)) in leads and ('hardware-match', len(hw)) in leads and devices
