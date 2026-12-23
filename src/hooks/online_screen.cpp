@@ -1550,6 +1550,7 @@ bool stats_text(char *out, int size)
 {
     if (!gallery_on()) return account_stats(out, size) != 0;
     std::string s = G.stats;
+    if (G.page && !strcmp(G.page, "stats-8way")) s += (s.empty() || s.back() == '\n' ? "" : "\n") + std::string("eightway=14|5|8|1\n");
     if (G.page && !strcmp(G.page, "stats-1v1")) {     // an account service before Team and FFA had records
         for (const char *key : { "team=", "ffa=" }) {
             size_t at = s.find(std::string("\n") + key);
@@ -1801,8 +1802,8 @@ const char *mode_name(int type)
     if (NETPLAY_IS_FFAROT(type)) return "FFA Rotation";
     if (NETPLAY_IS_RTS(type)) return "Run the Streets";
     if (NETPLAY_IS_TOWER(type)) return "Team Tower";
-    if (type == NETPLAY_MODE_8FFA) return "8-Way";
-    if (type == NETPLAY_MODE_8TEAM) return "8-Way Teams";
+    if (type == NETPLAY_MODE_8FFA) return NETPLAY_8WAY_NAME;
+    if (type == NETPLAY_MODE_8TEAM) return NETPLAY_8WAY_TEAM_NAME;
     const OnlineMode *m = online_mode(type);
     return m ? m->name : "Match";
 }
@@ -3180,7 +3181,7 @@ struct StatsView {
     int ranked_rating = 0, ranked_games = 0;    // 0 games: not played ranked yet
     // Team (2 vs 2) and Free for All / 3-Way, kept apart from the record above (which is one
     // on one): matches, wins, losses, draws; [0] < 0 when the service sent none.
-    int team[4] = { -1, 0, 0, 0 }, ffa[4] = { -1, 0, 0, 0 };
+    int team[4] = { -1, 0, 0, 0 }, ffa[4] = { -1, 0, 0, 0 }, eight[4] = { -1, 0, 0, 0 };     // eight: 8-way, both kinds
     std::vector<std::vector<std::string>> recent;
 };
 
@@ -3223,9 +3224,9 @@ bool read_stats(StatsView &v)
                 auto r = split_bar(val);
                 if (r.size() >= 2) { v.ranked_rating = atoi(r[0].c_str()); v.ranked_games = atoi(r[1].c_str()); }
             }
-            else if (k == "team" || k == "ffa") {       // matches|wins|losses|draws (accounts StatsText)
+            else if (k == "team" || k == "ffa" || k == "eightway") {       // matches|wins|losses|draws (accounts StatsText)
                 auto r = split_bar(val);
-                int *rec = k == "team" ? v.team : v.ffa;
+                int *rec = k == "team" ? v.team : k == "ffa" ? v.ffa : v.eight;
                 if (r.size() >= 4)
                     for (int i = 0; i < 4; i++) rec[i] = std::max(0, atoi(r[i].c_str()));
             }
@@ -3315,20 +3316,21 @@ void draw_stats(ImDrawList *dl, const Frame &f, const Pad &pad)
     // Team and Free for All keep their own records (accounts, build 40): a small row each, only when
     // the service sends them (an older one does not, and nothing shows).
     float y0 = 326;
-    for (int k = 0; k < 2; k++) {
-        const int *rec = k == 0 ? v.team : v.ffa;
+    const bool three = v.team[0] >= 0 && v.ffa[0] >= 0 && v.eight[0] >= 0;      // a third row: all a little closer
+    for (int k = 0; k < 3; k++) {
+        const int *rec = k == 0 ? v.team : k == 1 ? v.ffa : v.eight;
         if (rec[0] < 0) continue;
         char wl[48];
         if (rec[3]) snprintf(wl, sizeof(wl), "%d W   %d L   %d D", rec[1], rec[2], rec[3]);
         else snprintf(wl, sizeof(wl), "%d W   %d L", rec[1], rec[2]);
-        text(dl, f, g_hand, 12, 46, y0, ORANGE, k == 0 ? "TEAM 2 VS 2" : "FREE FOR ALL", LEFT, 1.0f);
+        text(dl, f, g_hand, 12, 46, y0, ORANGE, k == 0 ? "TEAM 2 VS 2" : k == 1 ? "FREE FOR ALL" : upper(NETPLAY_8WAY_NAME).c_str(), LEFT, 1.0f);
         text(dl, f, g_title, 12, 118, y0, WHITE, wl, LEFT, 1.0f);
-        y0 += 15;
+        y0 += three ? 13.5f : 15.0f;
     }
     // last fights: the lines end inside the panel (bottom 406); below Team or Free for All, two of them
     bool extra = y0 > 326;
     int fights = extra ? 2 : 3;
-    float pitch = extra ? 16.0f : 17.0f;
+    float pitch = three ? 13.0f : extra ? 16.0f : 17.0f;
     text(dl, f, g_hand, 13, 46, y0, ORANGE, "LAST FIGHTS", LEFT, 1.0f);
     if (v.recent.empty()) text(dl, f, g_title, 12, 46, y0 + 18, GREY, "Play online while signed in.", LEFT, 1.0f);
     for (size_t i = 0; i < v.recent.size() && (int)i < fights; i++) {
@@ -3339,7 +3341,7 @@ void draw_stats(ImDrawList *dl, const Frame &f, const Pad &pad)
         // name its card shows); older records say "Created Fighter", or "Fighter 99" before b099207
         std::string mine = r[1] == "Fighter 99" ? std::string("Created Fighter") : r[1];
         std::string line = mine + " vs " + (r[2].empty() ? "?" : r[2]);
-        float y = y0 + 16 + i * pitch;
+        float y = y0 + (three ? 14 : 16) + i * pitch;
         text(dl, f, g_title, 13, 46, y, win ? GREEN : draw ? GREY : IM_COL32(235, 90, 80, 255), win ? "W" : draw ? "D" : "L",
              LEFT, 1.1f);
         text(dl, f, g_title, 12, 64, y + 1, CREAM, line.c_str(), LEFT, 1.0f, 250);
@@ -5778,6 +5780,8 @@ void draw_room(ImDrawList *dl, const Frame &f, const Pad &pad, const NetRoom &r)
     // (one row then: the logo left of the code, the server line below stays clear)
     float logo_y = page_subtitle_y(22), code_y = logo_y > 22 ? logo_y + 4 : 58;
     const bool eight = NETPLAY_IS_8WAY(r.settings.mode);
+    if (eight && logo_y <= 22) code_y = 52;         // its cards begin higher: more air under the header
+    const float line_y = eight && logo_y <= 22 ? 67.0f : 73.0f;     // the server's line
     if (eight) text(dl, f, g_title, logo_y > 22 ? 14 : 20, logo_y > 22 ? 405.0f : 470.0f, logo_y > 22 ? logo_y + 4 : 26, CREAM,
                     upper(mode_name(r.settings.mode)).c_str(), CENTER, 1.4f);
     else if (logo_y > 22) image_fit(dl, f, tex(mode_logo(r.settings.mode)), 330, logo_y, 150, 22);
@@ -5808,42 +5812,43 @@ void draw_room(ImDrawList *dl, const Frame &f, const Pad &pad, const NetRoom &r)
         float sx = 590;
         if (cur >= 0) {
             std::string sn = upper(sv[cur].name) + " SERVER";
-            text(dl, f, g_title, 10, 590, 73, GREY, sn.c_str(), RIGHT, 0.6f);
+            text(dl, f, g_title, 10, 590, line_y, GREY, sn.c_str(), RIGHT, 0.6f);
             sx -= text_width(f, g_title, 10, sn.c_str()) + 12;
         }
+        if (eight && room_rb_must()) sx -= text_width(f, g_title, 9, "ROLLBACK") + 18;      // the tag below stands there
         // build 67: the CPU fighters' level, in a room whose free places go to CPU fighters
         if (cpu_level_offered(r.settings.mode, r.settings.max) && !NETPLAY_IS_HILL(r.settings.mode)) {
             std::string cl = "CPU " + upper(cpu_level_text(r.settings.cpu_level));
-            text(dl, f, g_title, 10, sx, 73, ORANGE, cl.c_str(), RIGHT, 0.6f);
+            text(dl, f, g_title, 10, sx, line_y, ORANGE, cl.c_str(), RIGHT, 0.6f);
             sx -= text_width(f, g_title, 10, cl.c_str()) + 12;
         }
         // build 87: a Run the Streets room's time limit and KO target, always (the round's end must never surprise)
         if (NETPLAY_IS_RTS(r.settings.mode)) {
             std::string rt = rts_rules_tag(r.settings.rounds);
-            text(dl, f, g_title, 10, sx, 73, ORANGE, rt.c_str(), RIGHT, 0.6f);
+            text(dl, f, g_title, 10, sx, line_y, ORANGE, rt.c_str(), RIGHT, 0.6f);
             sx -= text_width(f, g_title, 10, rt.c_str()) + 12;
         }
         // build 68: the room's rules, when not the defaults
         // (an 8-way room never takes created fighters: only the host's own choice)
         if (eight ? (r.settings.fighter_rules & NETPLAY_RULES_NO_BANNED) != 0 : NETPLAY_RULES_FIGHTERS(r.settings.fighter_rules) != NETPLAY_RULES_ALL) {
             std::string rl = upper(rules_text(eight ? NETPLAY_RULES_NO_BANNED : r.settings.fighter_rules));
-            text(dl, f, g_title, 10, sx, 73, ORANGE, rl.c_str(), RIGHT, 0.6f);
+            text(dl, f, g_title, 10, sx, line_y, ORANGE, rl.c_str(), RIGHT, 0.6f);
             sx -= text_width(f, g_title, 10, rl.c_str()) + 12;
         }
         if (r.settings.max_ping > 0) {
             std::string mp = "MAX PING " + upper(max_ping_text(r.settings.max_ping).c_str());
-            text(dl, f, g_title, 10, sx, 73, ORANGE, mp.c_str(), RIGHT, 0.6f);
+            text(dl, f, g_title, 10, sx, line_y, ORANGE, mp.c_str(), RIGHT, 0.6f);
             sx -= text_width(f, g_title, 10, mp.c_str()) + 12;
         }
         // build 110: the host's own venue list (CUSTOM): how many the vote draws from
         if (!fixed_venue(r.settings.mode) && !NETPLAY_IS_RTS(r.settings.mode) && r.settings.pool_count > 0 && preset_of(r.settings) < 0) {
             char cv[40];
             snprintf(cv, sizeof(cv), "CUSTOM VENUES (%d)", r.settings.pool_count);
-            text(dl, f, g_title, 10, sx, 73, ORANGE, cv, RIGHT, 0.6f);
+            text(dl, f, g_title, 10, sx, line_y, ORANGE, cv, RIGHT, 0.6f);
             sx -= text_width(f, g_title, 10, cv) + 12;
         }
         // build 82: community content off in this room; build 115: COMMUNITY, no stock looks
-        if (int kind = fmode_of_rules(r.settings.fighter_rules)) room_tag(dl, f, sx, 72, kind_word(kind), 9);
+        if (int kind = fmode_of_rules(r.settings.fighter_rules)) room_tag(dl, f, sx, line_y - 1, kind_word(kind), 9);
         line_left = sx - text_width(f, g_title, 9, "STANDARD") - 14;
         // build 112: a crew-only Faction War room: which crew this player picks from
         if (int side = fw_crew_side(r)) fw_crew_plate(dl, f, 48, 52, side, 10, false);
@@ -5869,8 +5874,8 @@ void draw_room(ImDrawList *dl, const Frame &f, const Pad &pad, const NetRoom &r)
         const char *tag = "ROLLBACK";
         float tw = text_width(f, g_title, 9, tag);
         float right = 590 - (cur >= 0 ? text_width(f, g_title, 10, (upper(sv[cur].name) + " SERVER").c_str()) + 8 : 0);
-        rect(dl, f, right - tw - 10, 72, tw + 10, 13, IM_COL32(0, 0, 0, 170), 4);
-        text(dl, f, g_title, 9, right - 5, 73, GREEN, tag, RIGHT, 1.0f);
+        rect(dl, f, right - tw - 10, line_y - 1, tw + 10, 13, IM_COL32(0, 0, 0, 170), 4);
+        text(dl, f, g_title, 9, right - 5, line_y, GREEN, tag, RIGHT, 1.0f);
         if (r.phase == 0)
             for (int i = 0; i < r.player_count; i++) {
                 int v = room_rb(r.players[i].slot);
@@ -6205,12 +6210,13 @@ void draw_room(ImDrawList *dl, const Frame &f, const Pad &pad, const NetRoom &r)
         snprintf(line, sizeof(line), "Team is two on two: waiting for %d more player%s...", 4 - r.player_count,
                  4 - r.player_count == 1 ? "" : "s");
         text(dl, f, g_hand, 15, 320, my, ORANGE, line, CENTER, 0.8f);
-    } else if (eight && !(red_ping && !ready && r.player_count >= 2)) {
+    } else if (eight && !(red_ping && !eight_count(r) && !ready && r.player_count >= 2)) {
         std::string l = eight_line(r, ready);
         text(dl, f, g_hand, fit_size(f, g_hand, 15, l.c_str(), 560), 320, my, ORANGE, l.c_str(), CENTER, 0.8f);
     } else if (r.player_count < 2) text(dl, f, g_hand, 15, 320, my, ORANGE, "Waiting for another player...", CENTER, 0.8f);
     else if (red_ping && !ready && !ranked)
-        text(dl, f, g_hand, 15, 320, my, IM_COL32(235, 70, 60, 255), "High ping: the fight may stutter. Rollback helps: Settings > Online",
+        text(dl, f, g_hand, 15, 320, my, IM_COL32(235, 70, 60, 255),
+             eight && !rb_room ? "High ping: the fight may stutter." : "High ping: the fight may stutter. Rollback helps: Settings > Online",
              CENTER, 0.8f, 540);
     else if (ranked) {
         char why[96];
@@ -6818,9 +6824,10 @@ NetVersus sample_versus(const std::string &page)
         v.type = v.room_mode == NETPLAY_MODE_8TEAM ? 1 : 3;
         v.venue = 4;
     }
+    const bool lockstep = eight;    // as the mode starts out
     // build 109: the pair line ("versus-1v1" a delay-based fight, the others rollback)
     v.path_ms = page == "versus-1v1" ? 95 : page == "versus-rboff" ? 38 : 41;
-    v.rollback = page == "versus-1v1" || page == "versus-rboff" ? 0 : 1;
+    v.rollback = lockstep || page == "versus-1v1" || page == "versus-rboff" ? 0 : 1;
     v.rb_choice_off = page == "versus-rboff";     // build 110: a player set Rollback: Off
     if (page == "versus-rot") {     // FFA rotation: Cal won the last one and stays on
         v.room_mode = NETPLAY_MODE_FFAROT;
@@ -6886,7 +6893,8 @@ void eight_gallery_room(const std::string &p)
     static const char *const names[] = { "Ann", "Brooklyn_Bruiser_1998", "Cal", "WWWWWWWWWWWWWWWWWWWWWWWW", "Eve", "xX_Uptown_Fox_Xx", "Gus", "Hal" };
     const bool team = p.rfind("room-8team", 0) == 0, open = p.find("-open") != std::string::npos || p.find("-wait") != std::string::npos;
     const int n = p == "room-8way-5" ? 5 : p == "room-8team-6" ? 6 : 8;
-    const int players = p == "room-8way-quick" ? 1 : p == "room-8way-5" ? 3 : open ? 4 : n;
+    const bool count = p.rfind("room-8way-count", 0) == 0;
+    const int players = p == "room-8way-quick" ? 1 : count ? 3 : p == "room-8way-5" ? 3 : open ? 4 : n;
     NetRoom &r = G.room = sample_room(team ? NETPLAY_MODE_8TEAM : NETPLAY_MODE_8FFA, 8, players);
     eight_settings_on(r.settings);
     r.settings.fighters = n;
@@ -6907,7 +6915,7 @@ void eight_gallery_room(const std::string &p)
     S.seat_mine = 0;
     S.seat_sel = p == "room-8way-open" ? 4 : p == "room-8team-open" ? 6 : p == "room-8way-remove" ? 1 : 0;
     snprintf(S.seat_room, sizeof(S.seat_room), "%s", r.code);
-    if (p == "room-8way-quick") {
+    if (p == "room-8way-quick" || count) {
         snprintf(r.settings.name, sizeof(r.settings.name), "Quick: Ann");
         snprintf(S.quick_room, sizeof(S.quick_room), "%s", r.code);
         S.last_quick = r.settings.mode;
@@ -6919,7 +6927,19 @@ void eight_gallery_room(const std::string &p)
         G.results_wait = true;
         G.results_slots = 0xD2u;
     }
-    if (p == "room-8team" || p == "room-8way") {
+    if (count) {        // two are ready (or all three): the relay waits a while for more
+        for (int i = 0; i < 3; i++) r.players[i].ready = i > 0 || p == "room-8way-count";
+        r.ms_left = 18000;
+        r.received = GetTickCount64();
+        G.room_pings[1] = 41;
+    }
+    if (p.find("-live") != std::string::npos) {     // rollback mandatory, as on the relays, and rules of the host's
+        G.rollback = G.rb_must = true;
+        for (int i = 0; i < players; i++) { G.room_rb[i] = 1; G.room_pings[i] = 24 + 9 * i; }
+        r.settings.fighter_rules |= NETPLAY_RULES_NO_BANNED;
+        r.settings.max_ping = 150;
+    }
+    if (p == "room-8way-rollback") {    // no mandate from the relay: each player's own setting
         G.rollback = true;
         for (int i = 0; i < players; i++) G.room_rb[i] = i == 5 ? 0 : 1;
     }
@@ -6951,7 +6971,7 @@ void gallery_step()
                                          // six in teams, seats open, results, the prompt), the vote, the versus screen
                                          "hub-8way", "hub-8team", "hub-no8", "rooms-8way", "create-8way", "create-8team",
                                          "create-8way-cpus", "room-8way", "room-8way-5", "room-8way-open", "room-8way-wait",
-                                         "room-8way-quick", "room-8way-watch", "room-8way-results", "room-8way-remove", "room-8team",
+                                         "room-8way-quick", "room-8way-watch", "room-8way-count", "room-8way-count-you", "room-8way-live", "room-8team-live", "room-8way-rollback", "room-8way-results", "room-8way-remove", "room-8team",
                                          "room-8team-6", "room-8team-open", "vote-8way", "versus-8way", "versus-8way-5",
                                          "versus-8team", "versus-8team-6",
                                          "rooms", "rooms-special", "code",
@@ -6968,7 +6988,7 @@ void gallery_step()
                                          // some, e.g. scripts/unlimited-synth.py): the grid's shelf and MORE, the community
                                          // window over CHOOSE FIGHTER, a room whose players play two of them
                                          "fighters-community", "fighters-more", "room-community",
-                                         "ranked", "voice", "music", "music-own", "music-empty", "stats", "stats-1v1", "players", "fighters",
+                                         "ranked", "voice", "music", "music-own", "music-empty", "stats", "stats-1v1", "stats-8way", "players", "fighters",
                                          // build 47: every server's players (All servers)
                                          "players-all",
                                          // build 33: the grid at Eric Sermon, O.E, Santos and Teck
@@ -7623,7 +7643,7 @@ void gallery_step()
         S.room_server_cursor = p == "create-server";
     }
     else if (p == "voice") { S.page = VOICE; S.voice_sel = 1; }
-    else if (p == "stats" || p == "stats-1v1") { S.page = STATS; G.ranked = true; TWU.gal_best[0] = 23; TWU.gal_best[1] = 7; }
+    else if (p == "stats" || p == "stats-1v1" || p == "stats-8way") { S.page = STATS; G.ranked = true; TWU.gal_best[0] = 23; TWU.gal_best[1] = 7; }
     else if (p == "players") { S.page = PLAYERS; S.players_sel = 5; }   // build 96: a FIGHTING row chosen: A WATCH
     else if (p == "players-all") { S.page = PLAYERS; G.choice = NETCHOICE_ALL; }
     else if (p == "fighters") { S.page = FIGHTERS; S.fighter_sel = 9; S.fighter_top = 0; }
@@ -9523,6 +9543,37 @@ extern "C" int faction_test_crew_random(void)
     return faction_crew_random(crew.data(), (int)crew.size(), offered.data(), (int)offered.size(),
                                (unsigned)online_random_below(1 << 20));
 }
+// The control channel's "state" (test_control.c): the online screens' page and cursors and the room, for tests that
+// play the screens with a pad. Numbers only, no names: the caller knows its copies.
+extern "C" int online_test_state_json(char *out, int size)
+{
+    std::string s;
+    auto put = [&](const char *key, long long v) { s += (s.empty() ? "{\"" : ",\"") + std::string(key) + "\":" + std::to_string(v); };
+    put("page", (int)S.page); put("hub_sel", S.hub_sel); put("quick_type", S.quick_type);
+    put("settings_sel", S.settings_sel); put("settings_mode", S.settings.mode); put("fighters", S.settings.fighters);
+    put("seat_sel", S.seat_sel); put("kick", S.kick_confirm); put("kick_yes", S.kick_yes); put("offers_8way", netplay_8way() ? 1 : 0);
+    char typed[7] = "";      // the JOIN BY CODE page's letters
+    snprintf(typed, sizeof(typed), "%.6s", S.code);
+    s += ",\"typed\":\"" + std::string(typed) + "\"";
+    put("code_pos", S.code_pos);
+    NetRoom r;
+    netplay_lobby_room(&r);
+    if (r.in_room) {
+        s += ",\"code\":\"" + std::string(r.code) + "\"";
+        put("mode", r.settings.mode); put("phase", r.phase); put("you", r.you); put("host", r.host);
+        put("ms_left", r.ms_left); put("watchers", r.spectator_count);
+        s += ",\"seats\":[";
+        for (int i = 0; i < r.seat_count; i++) s += (i ? "," : "") + std::to_string((int)r.seats[i]);
+        s += "],\"players\":[";
+        for (int i = 0; i < r.player_count; i++)
+            s += (i ? ",[" : "[") + std::to_string(r.players[i].slot) + "," + std::to_string(r.players[i].ready) + "," +
+                 std::to_string(r.players[i].fighter) + "," + std::to_string(r.players[i].voted) + "]";
+        s += "]";
+    }
+    s += "}";
+    return snprintf(out, (size_t)size, "%s", s.c_str());
+}
+
 // Tests (build 110, RECOMP_TEST_CREATE_ROOM in netplay.c): the settings CREATE A ROOM starts on (create_page_settings: the
 // remembered CUSTOM checklist when online.room_venues_on), for `mode` and `max`, listed or by code only.
 extern "C" void online_test_room_settings(NetRoomSettings *out, int mode, int max, int is_public)
@@ -9592,6 +9643,7 @@ extern "C" void faction_test_search(int) {}
 extern "C" void faction_test_tick(void) {}
 extern "C" int faction_test_seated(void) { return 0; }
 extern "C" int faction_test_crew_random(void) { return -1; }
+extern "C" int online_test_state_json(char *out, int size) { return snprintf(out, (size_t)size, "{}"); }
 extern "C" void online_test_room_settings(NetRoomSettings *out, int mode, int max, int is_public)
 {
     char text[NETROOM_VENUES_SAVED_TEXT];

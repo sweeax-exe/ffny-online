@@ -23,14 +23,14 @@ static inline int ewr_top(int n, int team) { return team ? n / 2 : (n + 1) / 2; 
 static inline int ewr_row(int seat, int n, int team) { return seat >= ewr_top(n, team); }
 static inline int ewr_cols(int row, int n, int team) { return row ? n - ewr_top(n, team) : ewr_top(n, team); }
 
-/* A row's height and its cards' top. Room: 87 (under the server line) to 370 (over the message). Versus: the venue stands
+/* A row's height and its cards' top. Room: 90 (under the server line) to 370 (over the message). Versus: the venue stands
  * between the rows, 60 (under the mode's name) to 414 (over the loading line). */
-static inline float ewr_card_h(int page, int team) { return page == EWR_VERSUS ? 134.0f : team ? 121.0f : 130.0f; }
+static inline float ewr_card_h(int page, int team) { return page == EWR_VERSUS ? 134.0f : team ? 119.0f : 129.0f; }
 static inline float ewr_row_y(int page, int row, int team)
 {
     if (page == EWR_VERSUS) return row ? 279.0f : 62.0f;
-    if (team) return row ? 247.0f : 105.0f;
-    return row ? 226.0f : 88.0f;
+    if (team) return row ? 248.0f : 108.0f;
+    return row ? 228.0f : 92.0f;
 }
 
 static inline EwBox ewr_card(int page, int seat, int n, int team)

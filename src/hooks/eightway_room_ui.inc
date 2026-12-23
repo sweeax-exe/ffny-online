@@ -163,11 +163,23 @@ int eight_open_seats(const NetRoom &r)
     return n;
 }
 
+// A quick room with free seats and two ready players waits a while for more (relay eightway.go, eightHold): seconds left.
+int eight_count(const NetRoom &r)
+{
+    if (r.phase != 0 || r.ms_left <= 0) return 0;
+    const long long left = r.ms_left - (long long)(GetTickCount64() - r.received);
+    return left > 0 ? (int)((left + 999) / 1000) : 0;
+}
+
 // The line under the cards, before READY.
 std::string eight_line(const NetRoom &r, bool ready)
 {
     const int open = eight_open_seats(r);
     char b[128];
+    if (int s = eight_count(r)) {
+        snprintf(b, sizeof(b), ready ? "Starting in %d s. More players can still come in." : "Ready up: starting in %d s. More players can still come in.", s);
+        return b;
+    }
     if (!r.settings.fill && open) {
         snprintf(b, sizeof(b), "Waiting for %d more player%s: the fight starts with every seat taken.", open, open == 1 ? "" : "s");
         return b;

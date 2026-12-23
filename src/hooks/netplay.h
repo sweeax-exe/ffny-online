@@ -77,6 +77,10 @@ enum NetplayState {
  * START carries match type 3 (Free for All) or 1 (Team); its last trailer names the seats. */
 #define NETPLAY_MODE_8FFA        0x45
 #define NETPLAY_MODE_8TEAM       0x46
+/* What players read for them, everywhere in the game (screens, Discord presence); the website and the docs have their
+ * own text. Two or three words, or it no longer fits the hub's tile. */
+#define NETPLAY_8WAY_NAME        "8-Way"
+#define NETPLAY_8WAY_TEAM_NAME   "8-Way Teams"
 #define NETPLAY_IS_8WAY(mode)    ((mode) == NETPLAY_MODE_8FFA || (mode) == NETPLAY_MODE_8TEAM)
 #define NETPLAY_8WAY_MIN         5      /* fighters of a Free for All: 5..8; of a team fight: 6 or 8 */
 #define NETPLAY_8WAY_MAX         8

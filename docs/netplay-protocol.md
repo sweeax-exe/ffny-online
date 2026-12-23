@@ -799,7 +799,8 @@ other game is refused (`CREATE`, `QUICK`, `SETTINGS`, `JOIN`, `SPECTATE`), `ROOM
 
 - `SEAT` (0x4A, client -> server: `token` 8, `seat` u8) takes an open seat before the vote; the answer is `ROOM`.
 - `QUICK` with mode 0x45 or 0x46 and `max` 8 joins such a public room or opens one with eight seats that fills up with
-  computer fighters. `Settings.max` is the relay's own: the seats that are not the computer's.
+  computer fighters. With two ready players and free seats such a room waits 25 s for more (10 s before a later fight):
+  `ROOM.msLeft` counts down in phase 0. It starts at once when full; rooms made by `CREATE` do not wait. `Settings.max` is the relay's own: the seats that are not the computer's.
 - Rules are always STANDARD without created fighters. `START.mode` is the game's own type, 3 or 1.
 - Rollback class `8way` of the mode mask (bit 6). It has to be named in the relay's list: `all` and an
   empty list leave it out.

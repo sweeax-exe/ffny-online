@@ -12,7 +12,7 @@ import pytest
 ROOT = Path(__file__).resolve().parents[2]
 ROOMS = [(n, 0) for n in (5, 6, 7, 8)] + [(6, 1), (8, 1)]
 # what stands above and below the cards, in the menus' 640x480 space (draw_room and versus_page, online_screen.cpp)
-HEADER_FOOT = {(0, 0): 87, (0, 1): 86, (1, 0): 60, (1, 1): 60}      # (page, team)
+HEADER_FOOT = {(0, 0): 89, (0, 1): 89, (1, 0): 60, (1, 1): 60}      # (page, team)
 MESSAGE_TOP = {(0, 0): 372, (0, 1): 372, (1, 0): 420, (1, 1): 420}
 
 DRIVER = r'''

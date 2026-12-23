@@ -68,7 +68,7 @@ the host removes the player under the cursor with LB. Open seats go to CPU fight
 room is ready (two players are enough), or the room waits for players, as its host chose; the host can also
 give seats to CPU fighters for good. The game's own fighters only (the banned tier is the host's choice),
 never ranked. CREATE A ROOM's X plays the same fight offline against CPU fighters. Quick Match opens or
-joins a room for eight and shows how many players wait in one. Wire format: `docs/netplay-protocol.md`. The
+joins a room for eight and shows how many players wait in one; with two ready it counts down 25 s for more to come in. Wire format: `docs/netplay-protocol.md`. The
 fight's first-time help cards (BLAZIN', weapon, KO) are skipped in online matches: they depend on
 each player's save and would pause only one of the games.
 

@@ -14,6 +14,9 @@ extern "C" {
 /* From the FuncCall hook (via automatch_on_funccall): screens, Online.Focus(n), Online.Open(). */
 void online_menu_on_funccall(const char *text);
 
+/* Tests: the online screens' page, cursors and room as JSON (the control channel's "state", test_control.c). */
+int online_test_state_json(char *out, int size);
+
 #ifdef __cplusplus
 }
 
