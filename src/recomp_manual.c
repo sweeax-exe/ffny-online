@@ -137,12 +137,31 @@ void sub_000B54E0(void)
  * picture changes, so online matches stay in step (the render already runs a different number of times on
  * each PC). */
 #include "hooks/recording_mode.h"
+#include "hooks/eightway_hud.h"
 extern void sub_000B5AD0_gen(void);
 void sub_000B5AD0(void)
 {
     if (recording_mode_on()) { g_esp += 4; return; }
+    if (eightway_hud_draw(g_ecx)) { g_esp += 4; return; }
     sub_000B5AD0_gen();
 }
+/* 8-way: the fight HUD with more than 4 fighters, 8 of the game's own panels, smaller (src/hooks/eightway_hud.c).
+ * With 2 to 4 fighters all of these are the game's own code. */
+extern void sub_000B5710_gen(void);     /* the HUD's update (thiscall (hud)) */
+void sub_000B5710(void)
+{
+    if (eightway_hud_update(g_ecx)) { g_esp += 4; return; }
+    sub_000B5710_gen();
+}
+void sub_000B54A0_enter(void) { eightway_hud_reset(); }                     /* a new round */
+void sub_000B5C20_enter(void) { eightway_hud_reset(); }                     /* the HUD ends */
+void sub_000B38D0_enter(void) { eightway_hud_corner_word(); }               /* "KO" beside a panel */
+void sub_0002E2F0_enter(void) { eightway_hud_vertex(); }                    /* a corner of a quad */
+extern void sub_000B08C0_gen(void);
+void sub_000B08C0(void) { eightway_hud_text(sub_000B08C0_gen); }            /* a HUD text */
+void sub_000B4CF0_enter(void) { eightway_hud_event(EWH_BLAZIN_ON); }
+void sub_000B4D40_enter(void) { eightway_hud_event(EWH_BLAZIN_OFF); }
+void sub_000B4DF0_enter(void) { eightway_hud_event(EWH_MOMENTUM); }
 /* Build 113, damage faces of HD fighter textures (community skins and new fighters). As health drops the game
  * draws a bruised head (the shape brNN of the fighter's .xsh) into its main texture: sub_000A4740 reads the
  * shape's 0x7C hotspot (sub_001DF775) and calls this function (cdecl: target, shape, x, y), which draws the shape
@@ -217,7 +236,7 @@ static void ws_hud_heartbeat(void)
     for (i = 0; i < 4; i++)
         if (MEM32(0x340D70 + i * 0xC8) != 0 && (MEM8(0x340D70 + i * 0xC8 + 0xC0) & 8) == 0)
             fighters++;
-    nv2a_ws_hud_heartbeat(fighters >= 3);
+    nv2a_ws_hud_heartbeat(fighters >= 3 || eightway_hud_active());
 }
 /* Match telemetry (src/hooks/test_telemetry.c): the fight's simulation step,
  * match set-up, the result recorder and the random number generator's seeding.
@@ -1626,6 +1645,7 @@ void sub_00079FA0(void)
 }
 void sub_001A6A80_enter(void)
 {
+    eightway_hud_result(MEM32(g_esp + 8), MEM32(g_esp + 12));
     if (defjam_test_observations_enabled())
         defjam_test_result(MEM32(g_esp + 4), MEM32(g_esp + 8), MEM32(g_esp + 12));
 }
@@ -3203,21 +3223,19 @@ void sub_000AFFCE(void) { sub_000AFFCE_8w(); }
 extern void sub_000B03D0_gen(void);
 extern void sub_000B03D0_8w(void);
 void sub_000B03D0(void) { sub_000B03D0_8w(); }
+/* The HUD panels' own functions run as the game has them: they only read the fight snapshot, by the panel's number
+ * (1..4), and the snapshot table's extension (S340D3C, from 0x340D3C) took the end of the 4th fighter's entry
+ * (0x340D70 + 3 * 0xC8, from +0x94: combo, submission) for a 5th one, so P4's combo and meters never showed. */
 extern void sub_000B0A50_gen(void);
-extern void sub_000B0A50_8w(void);
-void sub_000B0A50(void) { sub_000B0A50_8w(); }
+void sub_000B0A50(void) { sub_000B0A50_gen(); }
 extern void sub_000B1540_gen(void);
-extern void sub_000B1540_8w(void);
-void sub_000B1540(void) { sub_000B1540_8w(); }
+void sub_000B1540(void) { sub_000B1540_gen(); }
 extern void sub_000B1C50_gen(void);
-extern void sub_000B1C50_8w(void);
-void sub_000B1C50(void) { sub_000B1C50_8w(); }
+void sub_000B1C50(void) { sub_000B1C50_gen(); }
 extern void sub_000B2190_gen(void);
-extern void sub_000B2190_8w(void);
-void sub_000B2190(void) { sub_000B2190_8w(); }
+void sub_000B2190(void) { sub_000B2190_gen(); }
 extern void sub_000B2960_gen(void);
-extern void sub_000B2960_8w(void);
-void sub_000B2960(void) { sub_000B2960_8w(); }
+void sub_000B2960(void) { sub_000B2960_gen(); }
 extern void sub_000BD860_gen(void);
 extern void sub_000BD860_8w(void);
 void sub_000BD860(void) { sub_000BD860_8w(); }

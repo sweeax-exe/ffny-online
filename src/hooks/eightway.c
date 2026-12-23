@@ -188,33 +188,6 @@ void eightway_ai_links(void)
     }
 }
 
-/* The overlay bars of fighters 5..8 (eightway_hud_ui.inc): the game's HUD has 4 panels. Per fighter the four
- * values the game's own panel shows (sub_000B5710 from the fight snapshot, filled by sub_001A3D50 from the record:
- * +0x828, +0x82C, +0x830 times the HUD scale at 0x2C0D54, and +0x830's part (+0x394 - +0x390) / +0x394), plus
- * health +0x350 / +0x354. Only while a fight runs (phase 1 or 2). */
-int eightway_hud_extra(EwHudFighter *out, int max)
-{
-    uint32_t base = g_ew_actors, k, rec, phase = MEM32(0x3B8F30u);
-    float scale = MEMF(0x2C0D54u), full, part;
-    int n = 0;
-    if (!base || g_ew_slots <= 4u || (phase != 1u && phase != 2u)) return 0;
-    for (k = 4; k < g_ew_slots && n < max; k++) {
-        rec = base + k * EW_STRIDE;
-        if (MEM32(rec + 0x28u) == 0xFFFFFFFFu) continue;
-        out[n].slot = (int)k;
-        out[n].source = (int)g_ew_src[k];
-        out[n].v0 = MEMF(rec + 0x828u) * scale;
-        out[n].v1 = MEMF(rec + 0x82Cu) * scale;
-        out[n].v3 = MEMF(rec + 0x830u) * scale;
-        full = MEMF(rec + 0x394u);
-        part = full > 0.0f ? (full - MEMF(rec + 0x390u)) / full : 1.0f;
-        out[n].v2 = out[n].v3 * part;
-        out[n].health = MEMF(rec + 0x354u) > 0.0f ? MEMF(rec + 0x350u) / MEMF(rec + 0x354u) : 0.0f;
-        n++;
-    }
-    return n;
-}
-
 /* sub_00034110(slot, ...) plays a fighter's sound with that fighter's per-slot sound state (4 entries of 100
  * bytes): slot 4.. read past it and crashed (2026-12-11, a weapon hit by P5 -> event 0xF1000008 -> sub_00035970).
  * Its entry hook (eightway-merge.py ENTER) gives slots 4.. the sound slot of the fighter they copy. */
