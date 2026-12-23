@@ -9118,6 +9118,20 @@ static DWORD WINAPI autostart_thread(LPVOID unused)
                 fprintf(stderr, "[NETPLAY] tests: the room holds %d players; readying\n", r.player_count);
                 told_wait = 0;
             }
+            {   /* RECOMP_TEST_8WAY_SEAT=<seat> (tests): takes that seat of its 8-way room once, before READY */
+                static int seat_asked;
+                const char *seat = getenv("RECOMP_TEST_8WAY_SEAT");
+                if (seat && *seat && r.in_room && NETPLAY_IS_8WAY(r.settings.mode) && !N.match_live && !seat_asked) {
+                    int k, mine = -1;
+                    seat_asked = 1;
+                    netplay_lobby_seat(atoi(seat));
+                    Sleep(500);
+                    netplay_lobby_room(&r);
+                    for (k = 0; k < r.seat_count; k++) if (r.seats[k] == r.you) mine = k;
+                    fprintf(stderr, "[NETPLAY] tests: asked for seat %s, sitting in seat %d\n", seat, mine);
+                    continue;
+                }
+            }
             if (r.in_room && NETPLAY_IS_HILL(r.settings.mode)) {
                 /* King of the Hill (and FFA rotation): ready when called (back from the last fight), after
                  * RECOMP_NETPLAY_READY_DELAY_MS (tests: the "YOU'RE UP" screen shows meanwhile);

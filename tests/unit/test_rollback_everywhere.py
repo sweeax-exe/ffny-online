@@ -43,7 +43,10 @@ def test_mode_bits_match_the_relay():
     for c, go in (('NETPLAY_RB_1V1', 'RbMode1v1'), ('NETPLAY_RB_TEAM', 'RbModeTeam'), ('NETPLAY_RB_FFA', 'RbModeFFA'),
                   ('NETPLAY_RB_KOTH', 'RbModeKoth'), ('NETPLAY_RB_CREW', 'RbModeCrew'), ('NETPLAY_RB_RANKED', 'RbModeRanked')):
         assert c_define(NETPLAY_H, c) == go_shift(go), c
-    assert c_define(NETPLAY_H, 'NETPLAY_RB_ALL') == 63
+    assert c_define(NETPLAY_H, 'NETPLAY_RB_8WAY') == 64
+    if 'RbMode8Way' in GO:      # a relay from before the 8-way rooms has the six above
+        assert go_shift('RbMode8Way') == 64
+    assert c_define(NETPLAY_H, 'NETPLAY_RB_ALL') == 127
     # the switch file's names, in bit order
     assert '"1v1", "team", "ffa", "koth", "crew", "ranked"' in GO
 
