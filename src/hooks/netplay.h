@@ -31,7 +31,8 @@ enum NetplayState {
     NETPLAY_LOBBY           /* online hub: in the lobby or a room, between matches */
 };
 
-#define NETPLAY_MAX_PLAYERS 4      /* fighters in one match */
+#define NETPLAY_MAX_PLAYERS 8      /* fighters in one match (8-way rooms, NETPLAY_IS_8WAY) */
+#define NETPLAY_FOUR_PLAYERS 4     /* ... and in one of every other mode */
 #define NETPLAY_ROOM_SLOTS 10      /* members of one room: King of the Hill rooms hold up to ten */
 #define NETPLAY_MAX_SPECTATORS 16  /* spectators a room names (docs/research/spectator-mode.md) */
 #define NETPLAY_SLOT_SPECTATOR 0xFD     /* NetRoom.you of a spectator */
@@ -68,6 +69,19 @@ enum NetplayState {
 #define NETPLAY_PLAYERLIST_RTS   2u     /* this player has Run the Streets: its rooms may be named */
 /* A room with a line (HILL): King of the Hill or FFA rotation. */
 #define NETPLAY_IS_HILL(mode)    (NETPLAY_IS_KOTH(mode) || NETPLAY_IS_FFAROT(mode))
+/* 8-way (server relay/eightway.go): a room for one fight of 5 to 8 fighters, a Free for All, or two sides of three or
+ * four. NetRoomSettings.fighters says how many fight, .cpu_seats which seats the computer always plays, .fill whether
+ * the host may start with open seats (the computer plays those) or only once every seat has its player. Seats 0..: in
+ * a team fight the first half is side A, the rest side B; netplay_lobby_seat changes one's seat. Only relays that answer
+ * for it (netplay_8way) list, create or join such rooms. Stock fighters only: no created and no community fighters.
+ * START carries match type 3 (Free for All) or 1 (Team); its last trailer names the seats. */
+#define NETPLAY_MODE_8FFA        0x45
+#define NETPLAY_MODE_8TEAM       0x46
+#define NETPLAY_IS_8WAY(mode)    ((mode) == NETPLAY_MODE_8FFA || (mode) == NETPLAY_MODE_8TEAM)
+#define NETPLAY_8WAY_MIN         5      /* fighters of a Free for All: 5..8; of a team fight: 6 or 8 */
+#define NETPLAY_8WAY_MAX         8
+#define NETPLAY_SEAT_OPEN        (-1)   /* NetRoom.seats: nobody sits there yet */
+#define NETPLAY_SEAT_CPU         (-2)   /* the computer's, by the room's settings */
 
 /* ---- the online hub: rooms, quick match, venue voting (docs/netplay-protocol.md) ---- */
 
@@ -82,6 +96,10 @@ typedef struct NetRoomSettings {
     int cpu_level;          /* build 67: the CPU fighters' level, NETPLAY_CPU_* (relays with NETPLAY_CAP_CPULEVEL) */
     int fighter_rules;      /* build 68: FIGHTER RULES, NETPLAY_RULES_* bits (relays with NETPLAY_CAP_ROOMRULES) */
     int max_ping;           /* build 68: MAX PING in ms, 0 off: the relay refuses joins over it */
+    int fighters;           /* 8-way rooms only: the fighters of the fight, 5..8 (teams 6 or 8); max is then the relay's
+                             * (fighters less the CPU seats) and .max is not sent */
+    int fill;               /* 8-way: 1 the fight may start with open seats, the computer plays them */
+    int cpu_seats;          /* 8-way: bit k: seat k is always the computer's */
 } NetRoomSettings;
 
 /* Room rules (build 68): which fighters a room's players may pick, and the highest ping a joining player
@@ -193,6 +211,8 @@ typedef struct NetRoom {
     unsigned version;               /* changes whenever anything here does */
     int blocked_count;              /* build 68: the fighters this room's rules leave out (NETPLAY_CREATED_FIGHTER */
     unsigned char blocked[NETPLAY_MAX_BLOCKED];     /* for created fighters), as the relay names them */
+    int seat_count;                 /* 8-way rooms: the fight's seats (settings.fighters), 0 in every other room */
+    signed char seats[NETPLAY_8WAY_MAX];    /* the room slot (NetRoomPlayer.slot) in each, or NETPLAY_SEAT_* */
 } NetRoom;
 
 /* What the relay supports (its answer to CAPS): -1 not known yet (or no answer: an older relay,
@@ -369,6 +389,9 @@ void netplay_set_original(int mode, int on);
 /* Build 115, STANDARD and COMMUNITY (fighter_modes.h, server relay/fighter_modes.go): the player's one choice for every
  * Quick Match type, King of the Hill and FFA rotation too ([online] fighter_mode, default STANDARD). A search meets
  * players of the same mode only. RECOMP_TEST_QUICK_MODE=standard|community (tests) beats the setting. */
+/* 8-way rooms (NETPLAY_MODE_8FFA, NETPLAY_MODE_8TEAM): the relay takes them. Offer nothing of the mode while 0. */
+int netplay_8way(void);
+void netplay_lobby_seat(int seat);      /* take an open seat of my 8-way room (NetRoom.seats); READY goes off with it */
 int netplay_modes(void);                /* the relay takes COMMUNITY rooms and searches (CAPS extension bit 3) */
 int netplay_community_ready(void);      /* ... and this PC has community content to play there */
 int netplay_fighter_mode(void);         /* the choice: FMODE_STANDARD or FMODE_COMMUNITY */
@@ -596,6 +619,7 @@ int netplay_relay_rts(void);    /* the relay answered CAPS with NETPLAY_CAP_RTS 
 /* build 95: and with NETPLAY_CAP_RTS_POINTS (1 << 30): its rooms keep the Points round mode in the rounds byte */
 #define NETPLAY_CAP_RTS_POINTS 1073741824u
 int netplay_relay_rts_points(void);
+int netplay_8way_fight(void);   /* this PC's room match is an 8-way fight (5..8 fighters) */
 int netplay_local_slot(void);   /* tests: this PC's fighter slot in a lockstep fight, -1 otherwise */
 int netplay_fighter_of_room_slot(int slot);  /* the running match's fighter of room slot `slot`, -1 none */
 int netplay_countdown_active(void);  /* this fight has the start countdown (online always; offline per [gameplay] offline_countdown) */
@@ -649,12 +673,13 @@ int netplay_toast(char *text, int size);
  * slowest loader), at least VS_MIN_MS, then a short fade. It only reads: nothing here touches the
  * match, its inputs or its timing. Never offline, in Story or for a King of the Hill watcher. */
 typedef struct NetVersus {
-    int count;                  /* fighters, 2..4 */
-    int fighter[4];             /* fighter.xml IDs */
-    char name[4][25];           /* each player's room name; "" for a CPU */
-    int cpu[4];                 /* 1: a CPU takes the place */
-    int ping[4];                /* each player's ping to the server, as it reported it; -1 unknown */
-    int you;                    /* this PC's position */
+    int count;                  /* fighters, 2..4; 5..8 in an 8-way fight. Every array here is by fighter slot */
+    int fighter[NETPLAY_MAX_PLAYERS];       /* fighter.xml IDs */
+    char name[NETPLAY_MAX_PLAYERS][25];     /* each player's room name; "" for a CPU */
+    int cpu[NETPLAY_MAX_PLAYERS];           /* 1: a CPU takes the place */
+    int ping[NETPLAY_MAX_PLAYERS];          /* each player's ping to the server, as it reported it; -1 unknown */
+    int side[NETPLAY_MAX_PLAYERS];          /* a team fight's side, 0 or 1; -1 in every other fight */
+    int you;                    /* this PC's fighter slot, -1 for a spectator */
     int type, venue;            /* front-end match type, venue feID */
     int room_mode;              /* the room's mode: NETPLAY_MODE_KOTH* for King of the Hill */
     int king, streak;           /* King of the Hill: the king's position (-1 none), wins in a row */
@@ -662,8 +687,8 @@ typedef struct NetVersus {
     int ms;                     /* since the START */
     int loaded;                 /* this PC's fight is set up; the others may still be loading */
     float alpha;                /* 1, falling to 0 over the fade */
-    char cp_name[4][17];        /* a created fighter (fighter 99): its name (up to 16, CP_NAME_MAX); "" otherwise */
-    char cp_style[4][64];       /* and its fighting styles ("KICKBOXING / STREETFIGHTING") */
+    char cp_name[NETPLAY_MAX_PLAYERS][17];        /* a created fighter (fighter 99): its name (up to 16, CP_NAME_MAX); "" otherwise */
+    char cp_style[NETPLAY_MAX_PLAYERS][64];       /* and its fighting styles ("KICKBOXING / STREETFIGHTING") */
     char room_key[40];          /* build 98: the room the streaks count in (hud_stats.h): its code and name */
     /* build 109: the pair's ping (the path the delay reads: half of each of the two highest relay round trips, ms;
      * -1 not every player's yet) and how the fight plays: 1 rollback, 0 delay-based (lockstep), -1 not known yet;

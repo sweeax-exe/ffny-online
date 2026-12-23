@@ -19,6 +19,7 @@
 #include "eightway.h"
 #include "fighter_skins.h"
 #include "guest_call.h"
+#include "netplay.h"
 
 extern void sub_000C9110_gen(void);     /* the AI load: thiscall (list of 4 files) */
 extern void sub_000294D0(void);         /* frees a loaded file: cdecl (pointer) */
@@ -52,6 +53,7 @@ void fighter_skins_start_game_done(uint32_t gd);
 static EwFighter s_extra[4] = { { -1, 0, 0, -1, -1 }, { -1, 0, 0, -1, -1 }, { -1, 0, 0, -1, -1 }, { -1, 0, 0, -1, -1 } };
 static int s_count;                     /* the fighters asked for; 0: RECOMP_8WAY_FIGHTERS as read with the block */
 static int s_set, s_env_read;
+static int s_online;                    /* the count was set for an online match: it ends with that session */
 static int s_fe_first[4] = { -1, -1, -1, -1 };  /* the ids of slots 0..3 at the last Game.StartGame */
 static int s_moves_loaded, s_ai_loaded;
 uint8_t g_ew_own[8];
@@ -62,6 +64,7 @@ void eightway_set_match(int count, const EwFighter extra[4])
     int i;
     s_count = count < 4 ? 4 : count > EW_MAX_SLOTS ? EW_MAX_SLOTS : count;
     s_set = 1;
+    s_online = netplay_active();
     for (i = 0; i < 4; i++) {
         if (extra) s_extra[i] = extra[i];
         else s_extra[i].fighter = -1, s_extra[i].skin = 0, s_extra[i].human = 0, s_extra[i].level = s_extra[i].side = -1;
@@ -139,6 +142,7 @@ void eightway_start_game(void (*real)(void), uint32_t gd)
     if (gd < 0x10000u) return;
     for (k = 0; k < 4; k++) s_fe_first[k] = MEM8(gd + GD_FIGHTER + 5u * k);
     env_read();
+    if (s_online && !netplay_active()) eightway_set_match(4, NULL);     /* a match from the menus after an online one */
     if (s_set) g_ew_slots = (uint32_t)s_count;
     if (g_ew_slots <= 4u || !real || MEM32(gd + GD_MODE) != 1u) return;
     for (k = 4; k < g_ew_slots; k++) {

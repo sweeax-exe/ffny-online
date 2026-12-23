@@ -28,6 +28,7 @@ static int g_test_copy;                             /* a test run: Discord is le
 static long long g_launcher_start;
 
 /* The presence thread's own state (only it reads and writes these). */
+#define DRPC_SHOWN 4        /* the players a presence names */
 static char g_last_details[DRPC_TEXT_MAX + 1];
 static long long g_details_start;
 static int g_match_ms = -1, g_match_live;
@@ -74,6 +75,8 @@ static const char *mode_name(int type, int room_mode)
     const OnlineMode *m;
     if (NETPLAY_IS_KOTH(room_mode)) return "King of the Hill";
     if (NETPLAY_IS_FFAROT(room_mode)) return "FFA Rotation";
+    if (room_mode == NETPLAY_MODE_8FFA) return "8-Way";
+    if (room_mode == NETPLAY_MODE_8TEAM) return "8-Way Teams";
     if (type == ONLINE_MODE_TEAM) return "Team 2v2";
     m = online_mode(type);
     return m ? m->name : "Online";
@@ -100,6 +103,15 @@ static void read_game(DrpcGameState *g)
         }
         if (netplay_match_info(&m)) {
             int i;
+            if (m.count > DRPC_SHOWN) {     /* 8-way: the first four, this PC's player among them */
+                if (m.you >= DRPC_SHOWN) {
+                    int at = m.side[m.you] < 0 ? 3 : m.side[m.you] ? 2 : 0;
+                    m.fighter[at] = m.fighter[m.you]; m.cpu[at] = m.cpu[m.you];
+                    memcpy(m.name[at], m.name[m.you], sizeof(m.name[at]));
+                    m.you = at;
+                }
+                m.count = DRPC_SHOWN;
+            }
             g->where = DRPC_IN_MATCH;
             g->koth = NETPLAY_IS_KOTH(m.room_mode);
             if (g->koth) g->koth_king = m.king >= 0 && m.king == m.you;

@@ -119,7 +119,7 @@ def cmd_scenario(a):
                              fighter_rules=a.fighter_rules, max_ping=a.max_ping, room_menu=a.room_menu,
                              results_leave=a.results_leave, hill_pick=a.hill_pick, hill_idle=a.hill_idle,
                              password=a.password, drop_downlink=a.drop_downlink, cut=a.cut, cut_expect=a.cut_expect,
-                             room_venues=a.room_venues,
+                             room_venues=a.room_venues, eight=a.eight,
                              banned_tier=[int(x) for x in a.banned_tier.split(",") if x.strip()] if a.banned_tier is not None else None,
                              **common)
     elif a.kind == "offline":
@@ -366,6 +366,8 @@ def main(argv=None):
     sc.add_argument("--venues", help="online: the venue feIDs every vote offers in turn (relay -test-venues), e.g. 26")
     sc.add_argument("--room-venues", help="online (build 110): copy 0 opens a private room on this CUSTOM venue list, e.g. 4,14,21, "
                     "the others join it by code; every vote and match must stay on the list")
+    sc.add_argument("--eight", help="online --mode 8ffa/8team: copy 0 opens a private 8-way room FIGHTERS,FILL,CPU MASK (e.g. "
+                    "6,1,0x20) and the others join it by code; without it a quick room of eight")
     sc.add_argument("--rematch", action="store_true", help="online: matches after the first are Rematch from the results menu")
     sc.add_argument("--ranked", help="online: a ranked set (classic, open, classic,open or draft) against a local account service "
                                      "with test accounts (accounts -ranked -test-accounts)")

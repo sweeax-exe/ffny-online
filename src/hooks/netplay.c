@@ -285,6 +285,9 @@ void netplay_on_pad_read(uint32_t a) { start_countdown_hold(a, start_countdown_o
 void netplay_on_stick_angle(uint32_t a) { (void)a; }
 int netplay_countdown_active(void) { return start_countdown_active(0); }
 int netplay_local_slot(void) { return -1; }
+int netplay_8way_fight(void) { return 0; }
+int netplay_8way(void) { return 0; }
+void netplay_lobby_seat(int s) { (void)s; }
 int netplay_rts_match(void) { return 0; }
 int netplay_rts_rules(void) { return 0; }
 int netplay_rts_room(void) { return 0; }
@@ -385,6 +388,7 @@ void netplay_crowd_update(void) { sub_00081170(); }
                                  *    str8 round, str8 why */
 #define T_TPICK       0x39      /* -> token 8, u8 venue */
 #define T_TOWER       0x3F      /* <- Team Tower Online: the climb (towers_online.c reads it), after every ROOM of a tower room */
+#define T_SEAT        0x4A      /* -> token 8, u8 seat: 8-way rooms, my seat (relay eightway.go) */
 #define T_TCHOICE     0x40      /* -> token 8, u8 choice (0 hello, 1 resume, 2 new climb), u8 the Towers rules version */
 #define TOWER_TRAILER 0x54      /* START: after the numbers trailer, the floor (u8 rules, tower, u16 floor, floors, cpu 1, cpu 2) */
 #define TOWER_RESULT  0xF7      /* RESULT: after the winner, u32 steps, u8 the team's health %, the CPUs' */
@@ -549,6 +553,7 @@ uint32_t netplay_client_caps(void)
 #define EXT_IT_ENFORCE 4u       /* illegal tech, stage 2 (build 113), both ways: this game reads START's IT_TRAILER and
                                  * sends a voided game's RESULT as WINNER_VOID with IT_RESULT */
 #define EXT_MODES     8u        /* build 115: COMMUNITY rooms and searches, both ways (relay fighter_modes.go) */
+#define EXT_8WAY      16u       /* 8-way rooms (5 to 8 fighters), both ways (relay eightway.go) */
 #define CAPS_EXT_TRIES 2
 #define WINNER_DRAW   0xFFu
 #define SET_MENU_MS   4000u     /* a ranked set's game: the results' Rematch menu goes back to the room by itself */
@@ -578,7 +583,9 @@ uint32_t netplay_client_caps(void)
 #define LOCKSTEP_VERSION 5     /* 3: builds 19-20, rollback on; 4: build 21, rollback off again, reclaim on;
                                * 5: deterministic math (src/detmath): the same fight bits on every platform */
 
-#define MAXP          NETPLAY_MAX_PLAYERS   /* fighters in a match: positions 0..3 */
+#define MAXP          NETPLAY_MAX_PLAYERS   /* fighters in a match: positions 0..7 */
+#define REMOTE_HASHES (16 * 3)              /* the other players' checksums not compared yet */
+#define MAXP4         NETPLAY_FOUR_PLAYERS  /* ... in every mode but 8-way */
 #define ROOMSLOTS     NETPLAY_ROOM_SLOTS    /* members of a room: relay slots 0..9 */
 #define PAD_TABLE     0x003B8F48u
 #define ACTORS        eightway_actors()
@@ -748,6 +755,13 @@ static struct {
     uint32_t tower_res_steps;       /* ... the step the floor was decided at */
     uint8_t tower_res_health[2];    /* ... the team's and the CPUs' health % (255 unknown) */
     char tower_hello[8];            /* the tower room this PC said hello in (TCHOICE 0) */
+    /* 8-way (NETPLAY_IS_8WAY): the players' positions are the START's order as in every mode; which fighter each plays is
+     * the START's seats (eight_layout). Everywhere else position and fighter slot are the same number. */
+    int eight;                      /* this START's fight has 5..8 fighters */
+    int slot_of[MAXP];              /* a position's fighter slot */
+    int pos_in[MAXP];               /* a fighter slot's position, -1 the computer */
+    int side_of[MAXP];              /* a fighter slot's side in a team fight, else -1 */
+    uint8_t port_poll[ENTRY];       /* a player of slots 4..7: this update's poll, from the port its pad is on */
     int rot_out[MAXP];              /* FFA rotation: when each position was put out (1, 2, ...), 0 still in */
     int rot_outs;
     uint8_t koth_order[MAXP];       /* FFA rotation: the RESULT's finishing order (room slots, best first) */
@@ -811,7 +825,7 @@ static struct {
     HANDLE arrived;
     /* this PC's checksums and the others', the last 16 each (netplay_check.h; builds before 23 send
      * no parts, builds before 34 no fields) */
-    NetCheck local_hash[16], remote_hash[16];
+    NetCheck local_hash[16], remote_hash[REMOTE_HASHES];
     int desync;
     uint32_t desync_step;
     struct { uint32_t which, count; } seeds[32];
@@ -1039,6 +1053,37 @@ static struct {
     ULONGLONG left_at;
 } N;
 
+/* The fighter slot a position plays, and the position in a fighter slot (8-way: -1 for the computer). */
+static int fslot(int pos) { return N.eight && pos >= 0 && pos < MAXP ? N.slot_of[pos] : pos; }
+static int fpos(int slot) { return !N.eight ? slot : slot >= 0 && slot < MAXP ? N.pos_in[slot] : -1; }
+static int cpu_slot(int slot) { return N.eight ? fpos(slot) < 0 : slot >= N.players; }
+/* A mask of positions as one of fighter slots. */
+static uint32_t fslots(uint32_t positions)
+{
+    uint32_t m = 0;
+    int i;
+    if (!N.eight) return positions;
+    for (i = 0; i < N.players && i < MAXP; i++) if (positions >> i & 1) m |= 1u << N.slot_of[i];
+    return m;
+}
+/* The pad row fighter slot reads: the game's four, or the 8-way block's. */
+static uint32_t pad_row(uint32_t slot) { return slot < 4u ? PAD_TABLE + slot * 0x20u : eightway_pad_row(slot); }
+/* The controller port this PC's pads are on: its fighter's, or for fighter slots 4..7 (no port of their own) the first
+ * of its side, which always is another player's too: each side's players have its lowest slots. */
+static int local_port(void)
+{
+    int slot = fslot(N.pos);
+    return slot < 4 ? slot : N.side_of[slot] == 1 ? 2 : 0;
+}
+/* The port whose presses skip the intros: the first player's that is not this PC's. */
+static int intro_port(void)
+{
+    int p, mine = N.pos < 0 ? -1 : local_port();
+    if (!N.eight) return N.pos == 0 ? 1 : 0;
+    for (p = 0; p < 4; p++) if (p != mine && fpos(p) >= 0) return p;
+    return mine == 0 ? 1 : 0;
+}
+
 /* This PC is in its room as a spectator (the relay's ROOM says `you` 0xFD). */
 #define SPECTATOR_HERE() (N.roomv.in_room && N.roomv.you == SLOT_SPECTATOR)
 /* Build 70: a hill room's waiting player watching a fight live, the game in it or on its way there or back. */
@@ -1166,7 +1211,8 @@ int netplay_delay_info(NetDelayInfo *o)
     LeaveCriticalSection(&g_cs);
     return ok;
 }
-int netplay_local_slot(void) { return N.lockstep && !N.watching ? N.pos : -1; }
+int netplay_local_slot(void) { return N.lockstep && !N.watching ? fslot(N.pos) : -1; }
+int netplay_8way_fight(void) { return N.lobby && N.match_live && N.eight; }
 int netplay_rts_match(void) { return N.rts_match; }
 int netplay_rts_rules(void) { return N.rts_rules; }
 int netplay_rts_room(void) { return N.roomv.in_room && NETPLAY_IS_RTS(N.roomv.settings.mode); }
@@ -1177,7 +1223,7 @@ int netplay_fighter_of_room_slot(int slot)
     int pos;
     if (slot < 0 || slot >= ROOMSLOTS || !N.lobby || !N.match_live) return -1;
     pos = N.pos_of_slot[slot];
-    return pos >= 0 && pos < MAXP && pos < N.players ? pos : -1;
+    return pos >= 0 && pos < MAXP && pos < N.players ? fslot(pos) : -1;
 }
 int netplay_relay_rts(void) { return N.relay_caps > 0 && (N.relay_caps & NETPLAY_CAP_RTS) != 0; }
 /* Stage 2 (illegal_tech.c, at the match's set-up): this online match's START said it is enforced. */
@@ -1673,6 +1719,13 @@ static void room_streak_key(char *out, int size)
 static int path_ping_ms(void);
 static int every_player_rolls_back(void);
 
+/* A fighter slot's side in a team fight, else -1. */
+static int side_of_slot(int slot)
+{
+    if (N.eight) return slot >= 0 && slot < MAXP ? N.side_of[slot] : -1;
+    return N.report_m.type == ONLINE_MODE_TEAM && N.report_m.count == 4 ? slot >= 2 : -1;
+}
+
 int netplay_versus(NetVersus *out)
 {
     ULONGLONG now, start, end, from;
@@ -1703,15 +1756,16 @@ int netplay_versus(NetVersus *out)
     }
     if (out) {
         memset(out, 0, sizeof(*out));
-        out->count = N.report_m.count < 2 ? 2 : N.report_m.count > 4 ? 4 : N.report_m.count;
+        out->count = N.report_m.count < 2 ? 2 : N.report_m.count > MAXP ? MAXP : N.report_m.count;
         for (i = 0; i < out->count; i++) {
             out->fighter[i] = N.report_m.fighter[i];
-            out->cpu[i] = i >= N.players || N.report_m.pad[i] < 0;
-            out->ping[i] = out->cpu[i] ? -1 : N.peer_rtt[i];
-            if (!out->cpu[i]) snprintf(out->name[i], sizeof(out->name[i]), "%s", N.report_names[i]);
+            out->cpu[i] = cpu_slot(i) || N.report_m.pad[i] < 0;
+            out->ping[i] = out->cpu[i] ? -1 : N.peer_rtt[fpos(i)];
+            out->side[i] = side_of_slot(i);
+            if (!out->cpu[i]) snprintf(out->name[i], sizeof(out->name[i]), "%s", N.report_names[fpos(i)]);
         }
         for (i = 0; i < out->count; i++) {     /* created fighters: the record START named */
-            int slot = N.start_slots[i];
+            int slot = out->cpu[i] ? -1 : N.start_slots[fpos(i)];
             uint8_t ok[CP_REC_LEN];
             if (out->fighter[i] != CP_FIGHTER_ID || out->cpu[i] || slot < 0 || slot >= ROOMSLOTS) continue;
             if (N.cp_start_crc[slot] && N.cp_have[slot] && cp_record_crc(N.cp_rec[slot]) == N.cp_start_crc[slot] &&
@@ -1720,7 +1774,7 @@ int netplay_versus(NetVersus *out)
                 snprintf(out->cp_style[i], sizeof(out->cp_style[i]), "%s", cp_record_style(ok));
             }
         }
-        out->you = N.pos;
+        out->you = fslot(N.pos);
         out->type = N.report_m.type;
         out->venue = N.report_m.venue;
         out->room_mode = N.roomv.settings.mode;
@@ -2458,13 +2512,13 @@ static void intro_pad(int slot, XBOX_INPUT_STATE *state)
     if (test == -2) test = getenv("RECOMP_TEST_INTRO_PRESS") ? atoi(getenv("RECOMP_TEST_INTRO_PRESS")) : -1;
     if (!intro_window()) return;
     if (play) {
-        if (test == N.pos && slot == (N.pos == 0 ? 1 : 0) && g_intro_state == 3u) {
+        if (test == N.pos && slot == intro_port() && g_intro_state == 3u) {
             state->Gamepad.bAnalogButtons[0] = 255;
             state->dwPacketNumber++;
         }
         return;
     }
-    press = (g_intro_state == 1u || g_intro_state == 3u) && slot == (N.pos == 0 ? 1 : 0) && !(g_intro_updates & 1u);
+    press = (g_intro_state == 1u || g_intro_state == 3u) && slot == intro_port() && !(g_intro_updates & 1u);
     memset(&state->Gamepad, 0, sizeof(state->Gamepad));
     state->dwPacketNumber = 0x40000000u + (g_intro_state << 8) + (uint32_t)press;
     if (!press) return;
@@ -2487,7 +2541,7 @@ static DWORD remote_slot_state(int slot, XBOX_INPUT_STATE *state)
         ULONGLONG since = N.spec_results;
         if (slow < 0) slow = getenv("RECOMP_TEST_SPEC_SLOW_MS") ? atoi(getenv("RECOMP_TEST_SPEC_SLOW_MS")) : 0;
         if (since && slow > 0) since = GetTickCount64() - since < (ULONGLONG)slow ? 0 : since + (ULONGLONG)slow;
-        if (slot < 0 || slot >= N.players) return ERROR_DEVICE_NOT_CONNECTED;
+        if (slot < 0 || cpu_slot(slot)) return ERROR_DEVICE_NOT_CONNECTED;
         memset(state, 0, sizeof(*state));
         state->dwPacketNumber = 1;
         if (since && slot == 0 && (!N.spec_menu || N.spec_leave) && !N.hill_watch) {   /* not on the Rematch menu while it waits */
@@ -2499,7 +2553,7 @@ static DWORD remote_slot_state(int slot, XBOX_INPUT_STATE *state)
         if (N.lockstep) intro_pad(slot, state);
         return ERROR_SUCCESS;
     }
-    if (N.state != NETPLAY_CONNECTED || !N.lockstep || slot < 0 || slot >= N.players || slot == N.pos)
+    if (N.state != NETPLAY_CONNECTED || !N.lockstep || slot < 0 || cpu_slot(slot) || slot == local_port())
         return ERROR_DEVICE_NOT_CONNECTED;
     if (N.on_results) {
         /* The summary and the results menu are each player's own. With the other players' live pads
@@ -2511,8 +2565,8 @@ static DWORD remote_slot_state(int slot, XBOX_INPUT_STATE *state)
         return ERROR_SUCCESS;
     }
     EnterCriticalSection(&g_cs);
-    state->dwPacketNumber = N.remote_packet[slot];
-    state->Gamepad = N.remote_pad[slot];
+    state->dwPacketNumber = N.remote_packet[fpos(slot)];
+    state->Gamepad = N.remote_pad[fpos(slot)];
     LeaveCriticalSection(&g_cs);
     intro_pad(slot, state);
     return ERROR_SUCCESS;
@@ -2540,7 +2594,7 @@ static void fight_input(void)
 static void assign_input(int on)
 {
     unsigned mask = 0;
-    int i, local = N.pos;
+    int i, local = N.pos, free_port;
     if (!on) { xbox_HostInputSetNetplay(0, 0, 0, NULL); fight_input(); return; }
     /* a spectator drives no fighter: its own pad goes on the first port no player uses. With four
      * players it sits on the fourth port until the venue has loaded (the menus and the title before it
@@ -2549,9 +2603,11 @@ static void assign_input(int on)
      * first step (the intros) were this PC's own presses instead of that fighter's: the watcher's picture
      * parted from the fighters' (build 71), so fights of four were not watched live and an FFA rotation
      * room's waiting players never saw a fight (Kirito, 2026-11-15). */
-    if (local < 0) local = N.players < 4 ? N.players : N.load_done ? -1 : 3;
-    for (i = 0; i < N.players; i++)
-        if (i != local) mask |= 1u << i;
+    for (free_port = 0; free_port < 4 && !cpu_slot(free_port); free_port++) {}
+    if (local < 0) local = free_port < 4 ? free_port : N.load_done ? -1 : 3;
+    else local = local_port();
+    for (i = 0; i < 4; i++)         /* fighter slots 4..7 (8-way) have no port: their entries go into their rows */
+        if (!cpu_slot(i) && i != local) mask |= 1u << i;
     xbox_HostInputSetNetplayMulti(1, local, mask, remote_slot_state);
     fight_input();
 }
@@ -2567,6 +2623,7 @@ static void reset_remote_pads(void)
 static void become_connected(void)
 {
     if (!N.lobby) {
+        N.eight = 0;
         N.match_count = N.step = 0;
         memset(N.in_tag, 0, sizeof(N.in_tag));
     }
@@ -3209,7 +3266,7 @@ static void check_hashes(void)
 {
     int i, j;
     for (i = 0; i < 16; i++)
-        for (j = 0; j < 16; j++) {
+        for (j = 0; j < REMOTE_HASHES; j++) {
             if (!N.local_hash[i].step || N.local_hash[i].match != N.remote_hash[j].match ||
                 N.local_hash[i].step != N.remote_hash[j].step)
                 continue;
@@ -3796,7 +3853,7 @@ static void on_data(int from, const uint8_t *p, int len)
             LeaveCriticalSection(&g_cs);
         } else if (netcheck_unpack(p, len, &in)) {
             EnterCriticalSection(&g_cs);
-            memmove(&N.remote_hash[1], &N.remote_hash[0], sizeof(N.remote_hash[0]) * 15);
+            memmove(&N.remote_hash[1], &N.remote_hash[0], sizeof(N.remote_hash[0]) * (REMOTE_HASHES - 1));
             N.remote_hash[0] = in;
             check_hashes();
             LeaveCriticalSection(&g_cs);
@@ -3855,10 +3912,19 @@ static const char *cpu_level_name(int level)
     return level == NETPLAY_CPU_EASY ? "Easy" : level == NETPLAY_CPU_NORMAL ? "Normal" : "Hard";
 }
 
-/* The most players a room of `mode` takes: King of the Hill rooms ten, FFA rotation eight, the others four. */
+/* The most players a room of `mode` takes: King of the Hill rooms ten, FFA rotation and 8-way eight, the others four. */
 static int room_max(int mode)
 {
-    return NETPLAY_IS_KOTH(mode) ? ROOMSLOTS : NETPLAY_IS_FFAROT(mode) ? NETPLAY_FFAROT_SLOTS : MAXP;
+    return NETPLAY_IS_KOTH(mode) ? ROOMSLOTS : NETPLAY_IS_FFAROT(mode) ? NETPLAY_FFAROT_SLOTS :
+           NETPLAY_IS_8WAY(mode) ? NETPLAY_8WAY_MAX : MAXP4;
+}
+
+#define EIGHT_TRAILER 0x45      /* 'E': the 8-way trailer of CREATE, SETTINGS, ROOM and START (relay eightway.go) */
+/* The fighters of an 8-way fight as the mode allows them: 5..8, in a team fight 6 or 8. */
+static int eight_fighters(int mode, int n)
+{
+    n = n < NETPLAY_8WAY_MIN ? NETPLAY_8WAY_MAX : n > NETPLAY_8WAY_MAX ? NETPLAY_8WAY_MAX : n;
+    return mode == NETPLAY_MODE_8TEAM && (n & 1) ? n + 1 : n;
 }
 
 static int put_settings(uint8_t *b, const NetRoomSettings *s)
@@ -3887,6 +3953,14 @@ static int put_settings(uint8_t *b, const NetRoomSettings *s)
         b[n++] = (uint8_t)(s->fighter_rules >= 0 && s->fighter_rules <= NETPLAY_RULES_MASK ? s->fighter_rules : 0);
         b[n++] = (uint8_t)mp;
         b[n++] = (uint8_t)(mp >> 8);
+        /* 8-way: how many fight, whether the computer fills open seats, the seats that are always its own. Only for these
+         * modes, which a relay without EXT_8WAY refuses anyway; max above is what the relay makes of them */
+        if (NETPLAY_IS_8WAY(s->mode)) {
+            b[n++] = EIGHT_TRAILER;
+            b[n++] = (uint8_t)eight_fighters(s->mode, s->fighters);
+            b[n++] = s->fill ? 1 : 0;
+            b[n++] = (uint8_t)(s->cpu_seats & ((1 << eight_fighters(s->mode, s->fighters)) - 1));
+        }
     }
     return n;
 }
@@ -4198,7 +4272,7 @@ static void on_room(const uint8_t *b, int len)
     v.ms_left = rd8(&r);
     v.ms_left |= rd8(&r) << 8;
     count = rd8(&r);
-    if (count > ROOMSLOTS || (count > MAXP && !NETPLAY_IS_HILL(v.settings.mode))) return;
+    if (count > ROOMSLOTS || (count > MAXP4 && !NETPLAY_IS_HILL(v.settings.mode) && !NETPLAY_IS_8WAY(v.settings.mode))) return;
     v.player_count = count;
     for (i = 0; i < count; i++) {
         v.players[i].slot = rd8(&r);
@@ -4240,6 +4314,20 @@ static void on_room(const uint8_t *b, int len)
             for (j = 0; j < 4; j++) num |= (uint32_t)rd8(&r) << (8 * j);     /* in order: no reads in one expression */
             if (r.bad || !is_number((int)num) || num > 0x7FFFFFFFu) return;
             for (j = 0; j < count; j++) if (v.players[j].slot == s) v.players[j].fighter = (int)num;
+        }
+        if (r.bad) return;
+    }
+    if (NETPLAY_IS_8WAY(v.settings.mode)) {     /* 8-way: the fight's seats, always the last trailer */
+        int s;
+        if (rd8(&r) != EIGHT_TRAILER) return;
+        v.settings.fighters = rd8(&r);
+        v.settings.fill = rd8(&r) & 1;
+        v.settings.cpu_seats = rd8(&r);
+        if (r.bad || v.settings.fighters < NETPLAY_8WAY_MIN || v.settings.fighters > NETPLAY_8WAY_MAX) return;
+        v.seat_count = v.settings.fighters;
+        for (i = 0; i < v.seat_count; i++) {
+            s = rd8(&r);
+            v.seats[i] = (signed char)(v.settings.cpu_seats >> i & 1 ? NETPLAY_SEAT_CPU : s < ROOMSLOTS ? s : NETPLAY_SEAT_OPEN);
         }
         if (r.bad) return;
     }
@@ -4671,7 +4759,7 @@ static void on_watch(const uint8_t *b, int len)
     rd8(&r);                    /* rules */
     venue = rd8(&r);
     count = rd8(&r);
-    if (count < 2 || count > MAXP || (count != 2 && !NETPLAY_IS_FFAROT(N.roomv.settings.mode))) return;
+    if (count < 2 || count > MAXP4 || (count != 2 && !NETPLAY_IS_FFAROT(N.roomv.settings.mode))) return;
     memset(slots, 0xFF, sizeof(slots));
     memset(fighters, 0xFF, sizeof(fighters));
     for (i = 0; i < count; i++) { slots[i] = rd8(&r); fighters[i] = rd8(&r); }
@@ -4868,6 +4956,49 @@ static DWORD WINAPI delayed_setup(LPVOID arg)
     return 0;
 }
 
+/* 8-way: the START's seats make sense: 5..8 of them, even in a team fight, and each player of the START in one seat. (All
+ * players on one side is a fight against the computer.) */
+static int eight_seats_ok(const int *seats, int n, const int *slots, int count, int team)
+{
+    int i, j, found;
+    if (n < NETPLAY_8WAY_MIN || n > NETPLAY_8WAY_MAX || count > n || (team && (n & 1))) return 0;
+    for (j = 0; j < count; j++) {
+        for (i = found = 0; i < n; i++)
+            if (seats[i] == slots[j]) found++;
+        if (found != 1) return 0;
+    }
+    for (i = found = 0; i < n; i++) found += seats[i] != 0xFF;
+    return found == count;
+}
+
+/* Which fighter each player of the START plays (N.slot_of and its inverse). In every mode but 8-way the position is the
+ * slot. In an 8-way Free for All too: the players have the lowest slots, the computer the rest. In a team fight side A
+ * has fighter slots 0 1 4 5 and side B 2 3 6 7 (of six: 0 1 4 and 2 3 5), which keeps the game's own pairs in its first
+ * four; within a side the players come first, in the order of their seats. So some port 0..3 is always a player's. */
+static void eight_layout(const int *seats, int n, const int *slots, int count, int team)
+{
+    static const int side_slots[2][2][4] = { { { 0, 1, 4, -1 }, { 2, 3, 5, -1 } }, { { 0, 1, 4, 5 }, { 2, 3, 6, 7 } } };
+    int i, j, s, at;
+    N.eight = n > 0;
+    for (i = 0; i < MAXP; i++) {
+        N.slot_of[i] = i;
+        N.pos_in[i] = i < count ? i : -1;
+        N.side_of[i] = -1;
+    }
+    if (!n || !team) return;
+    for (i = 0; i < MAXP; i++) N.pos_in[i] = -1;
+    for (s = 0; s < 2; s++) {
+        for (i = 0; i < n / 2; i++) N.side_of[side_slots[n == 8][s][i]] = s;
+        for (i = s * (n / 2), at = 0; i < (s + 1) * (n / 2); i++)
+            for (j = 0; j < count; j++)
+                if (slots[j] == seats[i]) {
+                    int f = side_slots[n == 8][s][at++];
+                    N.slot_of[j] = f;
+                    N.pos_in[f] = j;
+                }
+    }
+}
+
 static void on_start_as(const uint8_t *b, int len, int watching)
 {
     Reader r = { b, len, 0, 0 };
@@ -4881,6 +5012,7 @@ static void on_start_as(const uint8_t *b, int len, int watching)
     int tower_floor = 0, tower_floors = 0, tower_rules = 0, tower_tower = 0, tower_opp[2] = { 55, 55 };
     int it_flags = 0;
     unsigned lineup = 0;
+    int seats[MAXP], seat_n = 0;       /* 8-way: each seat's room slot, 0xFF the computer */
     memset(skin_of_slot, 0, sizeof(skin_of_slot));
     if (len < 4) return;
     if (late || hill_watch) watching = 1;   /* T_WATCHLATE: watched like a WATCH, from the players' next fight */
@@ -4942,6 +5074,14 @@ static void on_start_as(const uint8_t *b, int len, int watching)
             it_flags = rd8(&r);
             if (r.bad) it_flags = 0;
         }
+        if (trailer == EIGHT_TRAILER) {     /* 8-way: how many fight and who sits where (relay/eightway.go) */
+            seat_n = rd8(&r);
+            for (i = 0; i < seat_n && i < MAXP; i++) seats[i] = rd8(&r);
+            if (r.bad || !eight_seats_ok(seats, seat_n, slots, count, m.type == ONLINE_MODE_TEAM)) {
+                fprintf(stderr, "[NETPLAY] START: 8-way seats this game cannot play (%d fighters, %d players)\n", seat_n, count);
+                return;
+            }
+        }
         if (trailer == TOWER_TRAILER) {    /* Team Tower Online: the floor and its CPUs (relay/tower.go) */
             tower_rules = rd8(&r);
             tower_tower = rd8(&r);
@@ -4955,6 +5095,7 @@ static void on_start_as(const uint8_t *b, int len, int watching)
                 return;
             }
         }
+        if (count > MAXP4 && !seat_n) return;       /* more than four only with their seats */
         /* the four bank rows (124..127) are each PC's per-slot rows for the numbers: never a fighter of their own
          * online (an older client's place there); Doc on every PC that has them, as the relay's own fallback */
         if (fighter_banks_ready())
@@ -5000,15 +5141,17 @@ static void on_start_as(const uint8_t *b, int len, int watching)
         fprintf(stderr, "[BANKS] START: this PC lacks the fighters of positions mask %02X; every PC plays their template "
                 "or Doc\n", lineup);
     for (i = 0; i < ROOMSLOTS; i++) N.pos_of_slot[i] = -1;
+    eight_layout(seats, seat_n, slots, count, m.type == ONLINE_MODE_TEAM);
     for (i = 0; i < count; i++) {
+        int f = fslot(i);
         if (slots[i] < ROOMSLOTS) N.pos_of_slot[slots[i]] = i;
         if (slots[i] == N.slot) pos = i;
         N.start_slots[i] = slots[i];
-        m.fighter[i] = fighters[i];
-        m.pad[i] = i;
+        m.fighter[f] = fighters[i];
+        m.pad[f] = f;
         /* build 85: the look START gives the player; every PC of the match has the same skins (the room's content
          * print), and a skin this PC does not know plays the stock look (fighter_skins_set_slot) */
-        m.skin[i] = slots[i] < ROOMSLOTS ? skin_of_slot[slots[i]] : 0;
+        m.skin[f] = slots[i] < ROOMSLOTS ? skin_of_slot[slots[i]] : 0;
     }
     if (pos < 0 && !watching) return;
     if (watching) pos = -1;         /* spectator mode: no position, every player is remote */
@@ -5020,8 +5163,15 @@ static void on_start_as(const uint8_t *b, int len, int watching)
         for (k = com = 0; k < added_count && com < NEW_FIGHTER_MAX; k++)     /* those whose row is here: part of the print */
             if (netplay_fighter_loadable(added[k].id)) ids[com++] = added[k].id;
         com = fmode_cpu_roster(ids, com, ids, NEW_FIGHTER_MAX);
-        cpu_wanted = !tower_floor && fmode_of_rules(N.roomv.settings.fighter_rules) == FMODE_COMMUNITY;
-        for (i = count; mode && i < mode->fighters && i < MAXP; i++) {
+        cpu_wanted = !tower_floor && !seat_n && fmode_of_rules(N.roomv.settings.fighter_rules) == FMODE_COMMUNITY;
+        for (i = seat_n; i-- > 0;) {        /* 8-way: the seats without a player, by fighter slot */
+            if (!cpu_slot(i)) continue;
+            m.pad[i] = -1;
+            cpu_stock[i] = cpu_com[i] = m.fighter[i] =
+                roster_count ? roster[mix32(seed ^ (0xC0FFEEu + (uint32_t)i)) % (uint32_t)roster_count].id : 55;
+        }
+        if (seat_n) m.count = seat_n;
+        for (i = count; mode && !seat_n && i < mode->fighters && i < MAXP4; i++) {
             uint32_t draw = mix32(seed ^ (0xC0FFEEu + (uint32_t)i));
             m.pad[i] = -1;
             cpu_stock[i] = roster_count ? roster[draw % (uint32_t)roster_count].id : 55;
@@ -5032,7 +5182,7 @@ static void on_start_as(const uint8_t *b, int len, int watching)
             m.fighter[i] = cpu_wanted ? cpu_com[i] : cpu_stock[i];
             m.count = i + 1;
         }
-        if (m.count > count && !tower_floor) cpu_print = fmode_cpu_print(seed, pc_content_print(), ids, com);
+        if (m.count > count && !tower_floor && !seat_n) cpu_print = fmode_cpu_print(seed, pc_content_print(), ids, com);
         if (cpu_print && cpu_wanted)
             fprintf(stderr, "[NETPLAY] START: a COMMUNITY room: its CPU fighters come from %d community fighters (print %08X)\n",
                     com, cpu_print);
@@ -5061,6 +5211,8 @@ static void on_start_as(const uint8_t *b, int len, int watching)
     N.players = count;
     N.fighters = m.count;
     N.start_cpu = m.count > count ? cpu : NETPLAY_CPU_HARD;
+    m.cpu_level = 2 - N.start_cpu;      /* 8-way: slots 4..; the first four's are cpu_level_apply's */
+    for (i = 0; i < MAXP; i++) m.side[i] = N.side_of[i];
     memset(&g_fight_waits, 0, sizeof(g_fight_waits));    /* a new fight's own waits */
     N.pos = pos;
     if (pos >= 0 && pos < MAXP) N.koth_own_fighter = fighters[pos];
@@ -5147,8 +5299,8 @@ static void on_start_as(const uint8_t *b, int len, int watching)
     snprintf(N.report_key, sizeof(N.report_key), "%.6s-%08X", N.roomv.code[0] ? N.roomv.code : N.room, seed);
     {   /* build 98: the versus screen's "LAST 10" for each player, asked in the background (hud_stats.c) */
         const char *list[MAXP];
-        for (i = 0; i < MAXP; i++) list[i] = i < count && !(i >= N.players || m.pad[i] < 0) ? N.report_names[i] : "";
-        hud_stats_recent_request(list, count < MAXP ? count : MAXP);
+        for (i = 0; i < MAXP; i++) list[i] = i < m.count && !cpu_slot(i) && m.pad[i] >= 0 ? N.report_names[fpos(i)] : "";
+        hud_stats_recent_request(list, count < MAXP4 ? count : MAXP4);
     }
     N.report_ring = ring_type;
     N.reported = N.fighting_seen = 0;
@@ -5217,13 +5369,22 @@ static void on_start_as(const uint8_t *b, int len, int watching)
                 N.rot_match ? " (an FFA rotation fight)" : N.koth_match ? " (a King of the Hill fight)" : "");
     if (m.count > count)
         fprintf(stderr, "[NETPLAY] START: %d CPU fighters at level %s\n", m.count - count, cpu_level_name(N.start_cpu));
+    if (N.eight) {
+        char line[200];
+        int at = 0;
+        for (i = 0; i < m.count; i++)
+            at += snprintf(line + at, sizeof(line) - (size_t)at, " %d:%s%d/f%d", i + 1, cpu_slot(i) ? "CPU" : "player ",
+                           cpu_slot(i) ? 0 : fpos(i) + 1, m.fighter[i]);
+        fprintf(stderr, "[NETPLAY] START: 8-way, %d fighters%s:%s\n", m.count,
+                m.type == ONLINE_MODE_TEAM ? m.count == 8 ? " (4 against 4: 1 2 5 6 and 3 4 7 8)" : " (3 against 3: 1 2 5 and 3 4 6)" : "", line);
+    }
     {   /* the fighters START names, by player (tests read them: the room's FIGHTER RULES, build 68) */
         char list[8 * MAXP] = "";
         int at = 0;
         for (i = 0; i < count && at < (int)sizeof(list) - 6; i++) at += snprintf(list + at, sizeof(list) - at, " %d", fighters[i]);
         fprintf(stderr, "[NETPLAY] START: fighters%s\n", list);
-        for (i = 0, at = 0; i < count && at < (int)sizeof(list) - 6; i++) at += snprintf(list + at, sizeof(list) - at, " %d", m.skin[i]);
-        for (i = 0; i < count && !m.skin[i]; i++) {}
+        for (i = 0, at = 0; i < count && at < (int)sizeof(list) - 6; i++) at += snprintf(list + at, sizeof(list) - at, " %d", m.skin[fslot(i)]);
+        for (i = 0; i < count && !m.skin[fslot(i)]; i++) {}
         if (i < count) fprintf(stderr, "[SKINS] START: skins%s\n", list);
     }
     if (late) {
@@ -5491,10 +5652,10 @@ static void on_packet(const uint8_t *b, int len)
             {   /* build 110: the extension word after the rollback ping limit (only to a CAPS that carried one) */
                 int ext = (get32(b + 6) & CAPS_RB_MODES) && (get32(b + 6) & CAPS_RB_PING) && len >= 22 ? (int)get32(b + 18) : 0;
                 if (ext != N.relay_ext)
-                    fprintf(stderr, "[NETPLAY] the relay's extension word: %08X%s%s%s%s\n", (unsigned)ext,
+                    fprintf(stderr, "[NETPLAY] the relay's extension word: %08X%s%s%s%s%s\n", (unsigned)ext,
                             ext & EXT_RESUME ? " (the fight resume)" : "", ext & EXT_TEAM_CPU ? " (Team rooms with CPUs)" : "",
                             ext & EXT_IT_ENFORCE ? " (illegal-tech enforcement)" : "",
-                            ext & EXT_MODES ? " (STANDARD and COMMUNITY)" : "");
+                            ext & EXT_MODES ? " (STANDARD and COMMUNITY)" : "", ext & EXT_8WAY ? " (8-way)" : "");
                 N.relay_ext = ext;
             }
             if (had != N.relay_caps)
@@ -5984,7 +6145,8 @@ static DWORD WINAPI net_thread(LPVOID unused)
                     uint32_t ext = (getenv("RECOMP_TEST_NO_RESUME") ? 0u : EXT_RESUME) |
                                    (getenv("RECOMP_TEST_NO_TEAM_CPU") ? 0u : EXT_TEAM_CPU) |
                                    (getenv("RECOMP_TEST_NO_IT_ENFORCE") ? 0u : EXT_IT_ENFORCE) |
-                                   (getenv("RECOMP_TEST_NO_MODES") ? 0u : EXT_MODES);
+                                   (getenv("RECOMP_TEST_NO_MODES") ? 0u : EXT_MODES) |
+                                   (getenv("RECOMP_TEST_NO_8WAY") ? 0u : EXT_8WAY);
                     if (ext) { put32(cb + n, ext); n += 4; }
                 }
                 send_raw(cb, n);
@@ -6568,6 +6730,7 @@ int netplay_room_results_wait(unsigned *slots)
 
 int netplay_lobby_caps(void) { return N.lobby ? N.relay_caps : 0; }
 int netplay_team_cpu(void) { return N.lobby && N.relay_caps > 0 && (N.relay_ext & EXT_TEAM_CPU) != 0; }
+int netplay_8way(void) { return N.lobby && N.relay_caps > 0 && (N.relay_ext & EXT_8WAY) != 0; }
 int netplay_modes(void) { return N.lobby && N.relay_caps > 0 && (N.relay_ext & EXT_MODES) != 0; }
 int netplay_community_ready(void)
 {
@@ -7309,6 +7472,12 @@ void netplay_lobby_settings(const NetRoomSettings *settings)
     request(T_SETTINGS, b, put_settings(b, settings));
 }
 
+void netplay_lobby_seat(int seat)
+{
+    uint8_t b[1] = { (uint8_t)seat };
+    if (seat >= 0 && seat < NETPLAY_8WAY_MAX && netplay_8way()) request(T_SEAT, b, 1);
+}
+
 void netplay_lobby_ready(int ready, int fighter)
 {
     /* build 85: the look the hub's last pick took with this fighter (its skin window), when this PC has that skin;
@@ -7652,28 +7821,41 @@ static int net_json(char *json, int size, int n)
     return n < size ? n : size;
 }
 
+static const char *eight_title(int type, int count)
+{
+    return type == ONLINE_MODE_TEAM ? count == 8 ? "4 vs 4" : "3 vs 3" : "8-Way Free for All";
+}
+
 static int report_json(const char *event, uint32_t winners, uint32_t left, int draw, char *json, int size)
 {
     AutoMatch m;
     char names[MAXP][25], key[32];
     const OnlineMode *mode;
-    int i, n = 0, pos, players, first = 1, ring;
+    int i, n = 0, pos, first = 1, ring;
     EnterCriticalSection(&g_cs);
     if (!N.report_key[0]) {
         LeaveCriticalSection(&g_cs);
         return 0;
     }
     m = N.report_m;
-    memcpy(names, N.report_names, sizeof(names));
+    for (i = 0; i < MAXP; i++) snprintf(names[i], sizeof(names[i]), "%s", fpos(i) >= 0 ? N.report_names[fpos(i)] : "");
     memcpy(key, N.report_key, sizeof(key));
-    pos = N.pos;
-    players = N.players;
+    pos = fslot(N.pos);
     ring = N.report_ring;
     LeaveCriticalSection(&g_cs);
     mode = online_mode(m.type);
     n += snprintf(json + n, (size_t)(size - n), "{\"key\":\"%s\",\"mode\":%d,\"mode_name\":", key, m.type);
     /* F0: a ring bout names its ring's type ("ring":"cage"); mode stays 0, mode_name is display text */
-    n = json_put(json, size, n, ring_type_id(ring) ? ring_type_title(ring) : mode ? mode->name : "");
+    n = json_put(json, size, n, N.eight ? eight_title(m.type, m.count) : ring_type_id(ring) ? ring_type_title(ring) : mode ? mode->name : "");
+    /* 8-way: what the account service keeps it apart by, and each side's fighters' slots */
+    if (N.eight) {
+        n += snprintf(json + n, (size_t)(size - n), ",\"eightway\":\"%s\"", m.type == ONLINE_MODE_TEAM ? "team" : "ffa");
+        if (m.type == ONLINE_MODE_TEAM) {
+            n += snprintf(json + n, (size_t)(size - n), ",\"sides\":[");
+            for (i = 0; i < m.count && i < MAXP; i++) n += snprintf(json + n, (size_t)(size - n), "%s%d", i ? "," : "", N.side_of[i]);
+            n += snprintf(json + n, (size_t)(size - n), "]");
+        }
+    }
     if (ring_type_id(ring)) n += snprintf(json + n, (size_t)(size - n), ",\"ring\":\"%s\"", ring_type_id(ring));
     /* build 126: under Wine, its version and the system below it; in every event, "start" too, so a game that stops
      * in the fight has said it already */
@@ -7685,7 +7867,7 @@ static int report_json(const char *event, uint32_t winners, uint32_t left, int d
     n = json_put(json, size, n, online_venue_name(m.venue));
     n += snprintf(json + n, (size_t)(size - n), ",\"you\":%d,\"players\":[", pos);
     for (i = 0; i < m.count && i < MAXP && n < size - 200; i++) {
-        int cpu = i >= players;
+        int cpu = cpu_slot(i);
         n += snprintf(json + n, (size_t)(size - n), "%s{\"slot\":%d,\"name\":", i ? "," : "", i);
         n = json_put(json, size, n, cpu ? "CPU" : names[i]);
         n += snprintf(json + n, (size_t)(size - n), ",\"fighter\":%d,\"fighter_name\":", m.fighter[i]);
@@ -7754,14 +7936,14 @@ static void report_event(const char *event, uint32_t winners, uint32_t left, int
  * handler only copies host memory it owns: no guest memory, no g_cs (the crashed thread may hold
  * it), no allocation. Armed from the start report until the match is reported or ends. */
 #define CRASH_REPORT_MS 1500        /* how long the crash handler waits for the service */
-static char g_crash_report[2048];
+static char g_crash_report[3072];      /* eight players: some 1,300 bytes */
 static volatile LONG g_crash_armed;
 
 static void disarm_crash_report(void) { InterlockedExchange(&g_crash_armed, 0); }
 
 static void arm_crash_report(void)
 {
-    char json[2048];
+    char json[3072];
     int n;
     disarm_crash_report();
     n = report_json("crashed", 0, 0, 0, json, (int)sizeof(json));
@@ -7835,6 +8017,7 @@ static void it_void_result(void)
  * slots 0 and 1 against 2 and 3. */
 static uint32_t winners_of(uint32_t w)
 {
+    if (N.eight) return eightway_winners();     /* the decision's word knows the game's four slots only */
     if (w >= MAXP) return 0;
     if (N.report_m.type == ONLINE_MODE_TEAM && N.fighters == 4) return 3u << (w & 2u);
     return 1u << w;
@@ -7850,7 +8033,7 @@ void netplay_on_result(uint32_t winners, uint32_t losers, uint32_t code)
     EnterCriticalSection(&g_cs);
     /* Build 98: the room streaks on the fight HUD (hud_stats.c), once per match, signed in or not; the same
      * decision every PC of the match reports, so every PC counts the same */
-    if (N.lobby && N.match_live && !N.streak_counted && !N.desync && (N.lockstep || N.decided_alone) && !N.watching && !voided) {
+    if (N.lobby && N.match_live && !N.eight && !N.streak_counted && !N.desync && (N.lockstep || N.decided_alone) && !N.watching && !voided) {
         char names[MAXP][25], key[40];
         const char *list[MAXP];
         int i, n = N.report_m.count < 2 ? 2 : N.report_m.count > MAXP ? MAXP : N.report_m.count;
@@ -7902,10 +8085,15 @@ static void report_missed_result(void)
     if (code & 4u) { netplay_on_result(0, 0, 4u); return; }
     for (slot = 0; slot < N.fighters && slot < MAXP; slot++)
         if (!(MEM16(ACTORS + (uint32_t)slot * STRIDE + F_DEFEAT_WORD) & 0x200u)) standing |= 1u << slot;
+    if (N.eight) standing = eightway_winners();
     if (!standing) return;
     if (N.report_m.type == ONLINE_MODE_TEAM && N.fighters == 4) {
         standing = (standing & 3u ? 3u : 0u) | (standing & 0xCu ? 0xCu : 0u);
         if (standing == 0xFu) return;                   /* both sides standing: no side decided */
+    } else if (N.eight && N.report_m.type == ONLINE_MODE_TEAM) {
+        uint32_t s, sides = 0;
+        for (s = 0; s < (uint32_t)N.fighters && s < MAXP; s++) if (standing >> s & 1u) sides |= 1u << N.side_of[s];
+        if (sides == 3u) return;
     } else if (standing & (standing - 1u)) {
         return;                                         /* more than one standing: not one winner */
     }
@@ -7928,7 +8116,7 @@ static void report_left(uint32_t left)
     disarm_crash_report();
     fprintf(stderr, "[NETPLAY] left the match before it was decided: players 0x%X; reporting it when signed in\n",
             (unsigned)left);
-    report_event("left", 0, left, 0);
+    report_event("left", 0, fslots(left), 0);
 }
 
 /* At the sync point of a match that plays in lockstep: why, one log line each, in the order
@@ -8056,13 +8244,14 @@ void netplay_sync_point(void)
 void netplay_lineup_agree(AutoMatch *m)
 {
     unsigned missing;
-    int i, n, before[MAXP], cpu_said = 0;
+    int i, n, before[MAXP], now[MAXP], cpu_said = 0;
     if (!m || !N.lobby || !N.match_live) return;
     EnterCriticalSection(&g_cs);
     missing = N.lineup_mine;
     for (i = 0; i < N.players && i < MAXP; i++) missing |= N.peer_lineup[i];
-    for (i = 0; i < MAXP; i++) before[i] = m->fighter[i];
-    n = netlineup_agree(m->fighter, N.start_template, m->count < N.players ? m->count : N.players, missing, lineup_stock);
+    for (i = 0; i < MAXP; i++) before[i] = now[i] = m->fighter[fslot(i)];      /* by position */
+    n = netlineup_agree(now, N.start_template, m->count < N.players ? m->count : N.players, missing, lineup_stock);
+    for (i = 0; i < m->count && i < N.players && i < MAXP; i++) m->fighter[fslot(i)] = now[i];
     /* Build 115: the CPU fighters of a COMMUNITY room. Every player's P_RTT carries the print of its community draw (0: the
      * game's own fighters); that draw plays only when all said the same. Decided once for a START (its rematches keep
      * it). A spectator sends nothing and follows the players. */
@@ -8082,10 +8271,10 @@ void netplay_lineup_agree(AutoMatch *m)
                 : cpu_said == 2 ? "community fighters, but the players' community content differs from this PC's"
                                 : "the game's own (the players' games do not agree on a community draw)");
     for (i = 0; n && i < m->count && i < N.players && i < MAXP; i++)
-        if (before[i] != m->fighter[i]) {
+        if (before[i] != now[i]) {
             fprintf(stderr, "[BANKS] lineup: position %d plays %d instead of %d (a player has no row for it)\n", i + 1,
-                    m->fighter[i], before[i]);
-            m->skin[i] = 0;
+                    now[i], before[i]);
+            m->skin[fslot(i)] = 0;
         }
 }
 
@@ -8607,6 +8796,14 @@ static DWORD WINAPI autostart_thread(LPVOID unused)
              * as OPEN THE ROOM does (Automatic: a fresh ping round, then the lowest ping; the hub moves when needed) */
             const char *rsv = getenv("RECOMP_TEST_ROOM_SERVER");
             online_test_room_settings(&rs, qmode, qmax, strcmp(cr, "private") != 0);
+            if (NETPLAY_IS_8WAY(qmode)) {
+                /* RECOMP_TEST_8WAY=<fighters>,<fill 0|1>,<CPU seat mask> (tests): an 8-way room's own settings */
+                const char *ew = getenv("RECOMP_TEST_8WAY");
+                rs.fighters = NETPLAY_8WAY_MAX;
+                rs.fill = 1;
+                rs.cpu_seats = 0;
+                if (ew) sscanf(ew, "%d,%d,%i", &rs.fighters, &rs.fill, &rs.cpu_seats);
+            }
             if (rsv && *rsv) netservers_create_on(netservers_room_parse(rsv), &rs, who);
             else netplay_lobby_create(&rs);
             moves = 6;                  /* no quick search: it waits here */
@@ -9281,6 +9478,10 @@ static uint32_t fighter_hash(uint32_t parts[HASH_PARTS], uint32_t raw[NETCHECK_S
     parts[4] = parts[5] = 2166136261u;
     for (a = 0; a < 4u * 0x88u; a += 4) parts[4] = (parts[4] ^ MEM32(AI_GENS + a)) * 16777619u;
     for (a = 0; a < 0x88u; a += 4) parts[5] = (parts[5] ^ MEM32(SHARED_GEN + a)) * 16777619u;
+    if (N.eight) {      /* fighters 5 to 8: their AI's generators (their records are in h above) */
+        uint32_t gens = eightway_actors() + EW_T_S3BFC70;
+        for (a = 0; a < 4u * 0x88u; a += 4) h = (h ^ MEM32(gens + a)) * 16777619u;
+    }
     split[0] = parts[5];                /* the shared generator alone (P_HASH extras, build 35 on) */
     parts[5] = (parts[5] ^ MEM32(TIME_SCALE)) * 16777619u;     /* part 5 as builds 23..34 send it */
     split[1] = MEM32(TIME_SCALE);       /* the word itself: the report prints both values */
@@ -9457,7 +9658,8 @@ static void cpu_level_apply(void)
     uint32_t level;
     if (!N.lobby || !N.match_live || N.fighters <= N.players || N.start_cpu == NETPLAY_CPU_HARD) return;
     level = (uint32_t)(2 - N.start_cpu);    /* the game's index: 2 Hard, 1 Normal, 0 Easy */
-    for (i = N.players; i < N.fighters && i < MAXP; i++) MEM32(G_SLOT_DIFFICULTY + 4u * (uint32_t)i) = level;
+    for (i = 0; i < N.fighters && i < 4; i++)       /* slots 4.. (8-way): eightway_own_setup, from the match's description */
+        if (cpu_slot(i)) MEM32(G_SLOT_DIFFICULTY + 4u * (uint32_t)i) = level;
     fprintf(stderr, "[NETPLAY] CPU level %s: the slots' difficulty words are now %u %u %u %u\n",
             cpu_level_name(N.start_cpu), MEM32(G_SLOT_DIFFICULTY), MEM32(G_SLOT_DIFFICULTY + 4u),
             MEM32(G_SLOT_DIFFICULTY + 8u), MEM32(G_SLOT_DIFFICULTY + 12u));
@@ -9515,7 +9717,7 @@ static void cpus_only_end(uint32_t s, int offline)
         MEM32(G_MATCH_PHASE) != 1u || (offline && (N.watching || N.pos < 0)))
         return;
     for (i = 0; i < N.players && out; i++) {
-        uint32_t rec = ACTORS + (uint32_t)i * STRIDE;
+        uint32_t rec = ACTORS + (uint32_t)fslot(i) * STRIDE;
         int gone = offline ? i != N.pos
                  : (N.gone_mask >> i & 1) && N.gone_from[i] && s >= N.gone_from[i] + CPU_END_GONE_STEPS;
         if (!gone && !fighter_out(rec)) out = 0;    /* a human still fights */
@@ -9530,7 +9732,7 @@ static void cpus_only_end(uint32_t s, int offline)
         late = s > CPU_END_WAIT && g_cpu_end_tag[w % RING] == w + 1u && g_cpu_end_match[w % RING] == N.match;
     }
     if (!out) return;
-    for (i = N.players; i < N.fighters; i++) {
+    for (i = N.eight ? 0 : N.players; i < N.fighters; i++) {
         uint32_t rec = ACTORS + (uint32_t)i * STRIDE;
         float h = MEMF(rec + F_HEALTH_NOW), top = MEMF(rec + F_HEALTH_TOP), share;
         if (fighter_out(rec)) continue;
@@ -9545,6 +9747,7 @@ static void cpus_only_end(uint32_t s, int offline)
         /* build 113: a Team match (Team rooms with CPU partners, a Team Tower floor): the winner's partner stays up,
          * only the other side goes down */
         if (N.report_m.type == ONLINE_MODE_TEAM && N.fighters == 4 && (i >> 1) == (winner >> 1)) continue;
+        if (N.eight && N.side_of[i] >= 0 && N.side_of[i] == N.side_of[winner]) continue;
         MEMF(rec + F_HEALTH_NOW) = 0.0f;
         MEMF(rec + F_HEALTH_SHARE) = 0.0f;
         MEM8(rec + F_KO_FALL) = 1;      /* the plain knockout fall */
@@ -10251,8 +10454,8 @@ static void watch_pads(void)
     if (!N.lobby || !N.match_seen) { had_pad = -1; told = 0; return; }
     for (i = 0; i < 4; i++)
         if (xbox_HostInputSlotInfo(i, NULL, 0) & 1) pads++;
-    for (i = 0; i < N.players && i < 4; i++)
-        if (!MEM32(G_PAD_HANDLE(i))) gone |= 1u << i;
+    for (i = 0; i < 4; i++)
+        if (!cpu_slot(i) && !MEM32(G_PAD_HANDLE(i))) gone |= 1u << i;
     if (gone != told) {
         fprintf(stderr, "[NETPLAY] the game sees ports %X unplugged (this PC is player %d; lockstep %d, live %d, step %u)\n",
                 gone, N.pos + 1, (int)N.lockstep, N.match_live, (unsigned)N.step);
@@ -10295,7 +10498,7 @@ static uint32_t k_steplog_ranges[][2] = {     /* 8-way: [0] is the records, fill
     { 0, 0 }, { 0x003B8F28u, 0x003B9074u }, { 0x003BE778u, 0x003BF1B8u },
     { 0x00376144u, 0x00376E70u },
 };
-#define STEPLOG_BYTES (4u * STRIDE + (0x003B9074u - 0x003B8F28u) + (0x003BF1B8u - 0x003BE778u) + \
+#define STEPLOG_BYTES (MAXP * STRIDE + (0x003B9074u - 0x003B8F28u) + (0x003BF1B8u - 0x003BE778u) + \
                        (0x00376E70u - 0x00376144u))
 static uint8_t *g_steplog;
 static uint32_t g_steplog_step[STEPLOG_RING], g_steplog_dumped;
@@ -10306,7 +10509,7 @@ static void steplog_keep(uint32_t s)
     uint32_t i, r, n = 0;
     if (!g_steplog && !(g_steplog = (uint8_t *)malloc((size_t)STEPLOG_RING * STEPLOG_BYTES))) return;
     at = g_steplog + (size_t)(s % STEPLOG_RING) * STEPLOG_BYTES;
-    k_steplog_ranges[0][0] = ACTORS; k_steplog_ranges[0][1] = ACTORS + 4u * STRIDE;   /* 8-way */
+    k_steplog_ranges[0][0] = ACTORS; k_steplog_ranges[0][1] = ACTORS + MAXP * STRIDE;   /* 8-way: all eight */
     for (r = 0; r < sizeof(k_steplog_ranges) / sizeof(k_steplog_ranges[0]); r++)
         for (i = k_steplog_ranges[r][0]; i < k_steplog_ranges[r][1]; i++) at[n++] = MEM8(i);
     g_steplog_step[s % STEPLOG_RING] = s;
@@ -10841,10 +11044,10 @@ static void decision_check(void)
             netplay_on_result(0, 0, 4u);                            /* a decisive draw */
         } else if (N.fighting_seen && phase != 1u && phase >= 2u && phase <= 3u) {
             uint32_t w = MEM32(G_MATCH_WINNER);
-            netplay_on_result(winners_of(w), 0, w < MAXP ? 1u : 4u);
+            netplay_on_result(winners_of(w), 0, (N.eight ? winners_of(w) != 0 : w < MAXP) ? 1u : 4u);
         } else if ((code & 1u) && (MEM32(G_MATCH_FLAGS) & 8u)) {   /* decided, the phase word skipped */
             uint32_t w = MEM32(G_MATCH_TWIN);
-            netplay_on_result(winners_of(w), 0, w < MAXP ? 1u : 4u);
+            netplay_on_result(winners_of(w), 0, (N.eight ? winners_of(w) != 0 : w < MAXP) ? 1u : 4u);
         }
     }
 }
@@ -10898,7 +11101,7 @@ static void step_run(void)
         {   /* what the fight made of the setup: the mode mask (1 one on one, 2 team, 4 3-way, 8 4-way), the
              * arena kind, and per fighter its flags (+0x937: 4 = team side marker) and the slots its
              * opponent (+0) and partner (+4) pointers name (docs/research/team-and-special-match-types.md 3.2) */
-            char line[200];
+            char line[400];
             int n = 0, slot;
             for (slot = 0; slot < N.fighters && slot < MAXP; slot++) {
                 uint32_t rec = ACTORS + (uint32_t)slot * STRIDE, opp = MEM32(rec), mate = MEM32(rec + 4u);
@@ -11028,7 +11231,7 @@ static void step_run(void)
         if (steplog && N.resim) steplog_keep(s);   /* the ring holds each step's latest run, the one that becomes final */
         if (steplog && !N.resim) {
             static const uint32_t fields[] = { 0x30, 0x44, 0x48, 0x4C, 0x54, 0x350 };
-            char line[400];
+            char line[700];
             int n, slot;
             unsigned fi;
             {   /* and the crowd's records the fighters read (spectator-shove.md): a part of its own */
@@ -11463,8 +11666,7 @@ static void soak_pad(uint32_t actor)
     uint32_t slot, base, k, i;
     if (actor < ACTORS || (actor - ACTORS) % STRIDE) return;
     slot = (actor - ACTORS) / STRIDE;
-    if (slot >= MAXP) return;
-    base = PAD_TABLE + slot * 0x20u;
+    if (slot >= MAXP || !(base = pad_row(slot))) return;
     k = N.step % SOAK_PAD_RING;
     s_soak_read[slot] = N.step;
     if (!N.resim) {
@@ -11580,6 +11782,10 @@ void netplay_on_stick_angle(uint32_t actor)
     uint32_t slot = (actor - ACTORS) / STRIDE, k;
     if (actor < ACTORS || (actor - ACTORS) % STRIDE || slot >= MAXP) return;
     if (!N.lockstep) { soak_stick_angle(actor, slot); return; }
+    if (N.eight) {
+        if (cpu_slot((int)slot)) return;
+        slot = (uint32_t)fpos((int)slot);       /* the records are by position */
+    }
     /* the record of the read the raw stick came from, whether or not the step count has moved on since */
     k = N.read_step[slot] % RING;
     if (N.used_tag[slot][k] != N.read_step[slot] + 1) return;
@@ -11605,6 +11811,19 @@ void netplay_on_pad_read(uint32_t actor)
     start_countdown_hold(actor, round_step(), fight_online());
 }
 
+/* 8-way, a player of fighter slots 4..7: this update's poll of its pad, from the row of the port it is on. That row is
+ * another player's fighter's, whose entry goes over it when it reads, so the poll is taken at the update's first read. */
+static void eight_port_poll(void)
+{
+    uint32_t row;
+    int i;
+    if (N.resim || N.watching || N.pos < 0 || fslot(N.pos) < 4) return;
+    row = PAD_TABLE + (uint32_t)local_port() * 0x20u;
+    if (MEM32(row + 28) == MARK) return;
+    for (i = 0; i < ENTRY; i++) N.port_poll[i] = MEM8(row + (uint32_t)i);
+    MEM32(row + 28) = MARK;
+}
+
 static void pad_read_body(uint32_t actor)
 {
     uint32_t slot, base, s;
@@ -11616,12 +11835,15 @@ static void pad_read_body(uint32_t actor)
     }
     if (actor < ACTORS || (actor - ACTORS) % STRIDE) return;
     slot = (actor - ACTORS) / STRIDE;
-    if ((int)slot >= N.players) return;
-    base = PAD_TABLE + slot * 0x20u;
+    if (N.eight) eight_port_poll();
+    if (slot >= MAXP || cpu_slot((int)slot) || !(base = pad_row(slot))) return;
+    slot = (uint32_t)fpos((int)slot);       /* the player's position from here on; base is its fighter's row */
     /* This PC's player: a fresh poll (no marker) is the input to send next. */
     if ((int)slot == N.pos && MEM32(base + 28) != MARK && !N.resim) {
+        int own = fslot(N.pos) < 4;
+        for (i = 0; i < 7 && !own; i++) own = MEM32(base + (uint32_t)i * 4u) != 0;     /* slots 4..: a test's own write */
         EnterCriticalSection(&g_cs);
-        for (i = 0; i < ENTRY; i++) N.latest_local[i] = MEM8(base + (uint32_t)i);
+        for (i = 0; i < ENTRY; i++) N.latest_local[i] = own ? MEM8(base + (uint32_t)i) : N.port_poll[i];
         N.latest_local[28] = N.latest_local[29] = N.latest_local[30] = N.latest_local[31] = 0;
         LeaveCriticalSection(&g_cs);
         commit_local(N.step + (uint32_t)N.delay);      /* this step's poll: delay steps on, not one more */
@@ -11684,12 +11906,12 @@ static void pad_read_body(uint32_t actor)
         static int budget = -1;
         if (budget < 0) budget = getenv("RECOMP_NETPLAY_PADLOG") ? atoi(getenv("RECOMP_NETPLAY_PADLOG")) : 0;
         if (budget > 0 && (s % 30 == 5 || s < 8)) {
-            uint32_t bind = 0x003B90C8u + slot * 0x18u;
+            uint32_t bind = 0x003B90C8u + (slot & 3u) * 0x18u;
             budget--;
             fprintf(stderr, "[PADLOG] step %u slot %u polled %08X %08X %08X w7 %08X | injected %08X %08X %08X | "
                     "mask %08X bind %08X %08X %08X %08X %08X %08X\n", s, slot,
                     MEM32(base), MEM32(base + 4), MEM32(base + 8), MEM32(base + 28),
-                    get32(entry), get32(entry + 4), get32(entry + 8), MEM32(0x003B8FC8u + slot * 4u),
+                    get32(entry), get32(entry + 4), get32(entry + 8), MEM32(0x003B8FC8u + (slot & 3u) * 4u),
                     MEM32(bind), MEM32(bind + 4), MEM32(bind + 8), MEM32(bind + 12), MEM32(bind + 16), MEM32(bind + 20));
         }
     }
@@ -11780,7 +12002,7 @@ static void blazin_sound_sync(void)
     uint32_t slot;
     if (on < 0) on = !(getenv("RECOMP_ROLLBACK_BLAZIN_SYNC") && *getenv("RECOMP_ROLLBACK_BLAZIN_SYNC") == '0');
     if (MEM32(G_MATCH_PHASE) != 1u) return;
-    for (slot = 0; slot < (uint32_t)N.fighters && slot < MAXP; slot++) {
+    for (slot = 0; slot < (uint32_t)N.fighters && slot < 4u; slot++) {     /* the sound code has the game's four */
         uint8_t state = MEM8(ACTORS + slot * STRIDE + 0x93Eu);
         uint32_t f = slot * SND_FIGHTER;
         int active = (state & 2u) != 0, ready = (state & 3u) != 0;
@@ -12998,9 +13220,10 @@ void netplay_on_update(void)
             static int finallog = -1;
             if (finallog < 0) finallog = getenv("RECOMP_NETPLAY_FINALLOG") != NULL;
             if (finallog && N.hash_tag[k] == t + 1) {
-                char line[300];
+                char line[400];
                 int n = snprintf(line, sizeof(line), "[FINAL] %08X %u runs %u reads %u pred %u%u |", N.match, t, N.step_runs[k],
                                  N.step_reads[k], N.used_pred[0][k], N.used_pred[1][k]), sl, fi;
+                if (N.eight) n += snprintf(line + n, sizeof(line) - (size_t)n, " h %08X |", N.hash_at[k]);
                 for (sl = 0; sl < 2; sl++)
                     for (fi = 0; fi < NETCHECK_FIELDS; fi++)
                         n += snprintf(line + n, sizeof(line) - (size_t)n, " %08X", N.hash_fields[k][sl][fi]);
@@ -13162,20 +13385,22 @@ int netplay_match_info(NetVersus *out)
     live = N.match_live && !N.start_deferred && N.state == NETPLAY_CONNECTED;
     if (live) {
         memset(out, 0, sizeof(*out));
-        out->count = N.report_m.count < 2 ? 2 : N.report_m.count > 4 ? 4 : N.report_m.count;
+        out->count = N.report_m.count < 2 ? 2 : N.report_m.count > MAXP ? MAXP : N.report_m.count;
         for (i = 0; i < out->count; i++) {
-            int slot = N.start_slots[i];
+            int slot;
             uint8_t ok[CP_REC_LEN];
             out->fighter[i] = N.report_m.fighter[i];
-            out->cpu[i] = i >= N.players || N.report_m.pad[i] < 0;
+            out->cpu[i] = cpu_slot(i) || N.report_m.pad[i] < 0;
             out->ping[i] = -1;
-            if (!out->cpu[i]) snprintf(out->name[i], sizeof(out->name[i]), "%s", N.report_names[i]);
+            out->side[i] = side_of_slot(i);
+            slot = out->cpu[i] ? -1 : N.start_slots[fpos(i)];
+            if (!out->cpu[i]) snprintf(out->name[i], sizeof(out->name[i]), "%s", N.report_names[fpos(i)]);
             if (out->fighter[i] == CP_FIGHTER_ID && !out->cpu[i] && slot >= 0 && slot < ROOMSLOTS &&
                 N.cp_start_crc[slot] && N.cp_have[slot] && cp_record_crc(N.cp_rec[slot]) == N.cp_start_crc[slot] &&
                 cp_record_sanitize(N.cp_rec[slot], ok))
                 cp_record_name(ok, out->cp_name[i], sizeof(out->cp_name[i]));
         }
-        out->you = N.pos;
+        out->you = fslot(N.pos);
         out->type = N.report_m.type;
         out->venue = N.report_m.venue;
         out->room_mode = N.roomv.settings.mode;

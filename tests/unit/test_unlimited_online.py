@@ -69,7 +69,7 @@ def test_start_reads_numbers_after_the_skins():
                            # bank rows never play online as fighters of their own
                            "fighter_banks_index(fighters[i]) >= 0", "fighters[i] = 55;",
                            # positions follow the slots: the numbers are sorted with them
-                           "positions follow the room slots in order", "m.fighter[i] = fighters[i];"])
+                           "positions follow the room slots in order", "m.fighter[f] = fighters[i];"])
 
 
 def test_banks_bind_online_only_for_a_numbered_lineup():

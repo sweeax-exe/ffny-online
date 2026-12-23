@@ -125,7 +125,7 @@ def test_ready_logs_and_never_ff():
 def test_start_lineup_and_p_rtt_mask():
     start = _body(SRC, "static void on_start_as(")
     assert "templ[i] = fighters[i];" in start and "t = templ[j]; templ[j] = templ[j - 1];" in start
-    assert start.index("netlineup_mask(fighters, count") < start.index("m.fighter[i] = fighters[i];")
+    assert start.index("netlineup_mask(fighters, count") < start.index("m.fighter[f] = fighters[i];")
     rtt = SRC[SRC.index("static void send_rtt(void)"):]
     rtt = rtt[:rtt.index("\n}\n")]
     assert "p[18] = (uint8_t)N.lineup_mine;" in rtt and "int rtt, n = 25;" in rtt and "send_data(p, n);" in rtt

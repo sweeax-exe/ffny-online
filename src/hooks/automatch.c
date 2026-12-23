@@ -22,6 +22,7 @@
 #include "fighter_skins.h"
 #include "fighter_banks.h"
 #include "netplay.h"
+#include "eightway.h"
 #include "online_screen.h"
 #include "created_fighter.h"
 #include "custom_music.h"
@@ -76,7 +77,7 @@ void automatch_request(const AutoMatch *m)
     g_req = *m;
     memset(g_test_user, 0, sizeof(g_test_user));
     if (g_req.count < 2) g_req.count = 2;
-    if (g_req.count > 4) g_req.count = 4;
+    if (g_req.count > AUTOMATCH_SLOTS) g_req.count = AUTOMATCH_SLOTS;
     InterlockedExchange(&g_armed, 1);
     fprintf(stderr, "[AUTOMATCH] armed: type %d, venue %d, %d fighters\n", g_req.type, g_req.venue, g_req.count);
 }
@@ -234,13 +235,36 @@ static void team_picks_for_test(const AutoMatch *m, const int *set_up)
     }
 }
 
+/* Fighters 5 to 8 (eightway.h): the match's own, or none; every match says so, as a count kept from the last one would
+ * put them into it. Offline the tests' RECOMP_8WAY_FIGHTERS stays in charge. */
+static void eightway_for(const AutoMatch *m)
+{
+    EwFighter extra[4];
+    int k;
+    if (m->count <= 4) {
+        if (netplay_active() || !getenv("RECOMP_8WAY_FIGHTERS")) eightway_set_match(4, NULL);
+        return;
+    }
+    for (k = 0; k < 4; k++) {
+        int i = k + 4, on = i < m->count;
+        extra[k].fighter = on ? m->fighter[i] : -1;
+        extra[k].human = on && m->pad[i] >= 0;
+        extra[k].skin = extra[k].human ? m->skin[i] : 0;
+        extra[k].level = m->cpu_level;
+        extra[k].side = m->type == 1 ? m->side[i] : -1;
+    }
+    eightway_set_match(m->count, extra);
+    fprintf(stderr, "[AUTOMATCH] %d fighters: slots 5.. play %d %d %d %d\n", m->count, extra[0].fighter, extra[1].fighter,
+            extra[2].fighter, extra[3].fighter);
+}
+
 static void run_sequence(void)
 {
     const AutoMatch *m = &g_req;
-    int i, humans = 0, set_up[4] = { -1, -1, -1, -1 };
+    int i, humans = 0, set_up[4] = { -1, -1, -1, -1 }, four = g_req.count < 4 ? g_req.count : 4;   /* the front end's own */
     g_running = 1;
     InterlockedExchange(&g_armed, 0);
-    for (i = 0; i < m->count; i++) if (m->pad[i] >= 0) humans++;
+    for (i = 0; i < four; i++) if (m->pad[i] >= 0) humans++;
     netplay_sync_point();
     netplay_lineup_agree(&g_req);       /* build 95: a fighter a player has no row for plays its template or Doc */
     if (netplay_match_abandoned()) {     /* the other player left while this PC got here */
@@ -254,23 +278,23 @@ static void run_sequence(void)
     call("Game.SetMatchType(%d)", m->type);
     call("Game.SetMatchRules(%d)", m->rules);
     call("Controller.ControllerBind(-1)");
-    for (i = 0; i < m->count; i++) if (m->pad[i] >= 0) call("Controller.ControllerBind(%d)", m->pad[i]);
-    for (i = 0; i < m->count; i++) if (m->pad[i] >= 0) call("MemCard.SetBMCurrentUserIndex(%d,%d)", m->pad[i], g_test_user[i] - 1);
+    for (i = 0; i < four; i++) if (m->pad[i] >= 0) call("Controller.ControllerBind(%d)", m->pad[i]);
+    for (i = 0; i < four; i++) if (m->pad[i] >= 0) call("MemCard.SetBMCurrentUserIndex(%d,%d)", m->pad[i], g_test_user[i] - 1);
     call("Battle.LoadCreatePlayerData(%d)", humans);
     call("Controller.ControllerSetup(-1,0,0,0)");
     /* As the game's own versus screens do: each slot's controller number (setup entry byte 4), which
      * the match summary reads; left at its reset value it showed "CPU" over both online players.
      * Nothing in the fight reads it (docs/research/summary-cpu-tag.md). */
-    for (i = 0; i < m->count; i++) call("Controller.ControllerReturn(%d)", i);
+    for (i = 0; i < four; i++) call("Controller.ControllerReturn(%d)", i);
     call("Game.ResetFighterList()");
     {   /* build 86: online, a lineup with community fighters (START's numbers, CAPS_UNLIMITED) binds the banks as
          * offline; every PC of the match sets up the same lineup (fighter_banks.h) */
         int unl = 0;
-        for (i = 0; i < m->count; i++) unl |= m->fighter[i] >= FB_FIRST_LOGICAL && m->fighter[i] != FB_MORE_ID;
+        for (i = 0; i < four; i++) unl |= m->fighter[i] >= FB_FIRST_LOGICAL && m->fighter[i] != FB_MORE_ID;
         fighter_banks_online_lineup(unl);     /* offline it changes nothing */
     }
     created_fighter_begin();
-    for (i = 0; i < m->count; i++) {
+    for (i = 0; i < four; i++) {
         int fighter = m->fighter[i];
         if (fighter == CP_FIGHTER_ID) {
             /* a created fighter: the record START named (online), or this player's own: the one the request
@@ -292,12 +316,13 @@ static void run_sequence(void)
     }
     /* build 85: each fighter's skin (START's, or a test's), after the set-up calls that reset them */
     fighter_skins_clear_slots();
-    for (i = 0; i < m->count; i++) fighter_skins_set_slot(i, m->fighter[i], m->pad[i] >= 0 ? m->skin[i] : 0);
+    for (i = 0; i < four; i++) fighter_skins_set_slot(i, m->fighter[i], m->pad[i] >= 0 ? m->skin[i] : 0);
     team_picks_for_test(m, set_up);
     call("Game.ResetVenueList(0)");
     call("Game.ChooseVenue(%d)", m->venue);
     call("Controller.GetCustomControlMap()");
     call("Game.GetMatchInfo()");
+    eightway_for(m);
     call("Game.StartGame()");
     g_running = 0;
     fprintf(stderr, "[AUTOMATCH] sequence done\n");

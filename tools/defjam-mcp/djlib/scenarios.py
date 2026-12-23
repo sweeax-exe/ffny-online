@@ -86,7 +86,11 @@ MODES = {   # name: (match type for the quick match, summaries per match = fight
     "1v1": (0, 2), "team": (1, 4), "ffa": (3, 4), "koth": (64, 2),
     # FFA rotation (build 66): a room with a line, up to four fight a Free for All, the winner stays on
     "ffarot": (0x42, 4),
+    # 8-way (relay eightway.go): one fight of eight, Free for All or 4 vs 4 (--eight: another size, CPU seats); the
+    # computer takes the places no copy has. The game's summary asks for its first four fighters
+    "8ffa": (0x45, 4), "8team": (0x46, 4),
 }
+EIGHT = ("8ffa", "8team")
 
 PAD_SCRIPT_MAX = 4095   # src/hooks: a longer RECOMP_PAD_SCRIPT is ignored ("[PAD] script: ... ignored")
 
@@ -1866,8 +1870,11 @@ def online(matches=3, mode="1v1", players=2, fighters=None, rollback="off", fast
            rollback_max_ping=None, leave=None, spectate_after=0, spectate_delay=0, maintenance=0, cpu_level=None,
            linger=None, reports=False, fighter_rules=None, max_ping=None, banned_tier=None, room_menu=None,
            results_leave=None, hill_pick=None, hill_idle=None, password=False, social=False, drop_downlink=None, cut=None,
-           cut_expect="resume", room_venues=None):
-    """mode "team" with players 2 or 3 (build 113): the quick room is a Team room for that many, the other places are CPU
+           cut_expect="resume", room_venues=None, eight=None):
+    """mode "8ffa" / "8team" with players 2..8: an 8-way fight, the places no copy has are computer fighters (a quick room
+    of eight). eight "fighters,fill,cpu mask" (e.g. "6,1,0x20"): copy 0 opens a private room with those settings instead
+    and the others join it by its code.
+    mode "team" with players 2 or 3 (build 113): the quick room is a Team room for that many, the other places are CPU
     partners (relay team_cpu.go); the result's `team_cpu` (team_cpu_check) says per copy what its STARTs filled.
     room_venues (build 110): "4,14,21": no quick match; copy 0 opens a private room by CREATE A ROOM's own settings on
     that remembered CUSTOM list (RECOMP_TEST_CREATE_ROOM, RECOMP_ROOM_VENUES) and the other copies, started once it is
@@ -1943,7 +1950,7 @@ def online(matches=3, mode="1v1", players=2, fighters=None, rollback="off", fast
         raise ValueError("mode: " + ", ".join(MODES))
     qtype, per = MODES[mode]
     # FFA rotation: three to eight copies; with five or more four fight and the others wait their turn
-    players = max(2, min(10 if mode == "koth" else 8 if mode == "ffarot" else 4, int(players)))
+    players = max(2, min(10 if mode == "koth" else 8 if mode == "ffarot" or mode in EIGHT else 4, int(players)))
     if mode == "ffarot":
         players = max(3, players)
     # a copy that sits out a fight counts its matches apart from the others: the test knockout's
@@ -1961,7 +1968,7 @@ def online(matches=3, mode="1v1", players=2, fighters=None, rollback="off", fast
     if results_leave:
         who, _, k = str(results_leave).partition("@")
         results_leaver = (int(who), int(k or 1))
-    fighters = list(fighters or [55, 22, 9, 31])
+    fighters = list(fighters or ([55, 22, 9, 31, 64, 7, 11, 30] if mode in EIGHT else [55, 22, 9, 31]))
     timeout = timeout or (180 + 240 * matches * (1 if fast_ko or bot else 3))
     winner = ko_winner or ("0" if mode == "koth" or rot_wait else "alt")
     s = copies.Session("online", lock_timeout=lock_timeout, log=log, keep_roots=keep_roots).open()
@@ -1980,6 +1987,8 @@ def online(matches=3, mode="1v1", players=2, fighters=None, rollback="off", fast
     if hill_idle:
         who, _, k = str(hill_idle).partition("@")
         idle_copy = (int(who), int(k or 1))
+    if eight:
+        result["params"]["eight"] = eight
     if room_venues:
         room_venues = [int(v) for v in str(room_venues).split(",") if v.strip()]
         result["params"]["room_venues"] = room_venues
@@ -2088,12 +2097,12 @@ def online(matches=3, mode="1v1", players=2, fighters=None, rollback="off", fast
             # which way the copy's fighter approaches: Team puts room slots 0 and 1 on the left and 2 and
             # 3 on the right; on the hill (the KO winner is slot 0) copy 0 stays king on the left and
             # the others come in as player 2 on the right
-            p2 = i >= 2 if mode == "team" else i >= 1 if koth else i % 2 == 1
+            p2 = i >= 2 if mode == "team" else i % 2 == 1 if mode in EIGHT else i >= 1 if koth else i % 2 == 1
             env = dict(VIRTUAL_PAD_ENV)
             env.update({
                 "RECOMP_INPUT_VIRTUAL_PADS": "1",
                 "RECOMP_NETPLAY": "quick", "RECOMP_NETPLAY_SERVER": "127.0.0.1:%d" % relay_port,
-                "RECOMP_NETPLAY_QUICK": quick or "%d,%d" % (qtype, players),
+                "RECOMP_NETPLAY_QUICK": quick or "%d,%d" % (qtype, 8 if mode in EIGHT else players),
                 "RECOMP_NETPLAY_FIGHTER": str(fighters[i % len(fighters)]),
                 "RECOMP_NETPLAY_NAME": "Copy %d" % i,
                 "RECOMP_ROLLBACK": _rb_env(rollback),
@@ -2152,6 +2161,10 @@ def online(matches=3, mode="1v1", players=2, fighters=None, rollback="off", fast
             if password:
                 env.update({"RECOMP_ACCOUNT_SERVER": "127.0.0.1:%d" % (relay_port + 100),
                             "RECOMP_TEST_PASSWORD": "%s:PwCopy%d:%s" % ("create" if i == 0 else "signin", i, pw_secrets[i])})
+            if eight and i == 0:
+                env.update({"RECOMP_TEST_CREATE_ROOM": "private", "RECOMP_TEST_8WAY": str(eight)})
+            elif eight and not room_venues:
+                env["RECOMP_TEST_JOIN_CODE"] = _created_room(s, 0, 180, pad0)
             if room_venues and i == 0:
                 env.update({"RECOMP_TEST_CREATE_ROOM": "private", "RECOMP_ROOM_VENUES_ON": "1",
                             "RECOMP_ROOM_VENUES": ",".join(str(v) for v in room_venues)})
@@ -2162,7 +2175,7 @@ def online(matches=3, mode="1v1", players=2, fighters=None, rollback="off", fast
                 if not only or (only.isdigit() and int(only) == i):
                     env[name] = v
             env.update((copy_env or {}).get(i, {}))
-            if room_venues and i == 0:
+            if (room_venues or eight) and i == 0:
                 pad0 = re.sub(r"[, ]", "", env.get("RECOMP_TEST_OVERLAY_PAD", ""))
             if reports and env.get("RECOMP_TEST_REPORT_NOTE"):
                 note_copies.append(i)

@@ -13,18 +13,23 @@
 extern "C" {
 #endif
 
+#define AUTOMATCH_SLOTS 8
 typedef struct AutoMatch {
     int type;           /* front-end match-type index: 0 One on One */
     int rules;          /* 0 as the front end sends */
     int venue;          /* venue.xml feID: 1 The Foundation */
-    int count;          /* fighters, 2..4 */
-    int fighter[4];     /* Battle-mode ID (src/hooks/online_data.h) */
-    int pad[4];         /* controller port, -1 for the CPU */
-    int skin[4];        /* build 85: the fighter's skin (fighter_skins.h): 0 its own look, 1.. a skin of it */
+    int count;          /* fighters, 2..4; 5..8 an 8-way fight (type 3 or 1): 4.. of the arrays go to eightway_set_match */
+    int fighter[AUTOMATCH_SLOTS];   /* Battle-mode ID (src/hooks/online_data.h) */
+    int pad[AUTOMATCH_SLOTS];       /* controller port, -1 for the CPU (slots 4..: any other value a player) */
+    int skin[AUTOMATCH_SLOTS];        /* build 85: the fighter's skin (fighter_skins.h): 0 its own look, 1.. a skin of it */
     /* ticket #330, offline only (online START names the records): which created fighter a slot of fighter 99 plays.
      * 0 the player's one pick (cp_local_record), 1 cp_rec, -1 none (its save is gone: the slot plays fighter 55) */
     int cp[4];
     uint8_t cp_rec[4][CP_REC_LEN];
+    /* 8-way fights only, slots 4..: a team fight's side (0 or 1), and the computer's level as the game counts it (0 Easy,
+     * 1 Normal, 2 Hard; -1 the options') */
+    int side[AUTOMATCH_SLOTS];
+    int cpu_level;
 } AutoMatch;
 
 /* Ask for a match; it starts at the next quiet moment on the main menu. */

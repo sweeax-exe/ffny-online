@@ -32,6 +32,7 @@
 #include <string.h>
 #include "recomp/gen/recomp_types.h"
 #include "guest_window.h"
+#include "eightway.h"
 
 #define PAGE        4096u
 /* The game's heap: the one big block it takes from the contiguous window at start (all that
@@ -1361,6 +1362,12 @@ static void build_data(const uint8_t *data_bg, unsigned data_pages)
             }
             a = end;
         }
+    }
+    {   /* the fighters' records and what else moved with them (eightway.h): in a fight of up to four the records, with
+         * more the whole block (256 KB: some 0.03 ms a save) */
+        uint32_t lo = eightway_actors(), hi = lo + (g_ew_slots > 4u ? EW_BLOCK_BYTES : (4u * EW_STRIDE + PAGE - 1u) & ~(PAGE - 1u));
+        if (s_ndseg < MAX_DSEG) { s_dseg[s_ndseg].lo = lo; s_dseg[s_ndseg].hi = hi; s_ndseg++; s_dbytes += hi - lo; }
+        else fprintf(stderr, "[ROLLBACK] no room for the fighters' records: rollback cannot work\n");
     }
 }
 
