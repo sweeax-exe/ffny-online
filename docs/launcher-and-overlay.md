@@ -203,7 +203,8 @@ game's stencil over a soft red light, the venue's photo (the vote's art, with th
 and its subtitle banner ("OLD SCHOOL CLUB" under The Terror Dome; none where the game's banner only repeats
 the name, as for The Foundation), the mode's logo, the room and the server. In King of the Hill the king stands on the right with the crown and "N WINS IN A ROW".
 One on One has two large cards with the venue between them; 3-Way and Free for All a row of cards with the
-venue below. The cards slide in, `VS` and the venue fade in; nothing flashes.
+venue below; 8-Way two rows of small cards with the venue between them (`src/hooks/eightway_room_ui.inc`, the
+layout in `eightway_lobby.h`). The cards slide in, `VS` and the venue fade in; nothing flashes.
 
 It shows from the START (it replaces the old MATCH FOUND card) until the fight's first steps have run on
 every PC: the step after the input delay, which waits for the slowest game to finish loading (at least

@@ -43,7 +43,7 @@ Choose **ONLINE** in the main menu (the poster in the bottom-left slot):
 - **In the room** you pick your fighter from the roster and ready up; then everyone votes on
   the venue (three candidates, 15 seconds) and the match starts by itself on every PC.
 - **Modes**: One on One, 3-Way and Free for All (up to four players, CPU fighters fill free
-  places).
+  places), and 8-Way: five to eight fighters in one fight, everyone for themselves or in two teams.
 - **Fights run in lockstep**: every PC simulates the same fight from the same inputs, with an
   input delay set from the players' pings. The relay server only forwards inputs; it never sees
   game data.

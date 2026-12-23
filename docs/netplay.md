@@ -61,7 +61,14 @@ players from Europe, US East and US West, and the set is played on the relay wit
 (the game moves there by itself). Should the current server not offer ranked at the moment, the RANKED MATCH
 entry says so and switches over with A.
 
-Modes offered online: One on One, 3-Way, Free for All (more follow once tested online). The
+Modes offered online: One on One, 3-Way, Free for All and, on a relay that takes them, **8-Way** (five to
+eight fighters, everyone for themselves) and **8-Way Teams** (3 vs 3, 4 vs 4). An 8-way room shows its seats
+in two rows: move the cursor to an open seat and press A to sit there (in a team room the row is the side),
+the host removes the player under the cursor with LB. Open seats go to CPU fighters when everyone in the
+room is ready (two players are enough), or the room waits for players, as its host chose; the host can also
+give seats to CPU fighters for good. The game's own fighters only (the banned tier is the host's choice),
+never ranked. CREATE A ROOM's X plays the same fight offline against CPU fighters. Quick Match opens or
+joins a room for eight and shows how many players wait in one. Wire format: `docs/netplay-protocol.md`. The
 fight's first-time help cards (BLAZIN', weapon, KO) are skipped in online matches: they depend on
 each player's save and would pause only one of the games.
 
