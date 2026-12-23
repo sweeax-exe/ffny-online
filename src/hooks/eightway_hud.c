@@ -59,10 +59,10 @@ extern void sub_001A3D50_gen(void);     /* the snapshot: the game's own body, on
 #define E_BLAZIN_SCENE  0x100u          /* he goes Blazin: the HUD is away until this ends */
 #define P_TEXTS         0xB9Cu          /* a panel's 7 texts, 0x6C each: name, danger, score, points, combo, tap, limb */
 #define TEXT_BYTES      0x6Cu
+#define P_SIGNS         0x10ECu         /* bits 0-2: "DANGER!" is shown */
 #define P_OUT           0x1104u         /* byte: knocked out, the panel fades away */
 #define HUD_READY       0x61Cu
 #define REC_OUT         0x932u          /* bit 0x200: out of the fight */
-#define REC_SIDE        0x937u          /* bit 4: the team */
 #define MATCH_MODE      0x003B907Eu     /* bit 2: teams */
 
 #if defined(_MSC_VER)
@@ -80,7 +80,9 @@ extern void sub_001A3D50_gen(void);     /* the snapshot: the game's own body, on
 #define EDGE_Y          10.0f
 #define STEP_X          137.0f          /* from the outer panel to the inner one */
 #define WORD_X          205.0f          /* from the name to the panel's inner end: why a fighter is out stands there */
-#define DANGER_X        97.0f           /* "DANGER!" stands beside the panel, where the next one is now: over its end */
+#define P_SIGN          0x450u          /* the "DANGER!" sign: 3 quads, 0xB8 bytes */
+#define SIGN_X          8.0f            /* it moves in by this: the inner one ended at x 303, and widescreen takes what
+                                         * passes x 300 for a part of the middle and draws it there */
 
 typedef struct Place { float ax, bx, ay, by; } Place;      /* x' = ax * x + bx */
 typedef struct Panel { uint32_t at; int place; } Panel;    /* the guest object, and which of the 8 places */
@@ -128,7 +130,7 @@ static void places(int out[EW_MAX_SLOTS])
     for (k = 0; k < EW_MAX_SLOTS; k++) out[k] = (int)k;
     if (!(MEM8(MATCH_MODE) & 2u)) return;
     for (k = 0; k < g_ew_slots; k++) {
-        uint32_t side = (MEM8(rec_at(k) + REC_SIDE) & 4u) ? 1u : 0u;
+        uint32_t side = eightway_side(k) ? 1u : 0u;
         if (used[side] >= 4u) side ^= 1u;
         out[k] = row[side][used[side]++];
     }
@@ -172,9 +174,15 @@ static void build(uint32_t hud, const int place[EW_MAX_SLOTS])
 {
     uint32_t k, names = EW_BASE + EW_HUD_NAMES_OFF, own[4], made = 0;
     Place p;
-    for (k = 0; k < g_ew_slots; k++) {          /* 5..8 carry the name of the fighter they copy */
+    for (k = 0; k < g_ew_slots; k++) {          /* 5..8: their fighter's name, a copy its source's */
         uint32_t from = MEM32(PANELS + 4u * (k < 4u ? k : g_ew_src[k] & 3u));
         memset((void *)XBOX_PTR(names + k * 0x40u), 0, 0x40u);
+        if (k >= 4u && ew_is_own(k)) {
+            char name[0x40];
+            int i, n = eightway_fighter_name((int)k, name, (int)sizeof name);
+            for (i = 0; i < n; i++) if (name[i] >= 'a' && name[i] <= 'z') name[i] -= 0x20;
+            if (n > 0) { memcpy((void *)XBOX_PTR(names + k * 0x40u), name, (size_t)n); continue; }
+        }
         if (from) memcpy((void *)XBOX_PTR(names + k * 0x40u), (const void *)XBOX_PTR(from + P_TEXTS), 0x3Fu);
     }
     for (k = 0; k < 4u; k++) {
@@ -240,7 +248,10 @@ int eightway_hud_update(uint32_t hud)
         }
         if (k >= 4u) flags_step(k);
         guest_call(sub_000B1C50, at, 0, NULL);
-        if (MEM32(rec_at(k) + REC_OUT) & 0x200u) MEM8(at + P_OUT) = 1;
+        if (MEM32(rec_at(k) + REC_OUT) & 0x200u) {
+            MEM8(at + P_OUT) = 1;
+            MEM32(at + P_SIGNS) &= ~7u;         /* no "DANGER!" any more: the word stands there */
+        }
     }
     lend_end();
     guest_call(sub_000B4A70, LETTERING, 0, NULL);
@@ -323,9 +334,20 @@ void eightway_hud_corner_word(void)
     if (s_hud && MEM32(g_esp + 4u) != 0xFFFFFFFFu && MEMF(g_esp + 8u) != 0.0f) MEMF(g_esp + 8u) *= 100.0f;
 }
 
+/* a panel is being built: its quads get their corners before it is in s_panel */
+void eightway_hud_panel(void) { if (t_place) t_panel = g_ecx; }
+
+/* the quad (its 2D object) is one of the 3 of the panel's "DANGER!" */
+static int is_sign(uint32_t object)
+{
+    uint32_t sign = t_panel + P_SIGN;
+    return t_panel && object && (object == MEM32(sign + 4u) || object == MEM32(sign + 0x28u) || object == MEM32(sign + 0x4Cu));
+}
+
 void eightway_hud_vertex(void)
 {
     if (!t_place) return;
+    if (is_sign(g_ecx)) MEMF(g_esp + 8u) += (MEM32(t_panel + 0x10F4u) & 1u) ? -SIGN_X : SIGN_X;
     MEMF(g_esp + 8u) = MEMF(g_esp + 8u) * t_place->ax + t_place->bx;
     MEMF(g_esp + 0xCu) = MEMF(g_esp + 0xCu) * t_place->ay + t_place->by;
 }
@@ -337,10 +359,6 @@ void eightway_hud_text(void (*draw)(void))
     if (!t_place) { draw(); return; }
     x = MEM32(text + 0x40u); y = MEM32(text + 0x44u); scale = MEM32(text + 0x68u);
     fx = MEMF(text + 0x40u); fy = MEMF(text + 0x44u);
-    if (text == t_panel + P_TEXTS + 1u * TEXT_BYTES) {      /* "DANGER!": on the name's line */
-        fx += (MEM32(t_panel + 0x10F4u) & 1u) ? -DANGER_X : DANGER_X;
-        fy = MEMF(t_panel + P_TEXTS + 0x44u);
-    }
     MEMF(text + 0x40u) = fx * t_place->ax + t_place->bx;
     MEMF(text + 0x44u) = fy * t_place->ay + t_place->by;
     MEMF(text + 0x68u) = MEMF(text + 0x68u) * t_place->ay;

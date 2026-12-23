@@ -3230,7 +3230,7 @@ void sub_000B03D0(void) { sub_000B03D0_8w(); }
 extern void sub_000B0A50_gen(void);
 void sub_000B0A50(void) { sub_000B0A50_gen(); }
 extern void sub_000B1540_gen(void);
-void sub_000B1540(void) { sub_000B1540_gen(); }
+void sub_000B1540(void) { eightway_hud_panel(); sub_000B1540_gen(); }
 extern void sub_000B1C50_gen(void);
 void sub_000B1C50(void) { sub_000B1C50_gen(); }
 extern void sub_000B2190_gen(void);
