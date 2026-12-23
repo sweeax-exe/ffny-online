@@ -330,6 +330,9 @@ or a grab that carries the finishing flag, and blind pad scripts rarely manage i
 scripted matches lasted four to eleven minutes or never ended. Two test switches fix
 that; both turn the telemetry on by themselves and are off unless set.
 
+**`RECOMP_TEST_TIME_UP_STEP=<step>`**: at that fight step the game's own time limit is on and a second away, so the
+fight ends by the time-up judge (the most points, or a draw) instead of a knockout.
+
 **`RECOMP_TEST_KO_STEP=<step>[,<winner slot>|alt]`**: from that fight step of every
 match (60 a second, counted from the match start) the loser is knocked out the game's
 own way. Every fighter but the winner gets zero health and the knockout state 0x18

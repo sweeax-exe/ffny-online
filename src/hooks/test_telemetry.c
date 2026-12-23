@@ -626,6 +626,19 @@ static void ko_step(void)
     }
 }
 
+/* RECOMP_TEST_TIME_UP_STEP=<step> (tests only): at that fight step the game's own time limit is on (5 minutes, the
+ * selector's 1) and its clock a second before it, so the fight ends by the time-up judge (sub_001A6E40, codes 0x41 and
+ * 0x45: the most points, or a draw). The same step on every PC of a room, so the lockstep stays equal. */
+static void time_up_step(void)
+{
+    static LONG64 at = -1;
+    if (at < 0) at = getenv("RECOMP_TEST_TIME_UP_STEP") ? strtoll(getenv("RECOMP_TEST_TIME_UP_STEP"), NULL, 10) : 0;
+    if (at <= 0 || s_step != at || MEM32(G_PHASE) != 1u) return;
+    MEM32(0x003B9080u) = 1u;
+    MEMF(0x003B903Cu) = 299.0f / MEMF(0x0028C798u);
+    fprintf(stderr, "[TEST-TIME] match %ld step %lld: a second before the time limit\n", (long)s_match, (long long)s_step);
+}
+
 /* RECOMP_TEST_WINDOW_STEP=<step>[,<winner slot>] (tests only): from that fight step, the window finish
  * of Crow's Office as the game makes it when a thrown fighter hits the window (sub_001DA400, match type
  * 0x11): the loser's defeat word gets 0x20, 0x3B9058 bit 0x40, the decision (sub_001A7140, result code
@@ -714,6 +727,7 @@ void defjam_test_step(void)
     }
     ko_step();
     window_step();
+    time_up_step();
     if (isolating()) {
         MEM32(SPECTATOR_COUNT) = 0;
         /* The general-purpose generator (G_RNG_UTIL) is also drawn by effects that run once per presented

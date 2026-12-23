@@ -5,7 +5,9 @@ quick:  one copy opens the QUICK MATCH of 8-way, a second joins; both ready star
         comes in during it; the fight starts by itself, the computer takes the free places; summary; back in the room; one
         leaves; the other two fight again after the short wait.
 rooms:  CREATE A ROOM in teams, two copies join by typing the code, one takes a seat in the other team, one is removed; the
-        fight, the summary, the room; the host leaves and another player is host; the next fight."""
+        fight, the summary, the room; the host leaves and another player is host; the next fight.
+old:    one copy on a relay without the mode (RECOMP_TEST_NO_8WAY): neither QUICK MATCH nor CREATE A ROOM offers it.
+offline: CREATE A ROOM's X: a fighter, then the same fight against the computer, without a room."""
 import glob
 import os
 import re
@@ -100,23 +102,27 @@ class Player:
             time.sleep(1.2)
         raise Step("copy %d is not ready: %s" % (self.i, self.ui()))
 
-    def accept_summary(self, code, secs=90):
-        """A through the summary until the room screen is back."""
-        end = time.time() + secs
-        while time.time() < end:
-            st = self.raw()
+
+def accept_summaries(players, code, secs=90):
+    """A through every copy's summary until each is back on the room screen."""
+    end = time.time() + secs
+    left = list(players)
+    while left and time.time() < end:
+        for x in list(left):
+            st = x.raw()
             u = (st.get("online") or {}).get("screen") or {}
             if u.get("code") == code and u.get("phase") == 0 and st.get("overlay") == "online":
-                return u
-            if st.get("overlay") != "online":
-                self.press("a")
-            time.sleep(1.5)
-        raise Step("copy %d: not back in the room: %s" % (self.i, self.raw()))
+                left.remove(x)
+            elif st.get("overlay") != "online":
+                x.press("a")
+        time.sleep(1.2)
+    if left:
+        raise Step("copies %s: not back in the room: %s" % ([x.i for x in left], left[0].raw()))
 
 
 def run(case="quick", timeout=900, relay_port=27900, lock_timeout=None, log=None, keep_roots=False, extra_env=None, fast_ko=1500):
     t0 = time.time()
-    n = 3
+    n = 1 if case in ("old", "offline") else 3
     s = copies.Session("eightrooms", lock_timeout=lock_timeout, log=log, keep_roots=keep_roots).open()
     result = {"scenario": "eightrooms", "case": case, "ok": False}
     done, facts = [], {}
@@ -125,7 +131,7 @@ def run(case="quick", timeout=900, relay_port=27900, lock_timeout=None, log=None
         names = ["Copy %d" % i for i in range(n)]
         tokens = s.accounts(acc_port, names)
         s.relay(relay_port, extra=["-accounts-internal", "http://127.0.0.1:%d" % (acc_port + 1)])
-        relay_log = os.path.join(s.dir, "relay0.err")
+        relay_log = os.path.join(s.dir, "relay%d.err" % (len(s.relays) - 1))
         fighters = [55, 22, 9]
         for i in range(n):
             shots = os.path.join(s.dir, "shots%d" % i)
@@ -141,6 +147,8 @@ def run(case="quick", timeout=900, relay_port=27900, lock_timeout=None, log=None
                         "RECOMP_SETTINGS": ini, "RECOMP_TEST_OPEN_ONLINE": "1", "RECOMP_TEST_KO_STEP": "%d,alt" % fast_ko,
                         "RECOMP_SCRIPT_ANCHOR": scenarios.TITLE_ANCHOR,
                         "RECOMP_OVERLAY_SHOT_DIR": shots, "RECOMP_OVERLAY_SHOT_MS": "1000"})
+            if case == "old":
+                env["RECOMP_TEST_NO_8WAY"] = "1"
             env.update(extra_env or {})
             s.launch(i, env=env, watch=scenarios.WATCH)
             time.sleep(3)
@@ -175,10 +183,37 @@ def run(case="quick", timeout=900, relay_port=27900, lock_timeout=None, log=None
         for i in range(n):
             nav.to_menu(s.control, i, timeout=150)
         for x in p:
-            x.until("the hub", lambda u: u["page"] == HUB and u["offers_8way"] == 1, 60)
+            x.until("the hub", lambda u: u["page"] == HUB and u["offers_8way"] == (case != "old"), 60)
             time.sleep(1)
         ok("hub")
-        if case == "quick":
+        if case == "old":
+            time.sleep(4)
+            seen = []
+            for _ in range(12):
+                seen.append(p[0].ui()["quick_type"])
+                p[0].press("right_trigger")
+            p[0].hub_to(HUB_CREATE)
+            p[0].press("a")
+            p[0].until("CREATE A ROOM", lambda u: u["page"] == SETTINGS)
+            for _ in range(12):
+                seen.append(p[0].ui()["settings_mode"])
+                p[0].press("dpad_right")
+            if {FFA, TEAM} & set(seen):
+                raise Step("8-way is offered: %s" % seen)
+            ok("not offered", modes=sorted(set(seen)))
+        elif case == "offline":
+            p[0].hub_to(HUB_CREATE)
+            p[0].press("a")
+            p[0].until("CREATE A ROOM", lambda u: u["page"] == SETTINGS)
+            p[0].press_until("MODE 8-way", "dpad_right", lambda u: u["settings_mode"] == FFA)
+            time.sleep(1.5)
+            p[0].press("x")
+            p[0].until("the fighters", lambda u: u["page"] == FIGHTERS)
+            time.sleep(2)
+            p[0].press("a")
+            fight_over(1, (0,))
+            ok("offline fight of 8")
+        elif case == "quick":
             for i in (0, 1):
                 p[i].press_until("QUICK MATCH's 8-way", "right_trigger", lambda u: u["quick_type"] == FFA)
                 p[i].press("a")
@@ -208,8 +243,7 @@ def run(case="quick", timeout=900, relay_port=27900, lock_timeout=None, log=None
             fight_over(1, (0, 1, 2))
             ok("fight of 8 with 5 CPU")
             time.sleep(3)
-            for i in (0, 1, 2):
-                p[i].accept_summary(code)
+            accept_summaries([p[i] for i in (0, 1, 2)], code)
             ok("back in the room")
             time.sleep(2)
             p[2].press("b")
@@ -224,8 +258,7 @@ def run(case="quick", timeout=900, relay_port=27900, lock_timeout=None, log=None
             fight_over(2, (0, 1))
             ok("second fight")
             time.sleep(3)
-            for i in (0, 1):
-                p[i].accept_summary(code)
+            accept_summaries([p[i] for i in (0, 1)], code)
             ok("back in the room again")
         else:
             p[0].hub_to(HUB_CREATE)
@@ -274,8 +307,7 @@ def run(case="quick", timeout=900, relay_port=27900, lock_timeout=None, log=None
             fight_over(1, (0, stay))
             ok("team fight of 8 with 6 CPU")
             time.sleep(3)
-            for i in (0, stay):
-                p[i].accept_summary(code)
+            accept_summaries([p[i] for i in (0, stay)], code)
             ok("back in the room")
             time.sleep(2)
             p[0].press("b")
@@ -291,8 +323,7 @@ def run(case="quick", timeout=900, relay_port=27900, lock_timeout=None, log=None
             fight_over(2, (0, stay))
             ok("second fight")
             time.sleep(3)
-            for i in (0, stay):
-                p[i].accept_summary(code)
+            accept_summaries([p[i] for i in (0, stay)], code)
             ok("back in the room again")
         result["ok"] = True
     except Step as error:
@@ -313,9 +344,12 @@ def run(case="quick", timeout=900, relay_port=27900, lock_timeout=None, log=None
         scenarios._finish(s, result, t0)
         try:
             from PIL import Image
-            for b in sorted(glob.glob(os.path.join(s.dir, "shots*", "*.bmp"))):
+            for k, b in enumerate(sorted(glob.glob(os.path.join(s.dir, "shots*", "*.bmp")))):
                 try:
-                    Image.open(b).convert("RGB").save(b[:-4] + ".png")
+                    if "-" in os.path.basename(b) and ("fightchat" not in b or k % 15 == 0):    # few of the fights
+                        im = Image.open(b).convert("RGB")
+                        im.thumbnail((1280, 720))
+                        im.save(b[:-4] + ".png", compress_level=1)
                 except OSError:
                     pass
                 os.remove(b)
