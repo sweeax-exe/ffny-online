@@ -49,7 +49,7 @@ def norm4(s):
     s = s.replace('EW_PADROW(eax + ebx) + 4', 'eax + ebx + 4')
     s = unwrap(s, 'EW_MATE', lambda a: 'MEM32(%s + 8)' % a[0])
     s = s.replace('if (EW_WIDE && eightway_fallers()) { esp += 4; return; } ', '')
-    s = s.replace('if (EW_WIDE) { eightway_time_up(MEM32(esp + 4)); esp += 4; return; } ', '')
+    s = s.replace('if (EW_WIDE) { eightway_time_up(MEM32(esp + 0x44)); esp += 0x44; return; } ', '')
     s = unwrap(s, 'EW_WINNER', lambda a: a[1])
     s = unwrap(s, 'EW_RBIT', lambda a: a[1])
     s = unwrap(s, 'EW_PADROW', lambda a: a[0])

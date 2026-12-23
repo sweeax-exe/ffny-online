@@ -163,8 +163,8 @@ FUNC_SUBS = {
     # whoever the last loser faced, who may be out himself with more fighters
     'sub_001A7140': [('eax = MEM32(0x3B9084);', 'if (EW_WIDE && eightway_fallers()) { esp += 4; return; } eax = MEM32(0x3B9084);', 1),
                      ('ebx = MEM32(ecx + 0x28);', 'ebx = EW_WINNER(esi, MEM32(ecx + 0x28));', 1)],
-    # the round's time is over (teams: the side with more health)
-    'sub_001A6E40': [('edx = 0;', 'if (EW_WIDE) { eightway_time_up(MEM32(esp + 4)); esp += 4; return; } edx = 0;', 1)],
+    # the round's time is over (teams: the side with more health): the hook stands after the function's esp -= 0x40
+    'sub_001A6E40': [('edx = 0;', 'if (EW_WIDE) { eightway_time_up(MEM32(esp + 0x44)); esp += 0x44; return; } edx = 0;', 1)],
     # the result entry's winner / loser bits: 4 slots each, none for slots 4..
     'sub_001A6A80': [('SET_LO16(ebp, MEM16(esp + ebp * 2 + 0xC));', 'SET_LO16(ebp, EW_RBIT(ebp, MEM16(esp + ebp * 2 + 0xC)));', 2)],
     # the pads (eightway.h PADS): the AI writes its fighter's row through a base in ebx; rows 4.. start each step at rest
