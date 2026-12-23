@@ -8,7 +8,8 @@ rooms:  CREATE A ROOM in teams, two copies join by typing the code, one takes a 
         fight, the summary, the room; the host leaves and another player is host; the next fight.
 old:    one copy on a relay without the mode (RECOMP_TEST_NO_8WAY): neither QUICK MATCH nor CREATE A ROOM offers it.
 offline: CREATE A ROOM's X: a fighter, then the same fight against the computer, without a room.
-then: offline, and right after it a match for four from the game's own menus (no automatch): it must have four."""
+then: offline, and right after it a match for four from the game's own menus (no automatch): it must have four.
+again: offline, and a Rematch from the results menu: still eight."""
 import glob
 import os
 import re
@@ -132,7 +133,7 @@ MENU_FIGHT = [["Game.StartBattleMode()", "Game.ResetMatchTypeList()", "Game.Rese
 
 def run(case="quick", timeout=900, relay_port=27900, lock_timeout=None, log=None, keep_roots=False, extra_env=None, fast_ko=1500):
     t0 = time.time()
-    n = 1 if case in ("old", "offline", "then") else 3
+    n = 1 if case in ("old", "offline", "then", "again") else 3
     s = copies.Session("eightrooms", lock_timeout=lock_timeout, log=log, keep_roots=keep_roots).open()
     result = {"scenario": "eightrooms", "case": case, "ok": False}
     done, facts = [], {}
@@ -181,7 +182,7 @@ def run(case="quick", timeout=900, relay_port=27900, lock_timeout=None, log=None
                 bad = [i for i in who if not s.copies[i].alive()]
                 if bad:
                     raise Step("copy %s ended in fight %d" % (bad, k))
-                if case in ("offline", "then") and "match_start" in text(0):      # help cards and the winner's scene wait for a press
+                if case in ("offline", "then", "again") and "match_start" in text(0):      # help cards and the winner's scene wait for a press
                     p[0].press("a")
                     time.sleep(3)
                 time.sleep(0.5)
@@ -216,7 +217,7 @@ def run(case="quick", timeout=900, relay_port=27900, lock_timeout=None, log=None
             if {FFA, TEAM} & set(seen):
                 raise Step("8-way is offered: %s" % seen)
             ok("not offered", modes=sorted(set(seen)))
-        elif case in ("offline", "then"):
+        elif case in ("offline", "then", "again"):
             p[0].hub_to(HUB_CREATE)
             p[0].press("a")
             p[0].until("CREATE A ROOM", lambda u: u["page"] == SETTINGS)
@@ -228,6 +229,22 @@ def run(case="quick", timeout=900, relay_port=27900, lock_timeout=None, log=None
             p[0].press("a")
             fight_over(1, (0,))
             ok("offline fight of 8")
+            if case == "again":
+                end = time.time() + 90
+                while "battle/rematch.swf" not in text(0):
+                    if time.time() > end:
+                        raise Step("no rematch menu")
+                    p[0].press("a")
+                    time.sleep(1.2)
+                time.sleep(4)
+                at = len(text(0))
+                p[0].press("dpad_left")
+                time.sleep(0.6)
+                p[0].press("a")
+                fight_over(2, (0,))
+                if "draw loops run 8" not in text(0)[at:]:
+                    raise Step("the rematch is not a fight of 8")
+                ok("rematch of 8")
             if case == "then":
                 end = time.time() + 90
                 while "[FE-INJECT]" not in text(0).split("rule(s) armed", 1)[-1]:
