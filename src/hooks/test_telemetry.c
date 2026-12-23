@@ -195,9 +195,10 @@ static void put_slot_list(const char *name, uint32_t list)
     /* Up to four slot indices ended by -1, on the guest stack or in guest data.
      * Anything outside guest RAM is not followed. */
     if (list >= 0x10000u && list < 0x04000000u - 16u) {
-        for (i = 0; i < SLOTS; i++) {
+        int n = (int)(g_ew_slots > 4u ? g_ew_slots : SLOTS);       /* 8-way fights: up to 8 (eightway.h) */
+        for (i = 0; i < n; i++) {
             uint32_t value = MEM32(list + 4u * (uint32_t)i);
-            if (value >= SLOTS) break;
+            if (value >= (uint32_t)n) break;
             put("%s%u", first ? "" : ",", value);
             first = 0;
         }
@@ -442,6 +443,10 @@ static uint64_t fingerprint(void)
     h = hash_range(h, 0x003B8F28u, 0x003B9074u);
     h = hash_range(h, G_RNG_STATE, G_RNG_STATE + 8);
     h = hash_range(h, 0x003BFC70u, 0x003BFC70u + 4 * 0x88u);
+    if (g_ew_slots > 4u) {          /* 8-way: fighters 5.. and the slots 4..7 parts of the per-fighter tables */
+        h = hash_range(h, ACTORS + SLOTS * STRIDE, ACTORS + EW_AI_COPY_OFF + 4u * EW_AI_BYTES);
+        h = hash_range(h, ACTORS + EW_T_PADS, ACTORS + EW_T_S3C81F8 + 4u * 0x118u);
+    }
     return h;
 }
 
@@ -701,7 +706,7 @@ void defjam_test_step(void)
         /* from step 120 (after the intro) on, every step of the fight: an online start can come
          * later than step 120, and the bars refill (two-copy rematch tests, 2026-10-24) */
         if (pct > 0 && pct < 100 && s_step >= 120 && MEM32(G_PHASE) == 1)
-            for (slot = 0; slot < SLOTS; slot++)
+            for (slot = 0; slot < ko_slots(); slot++)
                 if (active(slot)) {
                     float cap = MEMF(record(slot) + F_HEALTH_MAX) * (float)pct / 100.0f;
                     if (MEMF(record(slot) + F_HEALTH) > cap) MEMF(record(slot) + F_HEALTH) = cap;
@@ -849,6 +854,7 @@ void defjam_test_result(uint32_t winners, uint32_t losers, uint32_t code)
  */
 #define PAD_TABLE     0x003B8F48u
 #define INPUT_MAX     16384
+#define INPUT_SLOTS   8               /* 4..7: 8-way fights, human slots (eightway.h) */
 
 typedef struct { int slot; LONG64 first, last; uint32_t buttons; } InputSpan;
 static InputSpan s_input[INPUT_MAX];
@@ -875,7 +881,7 @@ static void input_load(void)
         char *hash = strchr(line, '#');
         if (hash) *hash = 0;
         if (sscanf(line, "%d %lld %lld %x", &span.slot, &first, &last, &buttons) != 4) continue;
-        if (span.slot < 0 || span.slot >= SLOTS || first < 1 || last < first) continue;
+        if (span.slot < 0 || span.slot >= INPUT_SLOTS || first < 1 || last < first) continue;
         span.first = first;
         span.last = last;
         span.buttons = buttons;
@@ -891,7 +897,7 @@ static void input_load(void)
 int defjam_test_input_add(int slot, long long first, long long last, unsigned buttons)
 {
     if (s_input_count < 0) input_load();
-    if (slot < 0 || slot >= SLOTS || first < 1 || last < first || s_input_count >= INPUT_MAX) return 0;
+    if (slot < 0 || slot >= INPUT_SLOTS || first < 1 || last < first || s_input_count >= INPUT_MAX) return 0;
     s_input[s_input_count].slot = slot;
     s_input[s_input_count].first = first;
     s_input[s_input_count].last = last;
@@ -923,7 +929,7 @@ void defjam_test_input(uint32_t actor)
     if (!defjam_test_observations_enabled()) return;
     if (s_input_count < 0) input_load();
     if (!s_in_match) return;
-    if (actor < ACTORS || actor >= ACTORS + SLOTS * STRIDE || (actor - ACTORS) % STRIDE) return;
+    if (actor < ACTORS || actor >= ACTORS + INPUT_SLOTS * STRIDE || (actor - ACTORS) % STRIDE) return;
     slot = (int)((actor - ACTORS) / STRIDE);
     if (defjam_test_bot_input(actor, slot, s_step)) return;     /* RECOMP_TEST_BOT (test_bot.c) */
     if (!s_input_slots) return;
@@ -931,7 +937,10 @@ void defjam_test_input(uint32_t actor)
     for (i = 0; i < s_input_count; i++)
         if (s_input[i].slot == slot && s_step >= s_input[i].first && s_step <= s_input[i].last)
             buttons |= s_input[i].buttons;
-    MEM32(PAD_TABLE + (uint32_t)slot * 0x20u) = buttons;      /* the deliberate write; see above */
+    {   /* the deliberate write; see above */
+        uint32_t row = slot < 4 ? PAD_TABLE + (uint32_t)slot * 0x20u : eightway_pad_row((uint32_t)slot);
+        if (row) MEM32(row) = buttons;
+    }
 }
 
 void defjam_input_latency_actor(uint32_t actor, int after)

@@ -57,6 +57,12 @@ enum { EW_SETUP = 1, EW_STATE = 2, EW_DATA = 3 };
     X(S3C0494, 0x3C0494u, 0x004u, 0x0B120u, EW_STATE)  /* a pointer a fighter (sub_001B0EC0 args) */ \
     /* NOT here: 0x3C04A8 / 0x3C04E8 are 4 x 4 PAIR tables (EW_PAIR below), 0x2EF080 (weapon types, 0x14 each) and \
      * 0x2F34F8 (a radius a bone) are not per fighter: as 4-entry tables they sent bone 4.. to the wrong radius. */ \
+    X(PADS,    0x3B8F48u, 0x020u, 0x3BA00u, EW_STATE)  /* the pads the fighters read: slots 4-7 have pads 4-7 (PADMAP) */ \
+    X(PADHOLD, 0x3B8FC8u, 0x004u, 0x3BA80u, EW_STATE)  /* a pad's buttons that must be let go first (sub_001B5090) */ \
+    X(S3BF328, 0x3BF328u, 0x001u, 0x3BAA0u, EW_STATE)  /* the AI has something for the pad (sub_001B0290) */ \
+    X(S3BF420, 0x3BF420u, 0x088u, 0x3BB00u, EW_STATE)  /* AI choice weights (sub_001AD660, sub_001ADFE0) */ \
+    X(S3C1488, 0x3C1488u, 0x004u, 0x3C2C0u, EW_STATE)  /* own moves of a slot's character: how many (sub_001C1FF0) */ \
+    X(S3C81F8, 0x3C81F8u, 0x118u, 0x3C300u, EW_STATE)  /* the same: 2 x 0x8C bytes a slot */ \
     X(S340678, 0x340678u, 0x004u, 0x0B1B0u, EW_STATE)  /* speech set-up (sub_0003E170) */ \
     X(S340D3C, 0x340D3Cu, 0x0C8u, 0x0B1C0u, EW_STATE)  /* sub_000B2960 (base not confirmed) */ \
     X(S3A50A0, 0x3A50A0u, 0x010u, 0x0B4E0u, EW_STATE)  /* sub_00100BC0 */ \
@@ -113,9 +119,77 @@ static inline uint32_t ew_tend(uint32_t base, uint32_t size, uint32_t ext, uint3
 #define EW_MCOUNT(obj, v) ((g_ew_slots > 4u && (uint32_t)(obj) == EW_MATCH && (uint32_t)(v) == 4u) ? g_ew_slots \
                            : (uint32_t)(v))
 
-/* The front end's per-slot data has 4 slots: slot k >= 4 reads the slot it copies (eightway_fight_setup). */
+/* The front end's per-slot data (match + 0x2FF5C -> the game data + 0xC0) has 4 slots. A slot k >= 4 with a fighter
+ * of its own (eightway_own.c) reads the second copy of that data in the block, where slots 4-7 are entries 0-3; a slot
+ * without one reads the slot it copies (g_ew_src). */
 extern uint32_t g_ew_src[8];
+extern uint8_t g_ew_own[8];             /* 1: slot k >= 4 has a fighter of its own */
+#define EW_FE2_OFF      0x3B500u        /* the second copy: fighters 4-7 as entries 0-3 */
+#define EW_FE_BYTES     0x280u
+#define EW_WRES_OFF     0x3B800u        /* the second move animation bank (4 sets): slots 4-7 */
+#define EW_DESC_OFF     0x3B900u        /* the AI load's list of files for slots 4-7 */
+#define EW_RESULT_OFF   0x3C780u        /* lists for the result (eightway_fallers), 3 x 0x24 */
+#define EW_HIST_OFF     0x3BD40u        /* what slots 4-7 did last: 17 types x 4 slots x 5 words (0x3BFE90) */
+#define EW_HIST_BYTES   0x550u
+static inline int ew_is_own(uint32_t i) { return g_ew_slots > 4u && i >= 4u && i < 8u && g_ew_own[i]; }
+static inline uint32_t ew_fe(uint32_t base, uint32_t i) { return ew_is_own(i) ? g_ew_actors + EW_FE2_OFF : base; }
+static inline uint32_t ew_fei(uint32_t i)
+{
+    if (g_ew_slots <= 4u || i < 4u) return i;
+    return ew_is_own(i) ? i - 4u : g_ew_src[i & 7u];
+}
+#define EW_FE(base, i)  ew_fe((base), (uint32_t)(i))
+#define EW_FEI(i)       ew_fei((uint32_t)(i))
+/* a pad's row, for code that has the row's address in registers */
+#define EW_PADROW(a)    EW_IX(0x3B8F48u, 0x20u, EW_T_PADS, a)
+/* the entry of (slot, type) in the table at 0x3BFE90 (20 bytes an entry): slots 4.. run into the next type there */
+extern uint32_t g_ew_hist;              /* entries from 0x3BFE90 to the slots 4-7 part in the block */
+static inline uint32_t ew_hist(uint32_t slot, uint32_t type)
+{
+    return (g_ew_slots > 4u && slot >= 4u && slot < 8u) ? g_ew_hist + (slot - 4u) + type * 4u : slot + type * 4u;
+}
+#define EW_HIST(slot, type) ew_hist((uint32_t)(slot), (uint32_t)(type))
 #define EW_SRC(i) ((g_ew_slots <= 4u || (uint32_t)(i) < 4u) ? (uint32_t)(i) : g_ew_src[(uint32_t)(i) & 7u])
+
+/* ---- fighters 5..8 of their own (src/hooks/eightway_own.c) ----
+ *
+ * One call before Game.StartGame says who fights in slots 4..7; slots 0..3 stay the front end's (automatch.h,
+ * Controller.ControllerSetup). It holds until the next call, so a Rematch keeps it. Every value must be the same on
+ * every PC of an online match: all of it goes into the fight's state. */
+typedef struct EwFighter {
+    int fighter;        /* the fighter id of the select screen (0..255); -1: a copy of one of the first four */
+    int skin;           /* 0 the stock look, else the skin's number (fighter_skins.h) */
+    int human;          /* 1: plays from pad row 4..7 (eightway_pad_row), 0: the computer */
+    int level;          /* the computer's level 0..3 as in the options; -1: the match's */
+    int side;           /* team fights: 0 or 1; -1: with 8 slots 4, 5 on side 0 and 6, 7 on side 1, else 4, 6 / 5 */
+} EwFighter;
+/* count: fighters in the fight, 4..8. extra: slots 4..7 (NULL or count 4: the game's own 4). Game thread, in the menus. */
+void eightway_set_match(int count, const EwFighter extra[4]);
+/* The pad row fighter slot k reads each step: 8 words, +0 buttons, +4 held buttons, +8/+C left stick x/y, +10/+14
+ * right stick x/y (floats). Slots 4..7 are at rest again before each step; write them at sub_001BAA00's entry. */
+uint32_t eightway_pad_row(uint32_t slot);
+int eightway_fighter(int slot);         /* the fighter id in slot 0..7 (a copy: its source's), -1 none */
+int eightway_fighter_name(int slot, char *out, int size);   /* its display name; the length, 0 none */
+uint32_t eightway_setup_at(uint32_t slot, uint32_t first, uint32_t size);   /* a set-up table's entry of a slot */
+void eightway_start_game(void (*real)(void), uint32_t gd);  /* Game.StartGame: the set-up data of slots 4..7 first */
+void eightway_own_setup(uint32_t k);    /* fight set-up of slot k (eightway_fight_setup) */
+void eightway_own_ai(uint32_t desc);    /* the AI files of slots 4..7, before the game loads its own four */
+void eightway_own_moves(int load);      /* their move animations: after the match's, or freed with them */
+void eightway_ai_skill(void);           /* sub_000C8820: their skill */
+void eightway_pads_rest(void);
+void eightway_ai_rest(void);
+void eightway_start_pos(uint32_t rec);
+void eightway_links(uint32_t rec);
+uint32_t eightway_mate(uint32_t rec, uint32_t other);   /* other if it is a team mate of rec, else rec + 8 */
+int eightway_fallers(void);
+void eightway_time_up(uint32_t code);
+uint32_t eightway_winner(uint32_t loser, uint32_t slot);
+uint32_t eightway_standing(void);       /* bit k: slot k is not out. When the fight is decided: the winners left */
+uint32_t eightway_winners(void);        /* the same, but in team fights the whole side that won */
+void eightway_char_moves(void);
+int eightway_human(uint32_t k);         /* slot 4..7 plays from its pad row */
+int eightway_side(uint32_t k);          /* team fights: the side of slot 0..7 */
+int eightway_own_ai_ready(uint32_t k);
 
 uint32_t eightway_actors(void);         /* the block, made on first use */
 uint32_t eightway_actors_end(void);     /* end of the slots the game walks */
@@ -156,6 +230,10 @@ void eightway_ai_links(void);
 void eightway_sound_slot(void);         /* sub_00034110 entry: slots 4.. play with their source's sound slot */           /* slots 4..: the AI of the slot they copy (sub_001B0EC0) */
 
 /* A fighter slot + or - 1, wrapped over the slots the game walks (the game's `& 3`; the same for 4) */
+#define EW_WINNER(at, w) (EW_WIDE ? eightway_winner((uint32_t)(at) - 0x932u, (uint32_t)(w)) : (uint32_t)(w))
+#define EW_RBIT(k, v)   ((uint32_t)(k) < 4u ? (v) : 0u)
+/* a compare with a record's second team mate (+ 8): teams of three and four, any of its side (eightway_mate) */
+#define EW_MATE(r, o)   (EW_WIDE ? eightway_mate((uint32_t)(r), (uint32_t)(o)) : MEM32((r) + 8))
 #define EW_SWRAP(x)     ((uint32_t)((((int32_t)(x) % (int32_t)g_ew_slots) + (int32_t)g_ew_slots) % (int32_t)g_ew_slots))
 
 #define EW_BASE g_ew_actors

@@ -52,7 +52,7 @@
 
 #define ACTORS        eightway_actors()
 #define STRIDE        0x12E8u
-#define SLOTS         4
+#define SLOTS         8               /* 4..7: 8-way fights only; their records are marked empty otherwise */
 #define PAD_TABLE     0x003B8F48u
 #define G_PHASE       0x003B8F30u
 #define G_RNG_ADD     0x003C1400u   /* the match generator's additive term (from the match seed) */
@@ -551,7 +551,8 @@ int defjam_test_bot_input(uint32_t actor, int slot, long long step)
         return 0;               /* a CPU fighter: the game's own AI */
     }
     buttons = decide(slot, step);
-    base = PAD_TABLE + (uint32_t)slot * 0x20u;
+    base = slot < 4 ? PAD_TABLE + (uint32_t)slot * 0x20u : eightway_pad_row((uint32_t)slot);
+    if (!base) return 0;
     MEM32(base) = buttons;
     MEM32(base + 4) = 0;
     MEM32(base + 8) = MEM32(base + 12) = MEM32(base + 16) = MEM32(base + 20) = 0;   /* sticks at rest */

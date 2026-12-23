@@ -1639,12 +1639,13 @@ def turf(timeout=None, relay_port=27900, off=False, lock_timeout=None, log=None,
 
 def offline(type=0, venue=1, f0=55, f1=22, cpu=True, bot=None, fast_ko=600, turbo=False, timeout=420,
             extra_env=None, lock_timeout=None, log=None, fixture=None, keep_roots=False, summary=True,
-            shots_every=0, shots_from=6):
+            shots_every=0, shots_from=6, matches=1):
     """One match from the main menu by automatch: type (0 One on One, 1 Tag, 2/3 FFA), venue (feID),
     fighters f0/f1 (fighter.xml IDs), the second one a CPU unless cpu=False (then the bot or a second
     virtual pad plays it). fast_ko: the knockout step (0: fight it out). Ends after the summary.
     shots_from: the first fight capture this many seconds after the match starts (the start countdown
-    is over by 6 s; 0.5 catches its 3)."""
+    is over by 6 s; 0.5 catches its 3). matches: more than 1 plays Rematches from the results menu (the first
+    fighter has to win: a lost match shows no reward screen); the result is the first match's."""
     t0 = time.time()
     s = copies.Session("offline", lock_timeout=lock_timeout, log=log, keep_roots=keep_roots).open()
     result = {"scenario": "offline", "ok": False,
@@ -1658,6 +1659,8 @@ def offline(type=0, venue=1, f0=55, f1=22, cpu=True, bot=None, fast_ko=600, turb
         tail = [] if bot else [h.FIGHT_TAIL]
         if summary:
             tail.append(h.raw_stages(["game.getmatchsummary(=a@4+3x12"]))
+        if matches > 1:
+            tail = [rematch_tail(matches, False)]
         env = {"RECOMP_AUTOMATCH": spec, "RECOMP_SCRIPT_ANCHOR": TITLE_ANCHOR,
                "RECOMP_PAD_SCRIPT": h.build_pad_script(stages, ",".join(tail))}
         if not cpu:
@@ -1690,7 +1693,7 @@ def offline(type=0, venue=1, f0=55, f1=22, cpu=True, bot=None, fast_ko=600, turb
             elif shots_every and shot_at and time.time() >= shot_at and done_at is None:
                 _png(s, 0, "fight-%02d" % len(shots), shots)     # FFNY Studio: a series through the fight
                 shot_at = time.time() + shots_every
-            if done_at is None and (w.count("[FUNCCALL] Game.UpdateMatchRewardsPoints()") or
+            if done_at is None and (w.count("[FUNCCALL] Game.UpdateMatchRewardsPoints()") >= matches or
                                     (not summary and w.count('"event":"match_over"'))):
                 done_at = time.time() + 2
             if done_at and time.time() >= done_at:
