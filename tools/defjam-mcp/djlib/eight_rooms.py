@@ -169,6 +169,9 @@ def run(case="quick", timeout=900, relay_port=27900, lock_timeout=None, log=None
                 bad = [i for i in who if not s.copies[i].alive()]
                 if bad:
                     raise Step("copy %s ended in fight %d" % (bad, k))
+                if case == "offline" and "[TEST-KO] match" in text(0):      # the winner's scene waits for a press
+                    p[0].press("a")
+                    time.sleep(2)
                 time.sleep(0.5)
             raise Step("fight %d not over within %d s" % (k, secs))
 
