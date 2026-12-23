@@ -22,6 +22,8 @@
  * reported. RECOMP_ILLEGAL_TECH_TRACE=1 (tests, research) also writes [ITRACE] lines: every hit, and every
  * change of a fighter's state, phase or stun flag, with the fields the rules read.
  */
+/* ffny 8-way */
+#include "eightway.h"
 #include <stdio.h>
 #include <stdlib.h>
 #include <string.h>
@@ -31,7 +33,7 @@
 #include "illegal_tech_rules.h"
 #include "netplay.h"
 
-#define ACTORS      0x003B92E0u
+#define ACTORS      eightway_actors()
 #define STRIDE      0x12E8u
 #define MANAGERS    0x002FB148u     /* the game's registry; slot 0x18 the game data (new_fighters.c) */
 #define GD_FIGHTER  0x1AAAu         /* + 5 * slot: the set-up's fighter byte (fighter.xml's ID) */

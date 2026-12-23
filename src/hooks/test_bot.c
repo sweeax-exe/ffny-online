@@ -39,6 +39,8 @@
  * hits that landed are in the telemetry. Steps rollback runs again are not counted.
  *
  * Tests only: nothing here runs unless RECOMP_TEST_BOT is set. */
+/* ffny 8-way */
+#include "eightway.h"
 #include "host.h"
 #include <stdio.h>
 #include <stdlib.h>
@@ -48,7 +50,7 @@
 #include "netplay.h"
 #include "test_observations.h"
 
-#define ACTORS        0x003B92E0u
+#define ACTORS        eightway_actors()
 #define STRIDE        0x12E8u
 #define SLOTS         4
 #define PAD_TABLE     0x003B8F48u

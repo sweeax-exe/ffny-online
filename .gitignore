@@ -84,3 +84,6 @@ CLAUDE.local.md
 
 # FFNY Studio lives in the private repository sweeax-exe/ffny-studio, cloned here as studio/.
 /studio/
+
+# 8-way experiment: translated game code, written at build time
+src/hooks/eightway_reloc.c

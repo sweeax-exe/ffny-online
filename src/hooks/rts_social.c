@@ -1,6 +1,8 @@
 /* SPDX-License-Identifier: GPL-3.0-or-later
  * Copyright (c) 2026 sweeax-exe (FFNY Online) */
 /* Run the Streets' social layer, the game's side (rts_social.h). */
+/* ffny 8-way */
+#include "eightway.h"
 #include "host.h"
 #include <math.h>
 #include <stdio.h>
@@ -20,7 +22,7 @@
 #include <windows.h>
 #endif
 
-#define ACTORS      0x003B92E0u
+#define ACTORS      eightway_actors()
 #define STRIDE      0x12E8u
 #define RCAM        0x002DBF28u     /* the render camera: eye +0x10, target +0x20 */
 #define VIEWS       0x002FB148u     /* the view list; [4] the scene viewport (sub_000443D0) */

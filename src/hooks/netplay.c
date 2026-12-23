@@ -24,6 +24,8 @@
  * from what it injected itself. A player is a position 0..players-1, the game's
  * player number; in a hub room positions follow the room slots in order. */
 #define _CRT_SECURE_NO_WARNINGS
+/* ffny 8-way */
+#include "eightway.h"
 #if defined(_WIN32)
 #include <winsock2.h>
 #include <ws2tcpip.h>
@@ -579,7 +581,7 @@ uint32_t netplay_client_caps(void)
 #define MAXP          NETPLAY_MAX_PLAYERS   /* fighters in a match: positions 0..3 */
 #define ROOMSLOTS     NETPLAY_ROOM_SLOTS    /* members of a room: relay slots 0..9 */
 #define PAD_TABLE     0x003B8F48u
-#define ACTORS        0x003B92E0u
+#define ACTORS        eightway_actors()
 #define STRIDE        0x12E8u
 #define ENTRY         32
 #define MARK          0x594C504Eu   /* "NPLY" in the entry's last word */
@@ -10289,8 +10291,8 @@ static uint32_t weapon_hash(void);      /* the weapon manager, below with its up
 static unsigned g_weapon_waits;
 static unsigned g_weapon_idle;          /* weapon manager updates left out: no fight step in their game update */
 #define STEPLOG_RING 256
-static const uint32_t k_steplog_ranges[][2] = {
-    { ACTORS, ACTORS + 4u * STRIDE }, { 0x003B8F28u, 0x003B9074u }, { 0x003BE778u, 0x003BF1B8u },
+static uint32_t k_steplog_ranges[][2] = {     /* 8-way: [0] is the records, filled in at use */
+    { 0, 0 }, { 0x003B8F28u, 0x003B9074u }, { 0x003BE778u, 0x003BF1B8u },
     { 0x00376144u, 0x00376E70u },
 };
 #define STEPLOG_BYTES (4u * STRIDE + (0x003B9074u - 0x003B8F28u) + (0x003BF1B8u - 0x003BE778u) + \
@@ -10304,6 +10306,7 @@ static void steplog_keep(uint32_t s)
     uint32_t i, r, n = 0;
     if (!g_steplog && !(g_steplog = (uint8_t *)malloc((size_t)STEPLOG_RING * STEPLOG_BYTES))) return;
     at = g_steplog + (size_t)(s % STEPLOG_RING) * STEPLOG_BYTES;
+    k_steplog_ranges[0][0] = ACTORS; k_steplog_ranges[0][1] = ACTORS + 4u * STRIDE;   /* 8-way */
     for (r = 0; r < sizeof(k_steplog_ranges) / sizeof(k_steplog_ranges[0]); r++)
         for (i = k_steplog_ranges[r][0]; i < k_steplog_ranges[r][1]; i++) at[n++] = MEM8(i);
     g_steplog_step[s % STEPLOG_RING] = s;

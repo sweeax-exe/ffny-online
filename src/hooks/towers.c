@@ -2,6 +2,8 @@
  * Copyright (c) 2026 sweeax-exe (FFNY Online) */
 /* Towers (T0): the game side. See towers.h and community/tower-mode-design.md. */
 #define _CRT_SECURE_NO_WARNINGS
+/* ffny 8-way */
+#include "eightway.h"
 #include "host.h"
 #include <stdio.h>
 #include <stdlib.h>
@@ -27,7 +29,7 @@
 #include "online_data.h"
 #include "pc_settings.h"
 
-#define ACTORS          0x003B92E0u     /* the four fighter records (openworld.c, test_control.c) */
+#define ACTORS          eightway_actors()     /* the four fighter records (openworld.c, test_control.c) */
 #define STRIDE          0x12E8u
 #define F_SLOT          0x28u           /* 0xFFFFFFFF: no fighter in this record */
 #define F_HEALTH_NOW    0x350u

@@ -38,6 +38,8 @@
  * guest memory and the state below (BA), which rollback saves and loads with each save (ow_state_save/load) and
  * the online checksum folds in (ow_state_hash), so every PC computes the same. See bigarena_* below.
  */
+/* ffny 8-way */
+#include "eightway.h"
 #include "host.h"
 #include <math.h>
 #include <stdio.h>
@@ -54,7 +56,7 @@
 #include "rts_social.h"
 #include "towers.h"
 
-#define ACTORS      0x003B92E0u
+#define ACTORS      eightway_actors()
 #define STRIDE      0x12E8u
 #define PLANES_PTR  0x003BF1B8u
 #define PLANES_N    0x003BF1C0u

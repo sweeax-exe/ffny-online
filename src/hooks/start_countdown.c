@@ -16,6 +16,8 @@
  * (docs/research/fighter-record-fields.md 4). While the step is held, words 0..6 of that entry are
  * set to 0, the entry online play uses for "no input" (its first delay steps). A button held
  * through the countdown counts as pressed at the first free step, on every PC alike. */
+/* ffny 8-way */
+#include "eightway.h"
 #include <stdio.h>
 #include <stdlib.h>
 #include "host.h"
@@ -23,7 +25,7 @@
 #include "start_countdown.h"
 #include "recomp_settings.h"
 
-#define ACTORS          0x003B92E0u
+#define ACTORS          eightway_actors()
 #define STRIDE          0x12E8u
 #define F_SLOT          0x28u
 #define PAD_TABLE       0x003B8F48u     /* 4 entries of 0x20 bytes */

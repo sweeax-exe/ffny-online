@@ -17,6 +17,8 @@
  * pads are the virtual ones (RECOMP_INPUT_VIRTUAL_PADS=n with RECOMP_INPUT_NO_PADS=1), pressed
  * through xbox_HostInputScriptVirtual as the harness's scripted pads are. Nothing here runs unless
  * the variable is set, and the listener never binds anything but the loopback address. */
+/* ffny 8-way */
+#include "eightway.h"
 #include "host.h"
 #include <stdio.h>
 #include <stdlib.h>
@@ -36,7 +38,7 @@
 #include "recomp_settings.h"
 #pragma comment(lib, "ws2_32.lib")
 
-#define ACTORS      0x003B92E0u
+#define ACTORS      eightway_actors()
 #define STRIDE      0x12E8u
 #define G_PHASE     0x003B8F30u
 #define G_CLOCK_MIN 0x003B9030u

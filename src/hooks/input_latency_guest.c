@@ -1,6 +1,8 @@
 /* Guest-consumption adapter and intermediate probes for the verified USA image.
  * Fight action transitions wait for the human fighter's raw pad-table read;
  * other transitions are acknowledged on a successful XDK copy. */
+/* ffny 8-way */
+#include "eightway.h"
 #include "host.h"
 #include "input_latency.h"
 #include "input_consumption.h"
@@ -41,8 +43,8 @@ static uint32_t action_bits(const unsigned char *body)
 static int human_port(uint32_t actor)
 {
     uint32_t index;
-    if (actor < 0x003B92E0u || actor >= 0x003B92E0u + 4u*0x12E8u ||
-        (actor-0x003B92E0u)%0x12E8u || (MEM8(actor+0x937u)&1u)) return -1;
+    if (actor < eightway_actors() || actor >= eightway_actors() + 4u*0x12E8u ||
+        (actor-eightway_actors())%0x12E8u || (MEM8(actor+0x937u)&1u)) return -1;
     index=MEM32(actor+0x28u);
     if (index>=8) return -1;
     index=MEM32(0x003B9098u+index*4u);
@@ -53,7 +55,7 @@ static int in_live_fight(int port)
 {
     unsigned i;
     if (MEM32(0x003B8F30u)!=1u) return 0;
-    for (i=0;i<4;i++) if (human_port(0x003B92E0u+i*0x12E8u)==port) return 1;
+    for (i=0;i<4;i++) if (human_port(eightway_actors()+i*0x12E8u)==port) return 1;
     return 0;
 }
 

@@ -13,6 +13,8 @@
  *
  * Tests only: RECOMP_TEST_PERFECT=1 calls every decided round with a winner a perfect (the
  * banner's pictures without a scripted flawless fight). */
+/* ffny 8-way */
+#include "eightway.h"
 #include <stdio.h>
 #include <stdlib.h>
 #include <string.h>
@@ -22,7 +24,7 @@
 #include "fight_hud_rules.h"
 #include "netplay.h"
 
-#define ACTORS          0x003B92E0u
+#define ACTORS          eightway_actors()
 #define STRIDE          0x12E8u
 #define F_SLOT          0x28u           /* 0xFFFFFFFF: the slot is unused */
 #define F_HEALTH        0x350u

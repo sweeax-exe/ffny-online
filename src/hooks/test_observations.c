@@ -7,6 +7,8 @@
  * frames. A zero-health observation is NOT a KO assertion. Fighter IDs,
  * positions, round state and event-aligned PCM remain to be mapped.
  */
+/* ffny 8-way */
+#include "eightway.h"
 #include "host.h"
 #include <stdio.h>
 #include <stdlib.h>
@@ -15,7 +17,7 @@
 #include "recomp/gen/recomp_types.h"
 #include "test_observations.h"
 
-#define ACTORS 0x003B92E0u
+#define ACTORS eightway_actors()
 #define STRIDE 0x12E8u
 static volatile LONG64 updates;
 static HOST_TLS uint32_t pending_actor, pending_caller;

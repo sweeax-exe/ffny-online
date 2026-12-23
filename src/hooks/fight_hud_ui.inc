@@ -354,6 +354,9 @@ float fh_arena_notice_t(const OwHudView &a)
 
 }   // namespace
 
+/* ffny 8-way */
+#include "eightway_hud_ui.inc"   // FFNY 8-Way: bars for fighters 5..8
+
 // Once a frame, with the overlay closed and no versus screen up: true when a banner or tags are to be drawn.
 bool fight_hud_wanted()
 {
@@ -437,7 +440,8 @@ bool fight_hud_wanted()
                     FH.arena.score_limit);
         }
     }
-    return FH.banner || FH.tags || FH.boss || FH.count >= 0 || FH.arena_on || FH.arena_won;
+    bool ew = ew_hud_wanted(hud_up);   // FFNY 8-Way
+    return FH.banner || FH.tags || FH.boss || FH.count >= 0 || FH.arena_on || FH.arena_won || ew;
 }
 
 // A call-out on the band at cy: slammed in (large to its size over the first 0.16 of t), held, faded over the last
@@ -555,6 +559,7 @@ void fh_arena(ImDrawList *dl, ImVec2 display)
 
 void draw_fight_hud(ImDrawList *dl, ImVec2 display)
 {
+    ew_hud_draw(dl, display);   // FFNY 8-Way
     if (FH.arena_on || FH.arena_won) fh_arena(dl, display);
     if (FH.tags) fh_tags(dl, display);
     if (FH.boss) fh_boss_tag(dl, display);

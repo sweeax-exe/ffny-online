@@ -18,6 +18,8 @@
  * climber's must not, or nothing is written. Tests: RECOMP_TEST_TOWERS_AI=off (only the numbers, the game's own
  * data), def=<1..5> (the defence proficiencies' target), skill=<1..100> (the skill, every floor from 7). */
 #define _CRT_SECURE_NO_WARNINGS
+/* ffny 8-way */
+#include "eightway.h"
 #include "host.h"
 #include <stdio.h>
 #include <stdlib.h>
@@ -32,7 +34,7 @@
 #define AI_SKILL(s)         (AI_SLOT_BLOCK(s) + 0x7CCu)
 #define AI_SLOT_PTR(s)      (0x003C0494u + 4u * (uint32_t)(s))     /* what sub_001B1CA0 takes the block from */
 #define G_CPU_FLAG(s)       (0x003B9088u + 4u * (uint32_t)(s))
-#define ACTORS              0x003B92E0u
+#define ACTORS              eightway_actors()
 #define STRIDE              0x12E8u
 #define F_SLOT              0x28u
 #define F_STATE             0x30u

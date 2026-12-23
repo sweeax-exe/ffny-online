@@ -18,6 +18,8 @@
  * the launcher; the grid picture through the chooseF2/3/4 patch of scripts/apt-patch.py). The template is the
  * gameplay basis only. Nothing is saved and no profile changes: an unlock is the answer's only. */
 #define _CRT_SECURE_NO_WARNINGS
+/* ffny 8-way */
+#include "eightway.h"
 #include "host.h"
 #include <stdio.h>
 #include <stdlib.h>
@@ -204,7 +206,7 @@ static int new_fighter_core(int fe_id)
 #define GD_BLAZIN_COPY  0x40u           /* the game's second copy of each key */
 #define CHAR_INDEX      0x003B90B8u     /* + 4 * slot (sub_000871F0: setup core - 1) */
 #define SLOT_CORE       0x003B9278u     /* + 4 * slot: the set-up's coreID as the AI file picker reads it */
-#define RECORDS         0x003B92E0u     /* the four fighter records, 0x12E8 bytes each */
+#define RECORDS         eightway_actors()     /* the four fighter records, 0x12E8 bytes each */
 #define RECORD_SIZE     0x12E8u
 #define REC_SLOT        0x28u
 #define REC_CHAR_INDEX  0x2Cu

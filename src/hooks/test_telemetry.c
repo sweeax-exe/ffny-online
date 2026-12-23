@@ -28,6 +28,8 @@
  *     has its own golden stream;
  *   RECOMP_TEST_INPUT=<file>  replaces a fighter's pad input, step by step (below).
  */
+/* ffny 8-way */
+#include "eightway.h"
 #include "host.h"
 #include <stdarg.h>
 #include <stdio.h>
@@ -42,7 +44,7 @@
 #include "input_latency.h"
 #include "input_consumption.h"
 
-#define ACTORS        0x003B92E0u
+#define ACTORS        eightway_actors()
 #define STRIDE        0x12E8u
 #define SLOTS         4
 #define STATE_PERIOD  30            /* fight steps between [TEST-STATE] samples */
@@ -545,6 +547,10 @@ static void call_set_state(uint32_t rec, uint32_t state)
 
 static int ko_free(uint32_t state) { return state == 1u; }      /* standing or walking */
 
+/* the fighters the knockout looks at: 4, or as many as the 8-way test build walks (eightway.h) */
+static int ko_slots(void) { return (int)(g_ew_slots > 4u ? g_ew_slots : SLOTS); }
+static int ko_side(int slot) { return g_ew_slots > 4u ? (MEM8(record(slot) + 0x937u) & 4u) != 0 : slot / 2; }
+
 static void ko_step(void)
 {
     static int parsed;
@@ -567,7 +573,7 @@ static void ko_step(void)
     }
     if (at <= 0 || s_step < at || MEM32(G_PHASE) != 1u) return;
     if (winner_arg == -2) {     /* the human fighters out, each once it stands free; the CPU fighters stand */
-        for (slot = 0; slot < SLOTS; slot++) {
+        for (slot = 0; slot < ko_slots(); slot++) {
             uint32_t r = record(slot);
             if (!active(slot) || is_cpu(slot)) continue;
             if (MEM32(r + F_STATE) == STATE_KO || (MEM16(r + F_DEFEAT) & 0x201u)) continue;     /* 0x200: out */
@@ -592,10 +598,10 @@ static void ko_step(void)
         towers_online_view(&tf);
         if (team && tf.on && lf && *lf && atoi(lf) == tf.floor) winner = 2;
     }
-    if (winner < 0 || winner >= SLOTS || !active(winner)) return;
-    for (slot = 0; slot < SLOTS; slot++) {
+    if (winner < 0 || winner >= ko_slots() || !active(winner)) return;
+    for (slot = 0; slot < ko_slots(); slot++) {
         uint32_t r = record(slot);
-        if (!active(slot) || slot == winner || (team && slot / 2 == winner / 2)) continue;
+        if (!active(slot) || slot == winner || (team && ko_side(slot) == ko_side(winner))) continue;
         if (MEM32(r + F_STATE) == STATE_KO || (MEM16(r + F_DEFEAT) & 1u)) continue;
         losers |= 1 << slot;
         if (!ko_free(MEM32(r + F_STATE))) ready = 0;
@@ -603,7 +609,7 @@ static void ko_step(void)
     if (!losers) return;
     if (!ko_free(MEM32(record(winner) + F_STATE))) ready = 0;
     if (!ready && s_step < at + KO_GRACE) return;
-    for (slot = 0; slot < SLOTS; slot++) {
+    for (slot = 0; slot < ko_slots(); slot++) {
         uint32_t r = record(slot);
         if (!(losers & (1 << slot))) continue;
         MEMF(r + F_HEALTH) = 0.0f;

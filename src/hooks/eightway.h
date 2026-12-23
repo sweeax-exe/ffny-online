@@ -1,0 +1,168 @@
+/* FFNY 8-Way: the fighter records, moved out of the game's fixed 4-slot block.
+ *
+ * The game kept 4 records at 0x3B92E0 + slot*0x12E8, with other data straight after slot 3 (0x3BDE80),
+ * so there was no room for more. They now live in a block of EW_MAX_SLOTS records from the guest heap.
+ * Every game function that addressed the old block runs from a moved copy (src/hooks/eightway_reloc.c,
+ * written at build time by tools/eightway-reloc.py), and the hooks read ACTORS through eightway_actors().
+ */
+#ifndef EIGHTWAY_H
+#define EIGHTWAY_H
+#include <stdint.h>
+#ifdef __cplusplus
+extern "C" {
+#endif
+
+/* The block (eightway.c places it): the 8 records, then the EXTENSIONS of the match set-up's per-slot tables (their
+ * slots 4-7; slots 0-3 stay in the game's own tables). tools/eightway-reloc.py reads EW_TABLES from this file:
+ * keep one entry a line. */
+#define EW_BLOCK_BYTES  0x40000u        /* 256 KB: records, table extensions, 4 more fighter objects */
+#define EW_OLD_ACTORS   0x003B92E0u     /* where the game had them */
+#define EW_STRIDE       0x12E8u         /* one record */
+#define EW_MAX_SLOTS    8               /* room in the new block */
+/* slots the game's loops walk: RECOMP_8WAY_FIGHTERS (4..8, default 4), read when the block is made */
+#define EW_GAME_SLOTS   g_ew_slots
+
+/* X(name, game address, entry size, offset of the slots 4-7 extension in the block, kind): the game's 4-entry
+ * per-fighter tables. They do NOT move (the set-up is copied as one block and read through a pointer: v4 moved them
+ * and lost every binding). Slots 0-3 stay in the game's table; slots 4-7 go to the extension through EW_IX (an
+ * indexed access) or a walking pointer stepped through EW_IX. EW_SETUP extensions sit in a MIRROR of the whole set-up
+ * (0x3B9078..0x3B92DC at block offset EW_MIRROR), so a pointer walking one table that reads another at a fixed
+ * distance (sub_000C8820: AI core walker, CPU flag at -0x1F0) still lands right for slots 4-7; fight set-up copies
+ * the whole set-up there first. Kinds: EW_SETUP filled at fight set-up from the slot
+ * a new fighter copies; EW_STATE fight state, cleared at fight set-up; EW_DATA the game's own data, copied from
+ * slots 0-3 when the block is made. tools/eightway-reloc.py reads this list: keep one entry a line. */
+enum { EW_SETUP = 1, EW_STATE = 2, EW_DATA = 3 };
+#define EW_SETUP_START  0x3B9078u       /* the match set-up the front end fills (sub_000871F0: 0x99 words) */
+#define EW_SETUP_BYTES  0x264u
+#define EW_MIRROR       0x9800u         /* its mirror in the block: slots 4-7 where the game has 0-3 */
+#define EW_TABLES(X) \
+    X(CPU,     0x3B9088u, 0x004u, 0x09810u, EW_SETUP)  /* 1 = CPU fighter (towers_ai G_CPU_FLAG) */ \
+    X(PADMAP,  0x3B9098u, 0x004u, 0x09820u, EW_SETUP)  /* the pad entry of each fighter slot, -1 none */ \
+    X(LEVEL,   0x3B90A8u, 0x004u, 0x09830u, EW_SETUP)  /* CPU difficulty */ \
+    X(CHAR,    0x3B90B8u, 0x004u, 0x09840u, EW_SETUP)  /* character index, -1 empty slot */ \
+    X(BIND,    0x3B90C8u, 0x018u, 0x09850u, EW_SETUP)  /* button bindings, 6 words (sub_001BA760) */ \
+    X(BLK1C,   0x3B9128u, 0x01Cu, 0x098B0u, EW_SETUP)  /* 7 words a slot (sub_001B2090) */ \
+    X(START,   0x3B9228u, 0x00Cu, 0x099B0u, EW_SETUP)  /* start position x,y,z (sub_001B2130) */ \
+    X(T258,    0x3B9258u, 0x004u, 0x099E0u, EW_SETUP)  /* sub_001B2240 */ \
+    X(T268,    0x3B9268u, 0x004u, 0x099F0u, EW_SETUP)  /* sub_001B22D0, sub_001B2360 */ \
+    X(CORE,    0x3B9278u, 0x004u, 0x09A00u, EW_SETUP)  /* the AI file picker's core ID */ \
+    X(BLK10,   0x3B9288u, 0x010u, 0x09A10u, EW_SETUP)  /* 4 words a slot (new_fighters.c) */ \
+    X(HCAP,    0x3B92CCu, 0x004u, 0x09A54u, EW_SETUP)  /* health handicap, used when 0x3B92C8 != 0 */ \
+    X(S3BE160, 0x3BE160u, 0x130u, 0x09A80u, EW_STATE)  /* fight init clears 4 x 0x130 (sub_001A4D90) */ \
+    X(WEAPONS, 0x3BE778u, 0x290u, 0x09F40u, EW_STATE)  /* weapon table, 4 x 0xA4 a fighter (sub_001A3D50) */ \
+    X(S3BF730, 0x3BF730u, 0x098u, 0x0A980u, EW_STATE)  /* sub_001B28E0, sub_001B2E70 */ \
+    X(S3BF990, 0x3BF990u, 0x0B8u, 0x0ABE0u, EW_STATE)  /* walked from +0x80 (sub_001AD380) */ \
+    X(S3BFC70, 0x3BFC70u, 0x088u, 0x0AEC0u, EW_STATE)  /* sub_001AE0C0, sub_001AF9E0 */ \
+    X(S3C0450, 0x3C0450u, 0x010u, 0x0B0E0u, EW_STATE)  /* sub_001B0EC0, sub_001B0FB0 */ \
+    X(S3C0494, 0x3C0494u, 0x004u, 0x0B120u, EW_STATE)  /* a pointer a fighter (sub_001B0EC0 args) */ \
+    /* NOT here: 0x3C04A8 / 0x3C04E8 are 4 x 4 PAIR tables (EW_PAIR below), 0x2EF080 (weapon types, 0x14 each) and \
+     * 0x2F34F8 (a radius a bone) are not per fighter: as 4-entry tables they sent bone 4.. to the wrong radius. */ \
+    X(S340678, 0x340678u, 0x004u, 0x0B1B0u, EW_STATE)  /* speech set-up (sub_0003E170) */ \
+    X(S340D3C, 0x340D3Cu, 0x0C8u, 0x0B1C0u, EW_STATE)  /* sub_000B2960 (base not confirmed) */ \
+    X(S3A50A0, 0x3A50A0u, 0x010u, 0x0B4E0u, EW_STATE)  /* sub_00100BC0 */ \
+    X(S3C13C8, 0x3C13C8u, 0x001u, 0x0B520u, EW_STATE)  /* a byte a fighter (sub_001B95F0) */ \
+    X(S3B85C0, 0x3B85C0u, 0x004u, 0x0B540u, EW_STATE)  /* sub_001B3110: slot 7 wrote 1.0 over the move record size 0x3B85DC (2026-12-23) */
+
+/* Tables INSIDE an object, reached as a register + a member offset (+ index): XM(name, member offset, the absolute
+ * address of the table in the one object that has it, entry size, extension offset). The match object is the
+ * global at 0x349760, so its member tables have fixed addresses too; any other object's address is left alone. */
+#define EW_MEMBERS(XM) \
+    XM(FIGHTERS, 0x2B9C0u, 0x375120u, 0x004u, 0x0B680u)  /* match 0x349760: a pointer to each slot's fighter object */
+
+/* The match object EMBEDS 4 fighter objects (this + 0x540 + slot * 0xAD20, 44 KB each); slots 4-7 get theirs here,
+ * built with the game's constructor sub_000624D0 (eightway_fight_setup). */
+#define EW_MATCH        0x349760u
+#define EW_FOBJ_SIZE    0xAD20u
+#define EW_OBJS         0x10000u        /* 4 x 0xAD20 = 0x2B480 */
+
+#define EW_X_ENUM(n, old, size, off, kind) EW_T_##n = (off),
+enum { EW_TABLES(EW_X_ENUM) EW_T_END_ };
+
+extern uint32_t g_ew_actors;
+extern uint32_t g_ew_slots;             /* fighter slots the game walks (RECOMP_8WAY_FIGHTERS, 4..8) */
+
+/* An indexed per-fighter table access (entry 0's address + a register term), or a pointer walking one: slots 0-3
+ * and anything that is not a slot index (the menu's pointer arithmetic runs through the same addresses) keep the
+ * game's address; slots 4-7 go to the table's extension. Only when more than 4 fighters are set: with the default
+ * 4 it NEVER changes an address, whatever EW_TABLES says (some entries are from a scan, not yet confirmed). */
+static inline uint32_t ew_ix(uint32_t base, uint32_t size, uint32_t ext, uint32_t a)
+{
+    uint32_t off = a - base;
+    if (g_ew_slots <= 4u || off < 4u * size || off >= 8u * size) return a;
+    return g_ew_actors + ext + (off - 4u * size);
+}
+#define EW_IX(base, size, ext, a) ew_ix((base), (size), (ext), (uint32_t)(a))
+
+/* The end of a loop walking a table (old end + field): with more than 4 fighters the walker carries on in the
+ * extension, so the loop ends after slot g_ew_slots-1 there (sub_000C8820 never stopped, 2026-12-08). */
+static inline uint32_t ew_tend(uint32_t base, uint32_t size, uint32_t ext, uint32_t field)
+{
+    if (g_ew_slots <= 4u) return base + 4u * size + field;
+    return g_ew_actors + ext + (g_ew_slots - 4u) * size + field;
+}
+#define EW_TEND(base, size, ext, field) ew_tend((base), (size), (ext), (field))
+
+/* `slot * 0xAD20 + this` in the match code (sub_0008B440): slots 4-7 land on the 8-way fighter objects (minus 0x540,
+ * since the code adds 0x540 or reads +0x54C from it). */
+#define EW_OBJ(a) ew_ix(EW_MATCH, EW_FOBJ_SIZE, EW_OBJS - 0x540u, (uint32_t)(a))
+
+/* The match's fighter count (match+0xC, 2..4 from the menu) as the loops that must include slots 4.. read it
+ * (COUNT_RAISE in the tool). Everything else keeps 4: raising match+0xC itself ran every fighter loop of the match
+ * a 5th time and slot 4 overwrote the timer, camera, strings and attack state (2026-12-09). Only the match object,
+ * only when it was set up for 4. */
+#define EW_MCOUNT(obj, v) ((g_ew_slots > 4u && (uint32_t)(obj) == EW_MATCH && (uint32_t)(v) == 4u) ? g_ew_slots \
+                           : (uint32_t)(v))
+
+/* The front end's per-slot data has 4 slots: slot k >= 4 reads the slot it copies (eightway_fight_setup). */
+extern uint32_t g_ew_src[8];
+#define EW_SRC(i) ((g_ew_slots <= 4u || (uint32_t)(i) < 4u) ? (uint32_t)(i) : g_ew_src[(uint32_t)(i) & 7u])
+
+uint32_t eightway_actors(void);         /* the block, made on first use */
+uint32_t eightway_actors_end(void);     /* end of the slots the game walks */
+void eightway_fight_setup(void);        /* fight init (sub_001A4D90's entry): slots 4.. as copies, CPU */
+
+/* Every moved function starts with EW_ENTER(its guest address). RECOMP_8WAY_GUARD=1 (Debug FFNY 8-Way.bat) then
+ * checks the watched memory (eightway.c) at each entry and logs the moved functions that ran when it changed. */
+extern int g_ew_guard;
+void eightway_guard(uint32_t fn);
+void eightway_trace(const char *what);   /* RECOMP_8WAY_GUARD: who called (entry hooks, eightway-merge.py TRACE) */
+#define EW_ENTER(fn) do { if (!g_ew_actors) eightway_actors(); if (g_ew_guard) eightway_guard(fn); } while (0)
+
+/* The two 4 x 4 PAIR tables (fighter a against fighter b, a float each): 0x3C04A8 the angle, 0x3C04E8 the distance
+ * (sub_001B3EA0 fills them every step; the attack, block and AI code read them). Index (a * 4 + b), so slot 4 ran
+ * into the next row (P1 could not be hit, 2026-12-11). With more than 4 fighters they are 8 x 8 in the block: the
+ * moved code multiplies by EW_PW, shifts by EW_PSH and reads through EW_PAIR (tools/eightway-reloc.py, pair pass).
+ * With 4 every one of them is the game's own value and address. */
+#define EW_WIDE         (g_ew_slots > 4u)
+#define EW_PW           (EW_WIDE ? 8u : 4u)
+#define EW_PSH          (EW_WIDE ? 3u : 2u)
+#define EW_PAIR_A_OFF   0xC000u         /* 8 x 8 floats */
+#define EW_PAIR_B_OFF   0xC100u
+#define EW_PAIR(v)      (EW_WIDE ? g_ew_actors + ((uint32_t)(v) >= 0x3C04E8u ? EW_PAIR_B_OFF + (uint32_t)(v) - 0x3C04E8u \
+                                                   : EW_PAIR_A_OFF + (uint32_t)(v) - 0x3C04A8u) : (uint32_t)(v))
+/* The fighter lists of sub_001C5B50 (who an attack can reach): its callers keep 4 words on their stack. The weapon
+ * check (sub_001AB2A0, every fighter) gets 8 here instead; eightway_targets() fills the others with the nearest. */
+#define EW_LIST9_OFF    0xC200u         /* 8 words */
+#define EW_AI_COPY_OFF  0xD000u         /* slots 4-7: a copy of the slot AI they share (eightway_ai_links) */
+#define EW_AI_BYTES     0x890u
+#define EW_LIST_SCR_OFF 0xC240u         /* 4 words, eightway_targets' own */
+#define EW_LIST9(a)     (EW_WIDE ? g_ew_actors + EW_LIST9_OFF : (uint32_t)(a))
+extern uint32_t g_ew_view;              /* the 4 records sub_001C5B50's moved copy looks at (eightway_targets) */
+void eightway_targets(void);
+uint32_t eightway_decided(void);        /* sub_001A6750 for more than 4 fighters */
+/* fighters 5..8 for the overlay (eightway_hud_ui.inc): the game's HUD has 4 panels */
+typedef struct EwHudFighter { int slot, source; float health, v0, v1, v2, v3; } EwHudFighter;
+int eightway_hud_extra(EwHudFighter *out, int max);
+void eightway_ai_links(void);
+void eightway_sound_slot(void);         /* sub_00034110 entry: slots 4.. play with their source's sound slot */           /* slots 4..: the AI of the slot they copy (sub_001B0EC0) */
+
+/* A fighter slot + or - 1, wrapped over the slots the game walks (the game's `& 3`; the same for 4) */
+#define EW_SWRAP(x)     ((uint32_t)((((int32_t)(x) % (int32_t)g_ew_slots) + (int32_t)g_ew_slots) % (int32_t)g_ew_slots))
+
+#define EW_BASE g_ew_actors
+#define EW_END  (g_ew_actors + (uint32_t)EW_GAME_SLOTS * EW_STRIDE)
+
+#ifdef __cplusplus
+}
+#endif
+#endif

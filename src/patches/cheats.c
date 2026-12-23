@@ -44,6 +44,8 @@
  *                             crib screen
  */
 #define _CRT_SECURE_NO_WARNINGS
+/* ffny 8-way */
+#include "hooks/eightway.h"
 #include "host.h"
 #include <math.h>
 #include <stdio.h>
@@ -66,7 +68,7 @@
 #define S_STYLE_ID     0x143u
 #define STYLE_TABLE    0x002EBF6Fu       /* GameCoreFightStyleToID's byte table */
 
-#define ACTORS         0x003B92E0u
+#define ACTORS         eightway_actors()
 #define STRIDE         0x12E8u
 #define SLOTS          4
 #define F_SLOT         0x28u

@@ -19,6 +19,8 @@
  *
  * [graphics] occluder_fade = true (default) / false; RECOMP_OCCLUDER_FADE=0 forces it off;
  * RECOMP_OCCLUDER_TRACE=1 logs what it picks. */
+/* ffny 8-way */
+#include "eightway.h"
 #include "host.h"
 #include <stdio.h>
 #include <stdlib.h>
@@ -30,7 +32,7 @@
 int recomp_settings_get(const char *section, const char *key, int def);
 
 #define CAM_DIRECTOR  0x003772A4u
-#define ACTORS        0x003B92E0u
+#define ACTORS        eightway_actors()
 #define STRIDE        0x12E8u
 #define VIEWPROJ      0x003A5260u
 

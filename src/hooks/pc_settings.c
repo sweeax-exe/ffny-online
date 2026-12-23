@@ -1378,6 +1378,7 @@ int pc_settings_init(void)
     /* FFNY Online's synced community packs (pc_content.c): beneath the player's own texture packs. */
     pc_content_start(have_root ? root : NULL);
     pc_language_start(have_root ? root : NULL, "game");
+    { extern void eightway_stages_start(void); eightway_stages_start(); }   /* ffny 8-way stages */
 
     /* [debug] unlock_all: src/patches/dev_unlock.c reads the variable once the game runs. */
     if (!getenv("RECOMP_UNLOCK_ALL") && recomp_settings_get("debug", "unlock_all", 0))

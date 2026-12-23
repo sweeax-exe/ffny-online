@@ -16,6 +16,8 @@
  * strikes or grabs on its own, is knocked out (0x18) or the match is set up again. Steps run again by rollback are skipped
  * (netplay_rerunning), so online the log follows the steps as first run.
  */
+/* ffny 8-way */
+#include "eightway.h"
 #include <stdio.h>
 #include <stdlib.h>
 #include <string.h>
@@ -26,7 +28,7 @@
 #include "netplay.h"
 #include "illegal_tech.h"
 
-#define ACTORS      0x003B92E0u
+#define ACTORS      eightway_actors()
 #define STRIDE      0x12E8u
 #define F_STATE     0x30u
 #define F_PHASE     0x34u

@@ -19,6 +19,8 @@
  *   followed in X and Z, its half 3-D diagonal clamped to 20..80 for the distance. The view is the
  *   director's eye (+4) and target (+0x10). Everything it reads is simulation state, so every PC
  *   computes the same camera unless that state or the tuning differs. */
+/* ffny 8-way */
+#include "eightway.h"
 #include "host.h"
 #include <stdio.h>
 #include <stdlib.h>
@@ -27,7 +29,7 @@
 #define CAM_DIRECTOR  0x003772A4u   /* CLogic (0x349760) + 0x2DB44 */
 #define CAM_SLOTS     0x00340D70u
 #define CAM_STRIDE    0xC8u
-#define ACTORS        0x003B92E0u
+#define ACTORS        eightway_actors()
 #define STRIDE        0x12E8u
 
 static void camera_line(const char *why, long long step)
