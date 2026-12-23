@@ -5982,8 +5982,9 @@ static void send_live_pad(ULONGLONG now)
     send_data(p, (int)sizeof(p));
 }
 
-/* RECOMP_NETPLAY_LAG_MS=<ms>[,<jitter ms>] (tests): what arrives is handled that much later, so
- * two copies on one PC play as if far apart. In order: jitter delays, it does not reorder. */
+/* RECOMP_NETPLAY_LAG_MS=<ms>[,<jitter ms>[,<loss %>]] (tests): what arrives is handled that much later, so
+ * two copies on one PC play as if far apart. In order: jitter delays, it does not reorder. With a loss, that share of
+ * what arrives in a fight is dropped, whatever it is. */
 /* 1 unless this is a King of the Hill room where this PC does not fight right now. */
 static int koth_fighting_here(void)
 {
@@ -6021,7 +6022,7 @@ static int pc_id_for_relay(uint8_t id[16])
 
 #define LAG_QUEUE 1024
 static uint8_t lag_buf[LAG_QUEUE][1500];
-static int lag_len[LAG_QUEUE], lag_head, lag_n, lag_ms = -1, lag_jitter;
+static int lag_len[LAG_QUEUE], lag_head, lag_n, lag_ms = -1, lag_jitter, lag_loss;
 static ULONGLONG lag_due[LAG_QUEUE];
 
 static DWORD WINAPI net_thread(LPVOID unused)
@@ -6032,7 +6033,9 @@ static DWORD WINAPI net_thread(LPVOID unused)
         const char *v = getenv("RECOMP_NETPLAY_LAG_MS");
         lag_ms = v ? atoi(v) : 0;
         lag_jitter = v && strchr(v, ',') ? atoi(strchr(v, ',') + 1) : 0;
-        if (lag_ms > 0) fprintf(stderr, "[NETPLAY] tests: arriving packets held %d ms (+0..%d)\n", lag_ms, lag_jitter);
+        if (lag_jitter && strchr(strchr(v, ',') + 1, ',')) lag_loss = atoi(strchr(strchr(v, ',') + 1, ',') + 1);
+        if (lag_ms > 0) fprintf(stderr, "[NETPLAY] tests: arriving packets held %d ms (+0..%d), %d%% lost in a fight\n", lag_ms, lag_jitter,
+                                lag_loss);
     }
     {   /* named for crash reports (main.c prints the thread's name) */
         typedef HRESULT (WINAPI *SetThreadDescriptionFn)(HANDLE, PCWSTR);
@@ -6398,7 +6401,7 @@ static DWORD WINAPI net_thread(LPVOID unused)
             got = 0;
         }
         if (got > 0 && lag_ms > 0) {        /* tests: hold every arriving packet for a while */
-            if (lag_n < LAG_QUEUE) {
+            if (lag_n < LAG_QUEUE && !(lag_loss && N.match_seen && rand() % 100 < lag_loss)) {
                 int at = (lag_head + lag_n++) % LAG_QUEUE;
                 memcpy(lag_buf[at], b, (size_t)got);
                 lag_len[at] = got;
@@ -11244,8 +11247,7 @@ static void step_run(void)
          * the step and the field where the PCs of a desynced match part (the checksum goes out every 60) */
         static int steplog = -1;
         if (steplog < 0) steplog = getenv("RECOMP_NETPLAY_STEPLOG") != NULL;
-        if (steplog && N.resim) steplog_keep(s);   /* the ring holds each step's latest run, the one that becomes final */
-        if (steplog && !N.resim) {
+        if (steplog) {          /* a step rollback runs again gets another line: a step's last one is what became final */
             static const uint32_t fields[] = { 0x30, 0x44, 0x48, 0x4C, 0x54, 0x350 };
             char line[700];
             int n, slot;
@@ -11253,7 +11255,7 @@ static void step_run(void)
             {   /* and the crowd's records the fighters read (spectator-shove.md): a part of its own */
                 uint32_t h = 2166136261u, kk, recs = MEM32(0x003494E4u), count = MEM32(0x003494E0u);
                 for (kk = 0; recs && kk < count * 0x34u && kk < 0x4000u; kk++) h = (h ^ MEM8(recs + kk)) * 16777619u;
-                n = snprintf(line, sizeof(line), "[STEPHASH] %08X %u crowd %08X", N.match, s, h);
+                n = snprintf(line, sizeof(line), "[STEPHASH%s] %08X %u crowd %08X", N.resim ? "-RERUN" : "", N.match, s, h);
             }
             for (slot = 0; slot < N.fighters && slot < MAXP; slot++) {
                 n += snprintf(line + n, sizeof(line) - (size_t)n, " |");
@@ -11261,7 +11263,7 @@ static void step_run(void)
                     n += snprintf(line + n, sizeof(line) - (size_t)n, " %08X", MEM32(ACTORS + (uint32_t)slot * STRIDE + fields[fi]));
             }
             fprintf(stderr, "%s\n", line);
-            steplog_keep(s);
+            steplog_keep(s);    /* the ring holds each step's latest run too */
         }
         {   /* RECOMP_NETPLAY_MEMDUMP=<folder>,<from>,<to> (tests): the fight's memory as each of these steps starts, one
              * file a step, to compare two copies byte by byte (tools/eightway-memdiff.py) */
