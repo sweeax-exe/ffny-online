@@ -197,15 +197,16 @@ static int fe_number(const char *command)
     return -1;
 }
 
-static void difficulty_for_online(void)
+/* offline: the level (0..2) an offline 8-way fight asks for, -1 every other match */
+static void difficulty_for_online(int offline)
 {
     /* RECOMP_ONLINE_DIFFICULTY=keep or 0..2: tests compare the settings */
     const char *e = getenv("RECOMP_ONLINE_DIFFICULTY");
-    int want = e && *e >= '0' && *e <= '2' ? *e - '0' : ONLINE_DIFFICULTY;
+    int want = e && *e >= '0' && *e <= '2' ? *e - '0' : offline >= 0 && offline <= 2 ? offline : ONLINE_DIFFICULTY;
     if (e && !strcmp(e, "keep")) return;
     if (g_saved_difficulty < 0) {
         g_saved_difficulty = fe_number("Option.GetDifficulty()");
-        fprintf(stderr, "[AUTOMATCH] the player's difficulty is %d; online matches use %d\n",
+        fprintf(stderr, "[AUTOMATCH] the player's difficulty is %d; this match uses %d\n",
                 g_saved_difficulty, want);
     }
     call("Option.SetDifficulty(%d)", want);
@@ -271,7 +272,7 @@ static void run_sequence(void)
         g_running = 0;
         return;
     }
-    difficulty_for_online();
+    difficulty_for_online(m->count > 4 && !netplay_active() ? m->cpu_level : -1);
     call("Game.StartBattleMode()");
     call("Game.ResetMatchTypeList()");
     call("Game.ResetMatchData()");

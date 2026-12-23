@@ -73,7 +73,7 @@ void eight_offline_start(const NetRoomSettings &s, int fighter, int skin)
     m.type = team ? 1 : 3;
     m.count = ewr_fighters(s.fighters, team, 0);
     m.venue = s.pool_count > 0 ? s.pool[GetTickCount64() % (unsigned)s.pool_count] : 1;
-    m.cpu_level = -1;       // all of them at the level of the game's own options, as its Battle mode
+    m.cpu_level = 2 - s.cpu_level;      // the page's CPU LEVEL, for all of them (automatch.c difficulty_for_online)
     for (int i = 0; i < AUTOMATCH_SLOTS; i++) {
         m.pad[i] = i ? -1 : 0;
         // the game's slots: side 1 has 0 and 1, side 2 has 2 and 3, the further ones a half each
