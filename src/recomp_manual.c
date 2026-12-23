@@ -156,6 +156,7 @@ void sub_000B5710(void)
 void sub_000B54A0_enter(void) { eightway_hud_reset(); }                     /* a new round */
 void sub_000B5C20_enter(void) { eightway_hud_reset(); }                     /* the HUD ends */
 void sub_000B38D0_enter(void) { eightway_hud_corner_word(); }               /* "KO" beside a panel */
+void sub_000B1540_enter(void) { eightway_hud_panel(); }                     /* a panel is started */
 void sub_0002E2F0_enter(void) { eightway_hud_vertex(); }                    /* a corner of a quad */
 extern void sub_000B08C0_gen(void);
 void sub_000B08C0(void) { eightway_hud_text(sub_000B08C0_gen); }            /* a HUD text */
@@ -236,7 +237,7 @@ static void ws_hud_heartbeat(void)
     for (i = 0; i < 4; i++)
         if (MEM32(0x340D70 + i * 0xC8) != 0 && (MEM8(0x340D70 + i * 0xC8 + 0xC0) & 8) == 0)
             fighters++;
-    nv2a_ws_hud_heartbeat(fighters >= 3 || eightway_hud_active());
+    nv2a_ws_hud_heartbeat(fighters >= 3);
 }
 /* Match telemetry (src/hooks/test_telemetry.c): the fight's simulation step,
  * match set-up, the result recorder and the random number generator's seeding.
@@ -3224,19 +3225,6 @@ void sub_000AFFCE(void) { sub_000AFFCE_8w(); }
 extern void sub_000B03D0_gen(void);
 extern void sub_000B03D0_8w(void);
 void sub_000B03D0(void) { sub_000B03D0_8w(); }
-/* The HUD panels' own functions run as the game has them: they only read the fight snapshot, by the panel's number
- * (1..4), and the snapshot table's extension (S340D3C, from 0x340D3C) took the end of the 4th fighter's entry
- * (0x340D70 + 3 * 0xC8, from +0x94: combo, submission) for a 5th one, so P4's combo and meters never showed. */
-extern void sub_000B0A50_gen(void);
-void sub_000B0A50(void) { sub_000B0A50_gen(); }
-extern void sub_000B1540_gen(void);
-void sub_000B1540(void) { eightway_hud_panel(); sub_000B1540_gen(); }
-extern void sub_000B1C50_gen(void);
-void sub_000B1C50(void) { sub_000B1C50_gen(); }
-extern void sub_000B2190_gen(void);
-void sub_000B2190(void) { sub_000B2190_gen(); }
-extern void sub_000B2960_gen(void);
-void sub_000B2960(void) { sub_000B2960_gen(); }
 extern void sub_000BD860_gen(void);
 extern void sub_000BD860_8w(void);
 void sub_000BD860(void) { sub_000BD860_8w(); }

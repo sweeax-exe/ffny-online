@@ -64,7 +64,7 @@ enum { EW_SETUP = 1, EW_STATE = 2, EW_DATA = 3 };
     X(S3C1488, 0x3C1488u, 0x004u, 0x3C2C0u, EW_STATE)  /* own moves of a slot's character: how many (sub_001C1FF0) */ \
     X(S3C81F8, 0x3C81F8u, 0x118u, 0x3C300u, EW_STATE)  /* the same: 2 x 0x8C bytes a slot */ \
     X(S340678, 0x340678u, 0x004u, 0x0B1B0u, EW_STATE)  /* speech set-up (sub_0003E170) */ \
-    X(S340D3C, 0x340D3Cu, 0x0C8u, 0x0B1C0u, EW_STATE)  /* sub_000B2960 (base not confirmed) */ \
+    X(S340D70, 0x340D70u, 0x0C8u, 0x0B1C0u, EW_STATE)  /* the fight snapshot's fighter entries (sub_001A3D50) */ \
     X(S3A50A0, 0x3A50A0u, 0x010u, 0x0B4E0u, EW_STATE)  /* sub_00100BC0 */ \
     X(S3C13C8, 0x3C13C8u, 0x001u, 0x0B520u, EW_STATE)  /* a byte a fighter (sub_001B95F0) */ \
     X(S3B85C0, 0x3B85C0u, 0x004u, 0x0B540u, EW_STATE)  /* sub_001B3110: slot 7 wrote 1.0 over the move record size 0x3B85DC (2026-12-23) */
