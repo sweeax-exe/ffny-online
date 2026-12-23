@@ -138,6 +138,7 @@ void sub_000B54E0(void)
  * each PC). */
 #include "hooks/recording_mode.h"
 #include "hooks/eightway_hud.h"
+#include "hooks/eightway_summary.h"
 extern void sub_000B5AD0_gen(void);
 void sub_000B5AD0(void)
 {
@@ -347,7 +348,7 @@ void sub_001C6CD0_enter(void)
  * stack argument. */
 void ws_apt_load_begin(uint32_t name);
 void ws_apt_load_done(uint32_t apt);
-void sub_001810B0_enter(void) { ws_apt_load_begin(MEM32(g_esp + 8)); fighter_banks_movie_load(g_esp + 8); }
+void sub_001810B0_enter(void) { ws_apt_load_begin(MEM32(g_esp + 8)); eightway_summary_load(MEM32(g_esp + 8)); fighter_banks_movie_load(g_esp + 8); }
 /* The APT loader's step (no arguments, once a frame from sub_00068D90): starts the next queued movie file or hands a
  * loaded one over. It rests while a MORE pick waits for its community window. */
 extern void sub_00181D20_gen(void);
@@ -358,7 +359,7 @@ void sub_00181D20(void)
 }
 /* The asynchronous file open (cdecl: path, flags); from the APT loader's queue (sub_00181BF0) it opens a picture's .big. */
 void sub_001E6690_enter(void) { if (MEM32(g_esp) == 0x00181CF5u) fighter_banks_picture_file(g_esp + 4); }
-void sub_00056F50_enter(void) { ws_apt_load_done(MEM32(g_esp + 8)); }
+void sub_00056F50_enter(void) { ws_apt_load_done(MEM32(g_esp + 8)); eightway_summary_loaded(MEM32(g_esp + 8)); }
 /* DynamicLoader's ELF parser: the input descriptor's +0x10 is the raw header,
  * still before section fixup, relocation and vertex-buffer upload. */
 /* The two dlopen + Resolve constructors (sub_0010B3E0, sub_0010B430): the address their caller left,
@@ -1648,6 +1649,7 @@ void sub_00079FA0(void)
 void sub_001A6A80_enter(void)
 {
     eightway_hud_result(MEM32(g_esp + 8), MEM32(g_esp + 12));
+    eightway_summary_result(MEM32(g_esp + 4), MEM32(g_esp + 12));
     if (defjam_test_observations_enabled())
         defjam_test_result(MEM32(g_esp + 4), MEM32(g_esp + 8), MEM32(g_esp + 12));
 }
@@ -3140,7 +3142,11 @@ extern void sub_00065070_8w(void);
 void sub_00065070(void) { sub_00065070_8w(); }
 extern void sub_00065AA0_gen(void);
 extern void sub_00065AA0_8w(void);
-void sub_00065AA0(void) { sub_00065AA0_8w(); }
+void sub_00065AA0(void) { eightway_awards(sub_00065AA0_8w); }  /* the match summary for 5..8 fighters: eightway_summary.c */
+extern void sub_000647F0_gen(void);
+void sub_000647F0(void) { if (!eightway_awards_winner()) sub_000647F0_gen(); }
+extern void sub_000466C0_gen(void);
+void sub_000466C0(void) { eightway_summary_text(sub_000466C0_gen); }
 extern void sub_0007E940_gen(void);
 extern void sub_0007E940_8w(void);
 void sub_0007E940(void) { sub_0007E940_8w(); }

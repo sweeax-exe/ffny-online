@@ -222,6 +222,8 @@ void eightway_trace(const char *what);   /* RECOMP_8WAY_GUARD: who called (entry
 #define EW_LIST_SCR_OFF 0xC240u         /* 4 words, eightway_targets' own */
 #define EW_HUD_SNAP_OFF 0xC280u         /* 0x550 bytes: the HUD snapshot of slots 4-7 (eightway_hud.c) */
 #define EW_HUD_NAMES_OFF 0xC800u        /* 8 x 0x40: the names the HUD panels are built with; then a text, 0x6C */
+#define EW_SUMMARY_OFF  0x3D000u        /* what the match summary's movie gets from us (eightway_summary.c) */
+#define EW_SUMMARY_BYTES 0x3000u
 #define EW_LIST9(a)     (EW_WIDE ? g_ew_actors + EW_LIST9_OFF : (uint32_t)(a))
 extern uint32_t g_ew_view;              /* the 4 records sub_001C5B50's moved copy looks at (eightway_targets) */
 void eightway_targets(void);
