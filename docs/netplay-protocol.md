@@ -780,6 +780,35 @@ settings. Quick match, ranked, tournament sets, crew battles and Faction War hav
 The checklist is remembered in `online.room_venues`, as text ("1,6,11"); `online.room_venues_on` says the last room
 opened used it, so the next CREATE A ROOM starts on it. Game side: `src/hooks/netplay_room_venues.h`.
 
+## 8-way rooms: five to eight fighters
+
+`Settings.mode` **0x45** (Free for All) and **0x46** (two teams, 3 against 3 or 4 against 4). Two to eight players,
+the other places are computer fighters. Only between a game and a relay that both set extension bit 4 (`16`): any
+other game is refused (`CREATE`, `QUICK`, `SETTINGS`, `JOIN`, `SPECTATE`), `ROOMS` leaves the rooms out, and
+`ROOMLIST` and `PLAYERLIST` name them only to a request with the room's own build.
+
+- **Seats.** The fight's places are seats 0..F-1; in a team room seats 0..F/2-1 are side A. A seat is a player's,
+  always the computer's, or open. Slots stay what `DATA`, `ROOM` and `START` name a player by.
+- **The 'E' trailer** (0x45), always the last one:
+
+| Message | After every other trailer (all of them present, counts may be 0) |
+|---|---|
+| `CREATE`, `SETTINGS` | 0x45, `fighters` u8 (5..8, teams 6 or 8), `flags` u8 (bit 0: open seats become computer fighters at the start), `cpu seats` u8 (a bit per seat) |
+| `ROOM` | the same four bytes, then per seat `slot` u8 (0xFF nobody) |
+| `START`, `WATCH` | 0x45, `fighters` u8, then per seat `slot` u8 (0xFF a computer fighter) |
+
+- `SEAT` (0x4A, client -> server: `token` 8, `seat` u8) takes an open seat before the vote; the answer is `ROOM`.
+- `QUICK` with mode 0x45 or 0x46 and `max` 8 joins such a public room or opens one with eight seats that fills up with
+  computer fighters. `Settings.max` is the relay's own: the seats that are not the computer's.
+- Rules are always STANDARD without created fighters. `START.mode` is the game's own type, 3 or 1.
+- Rollback class `8way` of the mode mask (bit 6). It has to be named in the relay's list: `all` and an
+  empty list leave it out.
+- **In the game** the players of a Free for All are fighter slots 0.. in `START`'s order. In a team fight the sides are slots 0, 1, 4, 5 against 2, 3, 6, 7
+  (eight) or 0, 1, 4 against 2, 3, 5 (six), so a team seat goes to its side's next slot (`eight_layout`). Match keys and
+  the input entries stay by position (the order of `START`'s players); up to eight entries a step.
+- **Result** by `eightway_winners()` (a bit per fighter slot). The report names the kind in `eightway` (`ffa`, `team`)
+  and each player's side in `sides`; the account service keeps it apart from every other record.
+
 ## Server operation
 
 The relay is one static binary (`server/relay`, Go). `relay -listen :27777` serves; it logs
