@@ -26,6 +26,8 @@ def test_nothing_happens_with_4_fighters():
     for name in ("eightway_awards", "eightway_summary_text", "eightway_summary_load", "eightway_summary_result"):
         code = re.search(r"^void %s\(.*?\n\}" % name, SUMMARY, re.M | re.S).group(0)
         assert "g_ew_slots <= 4u" in code, name
+    pool = re.search(r"^uint32_t eightway_menu_pool\(.*?\n\}", SUMMARY, re.M | re.S).group(0)
+    assert "g_ew_slots > 4u && size < 0x400000u ? 0x400000u : size" in pool and "eightway_menu_pool(" in body("sub_00181230")
     loaded = re.search(r"^void eightway_summary_loaded\(.*?\n\}", SUMMARY, re.M | re.S).group(0)
     assert "if (!s_movie || !apt) return;" in loaded
 

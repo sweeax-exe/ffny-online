@@ -14,6 +14,7 @@
  * frames get item lists of our own, with the background twice, up to 8 cards and two short scripts. Everything
  * shown is the movie's own art, text and animation, only smaller. Nothing is written to the player's files. */
 #include <stdio.h>
+#include <stdlib.h>
 #include <string.h>
 #include "recomp/gen/recomp_types.h"
 #include "eightway.h"
@@ -334,6 +335,16 @@ static uint32_t find_item(uint32_t items, uint32_t count, const char *name, uint
         if (name ? (MEM32(at + I_FLAGS) & 0x20u) && text_is(s_apt + MEM32(at + I_NAME), name) : MEM32(at + I_CHAR) == character) return at;
     }
     return 0;
+}
+
+/* The menus after a fight get a pool of 2 MB, the big menus one of 4 MB. The summary of eight took it down to 640 KB
+ * free where four leave 1.4 MB, and once in eight runs no piece was large enough for a texture: the game does not check
+ * that and stopped (sub_001801A0 "swizzle temp"). After more than four fighters: the game's own larger size. */
+uint32_t eightway_menu_pool(uint32_t size)
+{
+    const char *e = g_ew_slots > 4u ? getenv("RECOMP_TEST_MENU_POOL_KB") : NULL;   /* tests: another size after such a fight */
+    if (e && atoi(e) >= 256 && atoi(e) <= 8192) return (uint32_t)atoi(e) * 1024u;
+    return g_ew_slots > 4u && size < 0x400000u ? 0x400000u : size;
 }
 
 void eightway_summary_load(uint32_t name)

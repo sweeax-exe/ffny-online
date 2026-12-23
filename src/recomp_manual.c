@@ -3147,6 +3147,14 @@ extern void sub_00065AA0_8w(void);
 void sub_00065AA0(void) { eightway_awards(sub_00065AA0_8w); }  /* the match summary for 5..8 fighters: eightway_summary.c */
 extern void sub_000647F0_gen(void);
 void sub_000647F0(void) { if (!eightway_awards_winner()) sub_000647F0_gen(); }
+/* The size of the menus' own memory pool (three instructions: 0x2EAB58 = the argument), set before the menus come up
+ * (sub_00069E60's 0x400000, or 0x200000 after a fight): eightway_menu_pool. */
+void sub_00181230(void)
+{
+    g_eax = eightway_menu_pool(MEM32(g_esp + 4));
+    MEM32(0x2EAB58) = g_eax;
+    g_esp += 4;
+}
 extern void sub_000466C0_gen(void);
 void sub_000466C0(void) { eightway_summary_text(sub_000466C0_gen); }
 extern void sub_0007E940_gen(void);
