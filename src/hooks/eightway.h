@@ -228,6 +228,10 @@ void eightway_trace(const char *what);   /* RECOMP_8WAY_GUARD: who called (entry
 #define EW_SUMMARY_OFF  0x3D000u        /* what the match summary's movie gets from us (eightway_summary.c) */
 #define EW_SUMMARY_BYTES 0x3000u
 #define EW_LIST9(a)     (EW_WIDE ? g_ew_actors + EW_LIST9_OFF : (uint32_t)(a))
+/* Who holds the weapon of a manager slot (its object: + 8 the holder), where the game asks "a fighter (0..3) or a
+ * spectator (4..)?": a fighter of slots 4.. counts as one of 0..3 (sub_000BA550, sub_000BA870, sub_000BAF90). */
+int eightway_holds_weapon(uint32_t object);     /* 1: the holder is a fighter of slots 4..7 */
+#define EW_HOLDER(object) (EW_WIDE && eightway_holds_weapon(object) ? MEM32((object) + 8u) & 3u : MEM32((object) + 8u))
 extern uint32_t g_ew_view;              /* the 4 records sub_001C5B50's moved copy looks at (eightway_targets) */
 void eightway_step(void);               /* sub_00087700, the fight step: slots 4.. drawn without changing the fight */
 void eightway_targets(void);

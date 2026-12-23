@@ -3344,6 +3344,15 @@ void sub_001AA010(void) { sub_001AA010_8w(); }
 extern void sub_001AA100_gen(void);
 extern void sub_001AA100_8w(void);
 void sub_001AA100(void) { sub_001AA100_8w(); }
+extern void sub_000BA550_gen(void);
+extern void sub_000BA550_8w(void);
+void sub_000BA550(void) { sub_000BA550_8w(); }
+extern void sub_000BA870_gen(void);
+extern void sub_000BA870_8w(void);
+void sub_000BA870(void) { sub_000BA870_8w(); }
+extern void sub_000BAF90_gen(void);
+extern void sub_000BAF90_8w(void);
+void sub_000BAF90(void) { sub_000BAF90_8w(); }
 extern void sub_001AA1D0_gen(void);
 extern void sub_001AA1D0_8w(void);
 void sub_001AA1D0(void) { sub_001AA1D0_8w(); }

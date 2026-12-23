@@ -10519,6 +10519,7 @@ static void versus_hold(void)
  * so the copies' files show the first step and the very fields where they parted (the checksum covers
  * six fields a fighter). Each record: u32 step, then the ranges' bytes in this order. */
 static uint32_t weapon_hash(void);      /* the weapon manager, below with its update */
+#define WEAPON_MANAGER 0x00376144u
 #define WEAPON_TABLE     0x003BE778u    /* the fight's weapon entries, 16 x 0xA4 (weapon-position-timing.md) */
 #define WEAPON_TABLE_END 0x003BF1B8u
 static unsigned g_weapon_waits;
@@ -11268,12 +11269,26 @@ static void step_run(void)
                 for (kk = 0; recs && kk < count * 0x34u && kk < 0x4000u; kk++) h = (h ^ MEM8(recs + kk)) * 16777619u;
                 n = snprintf(line, sizeof(line), "[STEPHASH%s] %08X %u crowd %08X", N.resim ? "-RERUN" : "", N.match, s, h);
             }
+            {   /* the checksum itself, and the parts of it that no fighter's fields show */
+                uint32_t gens = 2166136261u, kk;
+                for (kk = 0; N.eight && kk < 4u * 0x88u; kk += 4)
+                    gens = (gens ^ MEM32(eightway_actors() + EW_T_S3BFC70 + kk)) * 16777619u;
+                n += snprintf(line + n, sizeof(line) - (size_t)n, " sum %08X weapons %08X tech %08X gens5 %08X", N.hash_at[k],
+                              N.hash_weapons[k], illegal_tech_hash(), gens);
+            }
             for (slot = 0; slot < N.fighters && slot < MAXP; slot++) {
                 n += snprintf(line + n, sizeof(line) - (size_t)n, " |");
                 for (fi = 0; fi < sizeof(fields) / sizeof(fields[0]); fi++)
                     n += snprintf(line + n, sizeof(line) - (size_t)n, " %08X", MEM32(ACTORS + (uint32_t)slot * STRIDE + fields[fi]));
             }
             fprintf(stderr, "%s\n", line);
+            for (slot = 0; slot < 16; slot++) {     /* the weapons somebody holds: manager slot, its words */
+                uint32_t obj = WEAPON_MANAGER + (uint32_t)slot * 0xD0u + 0xCu, kk;
+                if (MEM32(obj + 4u) == 0xFFFFFFFFu || MEM32(obj + 8u) == 0xFFFFFFFFu) continue;
+                n = snprintf(line, sizeof(line), "[STEPWEAPON] %u slot %d:", s, slot);
+                for (kk = 0; kk < 0xD0u / 4u; kk++) n += snprintf(line + n, sizeof(line) - (size_t)n, " %08X", MEM32(obj + 4u * kk));
+                fprintf(stderr, "%s\n", line);
+            }
             steplog_keep(s);    /* the ring holds each step's latest run too */
         }
         {   /* RECOMP_NETPLAY_MEMDUMP=<folder>,<from>,<to> (tests): the fight's memory as each of these steps starts, one
@@ -12120,7 +12135,6 @@ static void bus_audit(void)
  * 2). In a lockstep room match the update waits for the first fight step; from then on it runs once a
  * step on every PC. */
 extern void sub_000BCC50(void);
-#define WEAPON_MANAGER 0x00376144u
 static unsigned g_weapon_waits;
 
 /* Build 112: the slots in use only (type +4 not -1). A slot the game gave back keeps the words of its last weapon (the
@@ -12175,6 +12189,7 @@ static int crowd_hold_pose(uint32_t *anim, uint8_t *was)
     for (slot = 0; slot < 16u; slot++) {
         uint32_t obj = WEAPON_MANAGER + slot * 0xD0u + 0xCu, owner = MEM32(obj + 8u), a, model;
         if (MEM32(obj + 4u) == 0xFFFFFFFFu || owner < 4u || owner - 4u >= count) continue;  /* empty, or not a spectator's */
+        if (N.eight && eightway_holds_weapon(obj)) continue;    /* 8-way: fighters 5.. */
         arg = MEM32(recs + (owner - 4u) * 0x34u + 0x2Cu);     /* the member's index, as sub_000BAF90 reads it */
         guest_call(sub_00044210, 0, 1, &arg);
         a = g_eax;

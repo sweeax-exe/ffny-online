@@ -223,6 +223,20 @@ uint32_t eightway_decided(void)
     return side[0] + side[1] <= 1u;
 }
 
+/* The weapon manager knows holders 0..3 (fighters) and 4.. (spectators, their number + 4). The fight's own weapon table
+ * says which one a holder of 4..7 is: a fighter's weapon has an entry there (its manager slot, the fighter's slot, written
+ * before the manager is told), a spectator's has none until he throws it. */
+#define WEAPON_OBJECTS  0x00376150u     /* 16 x 0xD0 */
+#define WEAPON_ENTRIES  0x003BE778u     /* 16 x 0xA4: + 0 the manager slot (-1 free), + 0xC the holder */
+int eightway_holds_weapon(uint32_t object)
+{
+    uint32_t holder = MEM32(object + 8u), slot = (object - WEAPON_OBJECTS) / 0xD0u, e;
+    if (holder < 4u || holder >= g_ew_slots) return 0;
+    for (e = WEAPON_ENTRIES; e < WEAPON_ENTRIES + 16u * 0xA4u; e += 0xA4u)
+        if (MEM32(e) == slot && MEM32(e + 0xCu) == holder) return 1;
+    return 0;
+}
+
 /* sub_001C5B50(self, mode, out): the fighters an attack (or, mode 9, a weapon) of `self` can reach, into out[], 0 at
  * the end; the game's code checks the 4 records one by one (masks from self's state) and its callers keep 4 words.
  * With more than 4 fighters its moved copy runs twice, on records 0-3 and on records 4-7 (g_ew_view), and the lists

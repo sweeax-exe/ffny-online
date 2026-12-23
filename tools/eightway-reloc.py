@@ -183,6 +183,13 @@ FUNC_SUBS = {
     # the characters' own moves of slots 4.. whose character an earlier slot has too
     'sub_001C2400': [('RECOMP_ABI_CALL(0x001C1FF0u, sub_001C1FF0);',
                       'RECOMP_ABI_CALL(0x001C1FF0u, sub_001C1FF0); if (EW_WIDE) { eightway_char_moves(); }', 1)],
+    # a weapon's holder: 0..3 a fighter, 4.. the spectator of that number - 4. Held by a fighter of slots 4.. it hung on a
+    # spectator's hand (or, without a crowd, on whatever memory was there: every PC another, a desync, 2026-12-24).
+    # EW_HOLDER names him as one of 0..3 where the game only asks which kind it is
+    'sub_000BA550': [('eax = MEM32(esi + 8);', 'eax = EW_HOLDER(esi);', 1), ('esi = MEM32(esi + 8);', 'esi = EW_HOLDER(esi);', 1)],
+    'sub_000BA870': [('eax = MEM32(esi + 8);', 'eax = EW_HOLDER(esi);', 1)],
+    'sub_000BAF90': [('eax = MEM32(esi + 8);', 'eax = EW_HOLDER(esi);', 1),
+                     ('PUSH32(esp, 0x13);', 'PUSH32(esp, 0x13); eax = MEM32(esi + 8);', 1)],
     'sub_001AB2A0': [('eax = esp + 0x18;', 'eax = EW_LIST9(esp + 0x18);', 1),
                      ('esi = MEM32(esp + ebx * 4 + 0x18);', 'esi = MEM32(EW_LIST9(esp + 0x18) + ebx * 4);', 1)],
 }
@@ -655,7 +662,7 @@ def main():
         if w not in funcs:
             continue
         body, n, e, x = rewrite(funcs[w][0], regs, w)
-        if n + x == 0:
+        if n + x == 0 and w not in FUNC_SUBS:
             problems.append('%s: wrapped, but no longer addresses the records or indexes a set-up table' % w)
         total += n
         ends += e
