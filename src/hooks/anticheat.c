@@ -13,16 +13,28 @@
  *
  * Fingerprint: SHA-256 of Windows' MachineGuid with a fixed prefix, first 16 bytes. The account
  * service keys it again (HMAC) before keeping it, so the stored value says nothing outside it.
+ *
+ * Hardware (build 126): a new Windows gives a new MachineGuid, so up to four values of the hardware itself
+ * are hashed too, each on its own and with its own prefix (hw_info.h: which, and why those); and the name of
+ * the virtual machine the game runs in, if it does. The values themselves are neither sent nor logged. Under
+ * Wine there is none of it: what Wine answers is its own, not the PC's.
  */
 #define _CRT_SECURE_NO_WARNINGS
 #include "anticheat.h"
+#include "hw_info.h"
+#include "wine_info.h"
 #include <stdio.h>
+#include <stdlib.h>
 #include <string.h>
 
 #if defined(_WIN32)
 #include <windows.h>
 #include <bcrypt.h>
 #include <tlhelp32.h>
+#include <winioctl.h>
+#if defined(_M_X64) || defined(_M_IX86)
+#include <intrin.h>
+#endif
 #pragma comment(lib, "bcrypt.lib")
 
 #define AC_FREEZE_MS 2000u      /* the online thread never waits this long on its own */
@@ -45,6 +57,9 @@ static int g_instances;
 static int g_games;
 static HANDLE g_game_mark;
 static char g_hwid[33];
+static int g_hw_read;                   /* the values below are looked at once */
+static char g_hw[HW_KINDS][33];         /* their hashes, "" for none */
+static const char *g_vm;                /* the virtual machine's name, NULL on a real PC */
 
 /* Games running on the PC. The launcher is defjam_recomp.exe too and stays in the background while
  * it runs the game, so counting processes counted every player twice (build 37, MrRenoldz and
@@ -109,23 +124,131 @@ static void scan_processes(void)
     if (copies > g_instances) g_instances = copies;
 }
 
+/* SHA-256 of a text, the first 16 bytes as hex. */
+static void hash16(const char *text, char out[33])
+{
+    uint8_t digest[32];
+    BCRYPT_ALG_HANDLE alg;
+    int i;
+    if (BCryptOpenAlgorithmProvider(&alg, BCRYPT_SHA256_ALGORITHM, NULL, 0) != 0) return;
+    if (BCryptHash(alg, NULL, 0, (PUCHAR)text, (ULONG)strlen(text), digest, sizeof(digest)) == 0)
+        for (i = 0; i < 16; i++) snprintf(out + 2 * i, 3, "%02x", digest[i]);
+    BCryptCloseAlgorithmProvider(alg, 0);
+}
+
 static void make_hwid(void)
 {
     wchar_t guid[64];
     DWORD size = sizeof(guid);
     char text[96];
-    uint8_t digest[32];
-    BCRYPT_ALG_HANDLE alg;
-    int i;
     if (g_hwid[0]) return;
     if (RegGetValueW(HKEY_LOCAL_MACHINE, L"SOFTWARE\\Microsoft\\Cryptography", L"MachineGuid",
                      RRF_RT_REG_SZ | RRF_SUBKEY_WOW6464KEY, NULL, guid, &size) != ERROR_SUCCESS)
         return;
     snprintf(text, sizeof(text), "ffny-pc:%ls", guid);
-    if (BCryptOpenAlgorithmProvider(&alg, BCRYPT_SHA256_ALGORITHM, NULL, 0) != 0) return;
-    if (BCryptHash(alg, NULL, 0, (PUCHAR)text, (ULONG)strlen(text), digest, sizeof(digest)) == 0)
-        for (i = 0; i < 16; i++) snprintf(g_hwid + 2 * i, 3, "%02x", digest[i]);
-    BCryptCloseAlgorithmProvider(alg, 0);
+    hash16(text, g_hwid);
+}
+
+static void read_smbios(hw_smbios *b)
+{
+    DWORD size = GetSystemFirmwareTable('RSMB', 0, NULL, 0), got;
+    uint8_t *raw = size > 8 && size < (1u << 20) ? (uint8_t *)malloc(size) : NULL;
+    memset(b, 0, sizeof *b);
+    if (!raw) return;
+    got = GetSystemFirmwareTable('RSMB', 0, raw, size);
+    if (got > 8 && got <= size) {               /* 4 bytes of versions, the table's length, the table */
+        DWORD len;
+        memcpy(&len, raw + 4, 4);
+        hw_smbios_parse(raw + 8, len < got - 8 ? len : got - 8, b);
+    }
+    free(raw);
+}
+
+/* The serial number of the drive Windows is on, "" for none. Handles without any access right are enough for these
+ * questions, so nothing here needs an administrator. */
+static void read_disk(char *out, size_t size)
+{
+    wchar_t dir[MAX_PATH], path[40];
+    union { STORAGE_DEVICE_DESCRIPTOR d; char bytes[2048]; } u;
+    STORAGE_PROPERTY_QUERY query;
+    VOLUME_DISK_EXTENTS where;
+    HANDLE h;
+    DWORD got = 0;
+    BOOL ok;
+    out[0] = 0;
+    if (!GetSystemWindowsDirectoryW(dir, MAX_PATH) || dir[1] != L':') return;
+    swprintf(path, 40, L"\\\\.\\%c:", dir[0]);
+    h = CreateFileW(path, 0, FILE_SHARE_READ | FILE_SHARE_WRITE, NULL, OPEN_EXISTING, 0, NULL);
+    if (h == INVALID_HANDLE_VALUE) return;
+    memset(&where, 0, sizeof where);
+    ok = DeviceIoControl(h, IOCTL_VOLUME_GET_VOLUME_DISK_EXTENTS, NULL, 0, &where, sizeof where, &got, NULL);
+    CloseHandle(h);
+    if (!ok || where.NumberOfDiskExtents != 1) return;          /* a volume over several drives */
+    swprintf(path, 40, L"\\\\.\\PhysicalDrive%lu", (unsigned long)where.Extents[0].DiskNumber);
+    h = CreateFileW(path, 0, FILE_SHARE_READ | FILE_SHARE_WRITE, NULL, OPEN_EXISTING, 0, NULL);
+    if (h == INVALID_HANDLE_VALUE) return;
+    memset(&query, 0, sizeof query);
+    memset(&u, 0, sizeof u);
+    query.PropertyId = StorageDeviceProperty;
+    query.QueryType = PropertyStandardQuery;
+    ok = DeviceIoControl(h, IOCTL_STORAGE_QUERY_PROPERTY, &query, sizeof query, &u, sizeof u - 1, &got, NULL);
+    CloseHandle(h);
+    if (!ok || got < sizeof(DWORD) * 2 || !u.d.SerialNumberOffset || u.d.SerialNumberOffset >= got) return;
+    switch (u.d.BusType) {              /* a USB case's number is often every case's; the others are no drive */
+    case BusTypeUsb: case BusTypeiScsi: case BusTypeVirtual: case BusTypeFileBackedVirtual: case BusTypeSpaces: return;
+    default: break;
+    }
+    snprintf(out, size, "%s", u.bytes + u.d.SerialNumberOffset);
+}
+
+/* The hypervisor's name at a CPUID leaf, "" without one. */
+static void read_hypervisor(unsigned leaf, char name[13])
+{
+    memset(name, 0, 13);
+#if defined(_M_X64) || defined(_M_IX86)
+    {
+        int r[4];
+        __cpuid(r, 1);
+        if (!(r[2] & (1 << 31))) return;
+        __cpuid(r, (int)leaf);
+        memcpy(name, &r[1], 12);
+    }
+#else
+    (void)leaf;
+#endif
+}
+
+/* The hardware values and the virtual machine. Called with g_lock held. */
+static void read_hardware(void)
+{
+    char value[HW_KINDS][HW_TEXT], text[HW_TEXT + 32], disk[128], cpu[13], cpu2[13];
+    wine_info wine;
+    hw_smbios b;
+    int i;
+    if (g_hw_read) return;
+    g_hw_read = 1;
+    if (wine_info_read(&wine)) {
+        fprintf(stderr, "[ANTICHEAT] hardware: not looked at under Wine\n");
+        return;
+    }
+    read_smbios(&b);
+    read_disk(disk, sizeof disk);
+    read_hypervisor(0x40000000u, cpu);
+    read_hypervisor(0x40000100u, cpu2);
+    g_vm = hw_virtual_machine(&b, cpu, cpu2);
+    hw_values(&b, disk, value);
+    for (i = 0; i < HW_KINDS; i++)
+        if (value[i][0]) {
+            snprintf(text, sizeof text, "ffny-hw-%s:%s", hw_kind_name[i], value[i]);
+            hash16(text, g_hw[i]);
+        }
+    SecureZeroMemory(&b, sizeof b);
+    SecureZeroMemory(disk, sizeof disk);
+    SecureZeroMemory(value, sizeof value);
+    SecureZeroMemory(text, sizeof text);
+    fprintf(stderr, "[ANTICHEAT] hardware: uuid %s, system %s, board %s, disk %s; virtual machine: %s\n",
+            g_hw[HW_UUID][0] ? "yes" : "no", g_hw[HW_SYSTEM][0] ? "yes" : "no", g_hw[HW_BOARD][0] ? "yes" : "no",
+            g_hw[HW_DISK][0] ? "yes" : "no", g_vm ? g_vm : "no");
 }
 
 void ac_match_begin(void)
@@ -185,6 +308,23 @@ int ac_pc_id(uint8_t out[16])
     return ok;
 }
 
+int ac_device_json(char *json, int size, int n)
+{
+    char add[320];
+    int i, len = 0, any = 0;
+    AcquireSRWLockExclusive(&g_lock);
+    read_hardware();
+    for (i = 0; i < HW_KINDS; i++)
+        if (g_hw[i][0]) len += snprintf(add + len, sizeof add - (size_t)len, "%s\"%s\":\"%s\"", any++ ? "," : ",\"hw\":{",
+                                        hw_kind_name[i], g_hw[i]);
+    if (any) len += snprintf(add + len, sizeof add - (size_t)len, "}");
+    if (g_vm) len += snprintf(add + len, sizeof add - (size_t)len, ",\"vm\":\"%s\"", g_vm);
+    ReleaseSRWLockExclusive(&g_lock);
+    if (!len || n < 0 || n + len >= size) return n;     /* no room: nothing, never half a field */
+    memcpy(json + n, add, (size_t)len + 1);
+    return n + len;
+}
+
 int ac_json(char *json, int size, int n)
 {
     int i;
@@ -207,6 +347,7 @@ int ac_json(char *json, int size, int n)
 void ac_match_begin(void) {}
 void ac_net_tick(uint64_t now_ms) { (void)now_ms; }
 int ac_json(char *json, int size, int n) { (void)json; (void)size; return n; }
+int ac_device_json(char *json, int size, int n) { (void)json; (void)size; return n; }
 int ac_pc_id(uint8_t out[16]) { (void)out; return 0; }
 
 #endif

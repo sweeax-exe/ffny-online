@@ -7924,6 +7924,7 @@ static int report_json(const char *event, uint32_t winners, uint32_t left, int d
         n = json_put(json, size, n, g_data_over);
         n += snprintf(json + n, (size_t)(size - n), "}");
         n = ac_json(json, size - 2, n);
+        n = ac_device_json(json, size - 2, n);      /* build 126 */
         n = net_json(json, size - 2, n);
         /* build 112: the illegal-tech detections of a ranked or tournament set game (illegal_tech.c; stage 1: facts for
          * the team, no penalty) */

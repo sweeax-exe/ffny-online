@@ -322,15 +322,42 @@ static void take_account(const char *json)
 
 /* ---- background work ---- */
 
+static void pc_text(char out[33])
+{
+    unsigned char id[16];
+    if (ac_pc_id(id)) account_pw_hex16(id, out);
+    else out[0] = 0;
+}
+
+/* The PC the game runs on, for the service (anticheat.h): puts the fields into a JSON object that ends at n, with "pc"
+ * unless the object has it. Returns the new length; the object stays as it was when they do not fit. */
+static int put_device(char *json, int size, int n, int with_pc)
+{
+    char pc[33];
+    if (n < 2 || json[n - 1] != '}') return n;
+    n--;
+    if (with_pc) {
+        pc_text(pc);
+        if (pc[0] && n + 44 < size) n += snprintf(json + n, (size_t)(size - n), "%s\"pc\":\"%s\"", n > 1 ? "," : "", pc);
+    }
+    if (n > 1) n = ac_device_json(json, size - 1, n);   /* its fields start with a comma */
+    json[n++] = '}';
+    json[n] = 0;
+    return n;
+}
+
 static DWORD WINAPI check_thread(LPVOID unused)
 {
-    char buf[4096], token[65];
-    int status;
+    char buf[4096], token[65], device[512] = "{}";
+    int status = 1;
     (void)unused;
     AcquireSRWLockShared(&g_lock);
     memcpy(token, g_token, sizeof(token));
     ReleaseSRWLockShared(&g_lock);
-    status = request(L"GET", L"/api/me", token, NULL, buf, sizeof(buf));
+    /* build 126: which PC this is, before the check answers whether it may play (an older service: 404, no matter) */
+    if (put_device(device, sizeof(device), 2, 1) > 2)
+        status = request(L"POST", L"/api/me/device", token, device, buf, sizeof(buf));
+    if (status) status = request(L"GET", L"/api/me", token, NULL, buf, sizeof(buf));    /* 0: nobody there, once is enough */
     if (status == 200) {
         take_account(buf);
         save();
@@ -339,6 +366,11 @@ static DWORD WINAPI check_thread(LPVOID unused)
         forget();
         set_reason("Your sign-in ran out; sign in again.");
         set_state(ACCOUNT_OUT);
+    } else if (status == 403) {     /* banned, a banned PC, a virtual machine: the service says which */
+        char why[160] = "";
+        json_str(buf, "error", why, sizeof(why));
+        set_reason(why[0] ? why : "You can't play online with this account right now.");
+        set_state(ACCOUNT_FAILED);      /* account.dat stays: the next start asks again */
     } else {
         set_state(ACCOUNT_IN);      /* the service is unreachable: keep the saved name */
     }
@@ -378,7 +410,7 @@ int account_pair_secret(char secret[65], char login[65])
 
 static DWORD WINAPI sign_in_thread(LPVOID param)
 {
-    char secret[65], login[65], url[160], body[96], buf[4096];
+    char secret[65], login[65], url[160], body[640], buf[4096];
     int i, misses = 0, link = (int)(INT_PTR)param;
     random_hex(secret);
     if (!sha256_hex(secret, login)) { set_reason("Windows could not start the sign-in."); set_state(ACCOUNT_FAILED); return 0; }
@@ -406,7 +438,7 @@ static DWORD WINAPI sign_in_thread(LPVOID param)
         set_state(ACCOUNT_FAILED);
         return 0;
     }
-    snprintf(body, sizeof(body), "{\"secret\":\"%s\"}", secret);
+    put_device(body, sizeof(body), snprintf(body, sizeof(body), "{\"secret\":\"%s\"}", secret), 1);
     for (i = 0; i < POLL_COUNT && !g_cancel; i++) {
         int status;
         Sleep(POLL_MS);
@@ -428,10 +460,10 @@ static DWORD WINAPI sign_in_thread(LPVOID param)
             SecureZeroMemory(body, sizeof(body));
             return 0;
         }
-        if (status == 404 || status == 410) {
+        if (status == 403 || status == 404 || status == 410) {      /* 403: refused, the service says why */
             char why[160] = "";
             json_str(buf, "error", why, sizeof(why));
-            set_reason(status == 410 && why[0] ? why : "The sign-in ran out; try again.");
+            set_reason(status != 404 && why[0] ? why : "The sign-in ran out; try again.");
             set_state(link ? ACCOUNT_IN : ACCOUNT_FAILED);
             return 0;
         }
@@ -474,26 +506,21 @@ static void run(LPTHREAD_START_ROUTINE fn, void *param)
 
 /* ---- sign-in without Discord (server relay/accounts/password.go) ---- */
 
-static void pc_text(char out[33])
-{
-    unsigned char id[16];
-    if (ac_pc_id(id)) account_pw_hex16(id, out);
-    else out[0] = 0;
-}
-
 int account_password(enum AccountPwMode mode, const char *user, const char *pass, const char *code,
                      char *why, int size)
 {
-    char body[1024], buf[4096], pc[33], token[65] = "";
+    char body[1536], buf[4096], pc[33], token[65] = "";
     const wchar_t *path = mode == ACCOUNT_PW_CREATE ? L"/auth/password/create" : mode == ACCOUNT_PW_RESET
                         ? L"/auth/password/reset" : L"/auth/password/signin";
-    int status;
+    int status, len;
     if (why && size > 0) why[0] = 0;
     pc_text(pc);
-    if (account_pw_json(body, sizeof(body), user, pass, mode == ACCOUNT_PW_RESET ? code : NULL, pc) < 0) {
+    len = account_pw_json(body, sizeof(body), user, pass, mode == ACCOUNT_PW_RESET ? code : NULL, pc);
+    if (len < 0) {
         if (why) snprintf(why, size, "That is too long.");
         return -1;
     }
+    put_device(body, sizeof(body), len, 0);
     status = request(L"POST", path, NULL, body, buf, sizeof(buf));
     SecureZeroMemory(body, sizeof(body));
     fprintf(stderr, "[ACCOUNT] sign-in without Discord (%s): HTTP %d\n",

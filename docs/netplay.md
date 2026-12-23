@@ -164,6 +164,10 @@ for players without Discord.
   records the PC and network exactly as for a Discord session and refuses new accounts from a banned PC or
   network. Nothing of it contacts discord.com: the sign-in goes to `play.defjam.online` only, and an account
   without Discord has no Discord picture.
+- From build 126 the same requests, the Discord sign-in's last step, the check of a saved sign-in
+  (`POST /api/me/device`) and the match reports also carry hashes of up to four hardware values and the name of a
+  virtual machine (`ac_device_json`; which values, and why those: `hw_info.h`). The values themselves are neither sent
+  nor logged; under Wine there are none. A refusal (HTTP 403) shows the service's sentence.
 - `account.dat` keeps, after the token, the name and the username, a fourth line (`d`, `p` or `dp`: how the
   account signs in) and the username of the password sign-in; older builds read the first three lines as
   before. The password itself is never stored or logged by the game.
