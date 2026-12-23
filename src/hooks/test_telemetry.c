@@ -634,6 +634,7 @@ static void time_up_step(void)
     static LONG64 at = -1;
     if (at < 0) at = getenv("RECOMP_TEST_TIME_UP_STEP") ? strtoll(getenv("RECOMP_TEST_TIME_UP_STEP"), NULL, 10) : 0;
     if (at <= 0 || s_step != at || MEM32(G_PHASE) != 1u) return;
+    fprintf(stderr, "[TEST-TIME] the fight's own limit was %u (0: none)\n", MEM32(0x003B9080u));
     MEM32(0x003B9080u) = 1u;
     MEMF(0x003B903Cu) = 299.0f / MEMF(0x0028C798u);
     fprintf(stderr, "[TEST-TIME] match %ld step %lld: a second before the time limit\n", (long)s_match, (long long)s_step);
