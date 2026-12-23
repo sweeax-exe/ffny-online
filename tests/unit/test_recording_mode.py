@@ -71,7 +71,9 @@ def test_wiring():
     manual = (ROOT / 'src/recomp_manual.c').read_text(encoding='utf-8')
     # the HUD draw only (not its update sub_000B5710), skipped as a thiscall with no stack arguments
     assert re.search(r'void sub_000B5AD0\(void\)\s*\{\s*if \(recording_mode_on\(\)\) \{ g_esp \+= 4; return; \}', manual)
-    assert 'void sub_000B5710(void)' not in manual
+    # the update has a wrapper for the 8-way panels (eightway_hud.c): recording mode must not be in it
+    update = re.search(r'void sub_000B5710\(void\)\s*\{(.*?)\n\}', manual, re.S)
+    assert update and 'recording_mode' not in update.group(1) and 'sub_000B5710_gen();' in update.group(1)
     assert 'recording_slow_motion_allowed_now()' in manual
     game = (ROOT / 'src/hooks/recording_mode.c').read_text(encoding='utf-8')
     assert 'ffny_online_locked()' in game

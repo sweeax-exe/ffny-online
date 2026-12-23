@@ -30,6 +30,7 @@ DRIVER = r'''
 #include "recomp/gen/recomp_types.h"
 #include "towers_ai.h"
 #include "towers_rules.h"
+uint32_t eightway_actors(void) { return 0x3B92E0u; }    /* up to 4 fighters: the records stay the game's */
 
 #define MEMSIZE 0x400000u
 unsigned char memory[MEMSIZE];

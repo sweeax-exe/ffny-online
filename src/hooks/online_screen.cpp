@@ -36,9 +36,8 @@
 #include <thread>
 #include <vector>
 
-/* ffny 8-way */
-#include "eightway.h"         /* fighters 5..8 for the overlay */
 #include "imgui.h"
+#include "eightway_hud.h"
 #include "rts.h"
 #include "imgui_internal.h"      // GetKeyData: the quick-chat wheel reads the sticks
 #include "online_screen.h"

@@ -200,8 +200,8 @@ def test_offline_only_and_hooks():
     ow = read('src/hooks/openworld.c')
     assert 'RECOMP_OW_ONLINE_TEST' in ow and 'netplay_active()' in ow and 'cheats_in_story()' in ow
     manual = read('src/recomp_manual.c')
-    for hook in ('void sub_001A6750(void) { ow_match_end_check(sub_001A6750_gen); }',
-                 'void sub_001A6A80(void) { ow_result_record(sub_001A6A80_gen); }',
+    for hook in ('void sub_001A6750(void) { ow_match_end_check(sub_001A6750_8w); }',
+                 'void sub_001A6A80(void) { ow_result_record(sub_001A6A80_8w); }',
                  'ow_hit(MEM32(g_esp + 4), MEM32(g_esp + 8));', 'ow_health_change();', 'ow_match_start();'):
         assert hook in manual
     settings = read('src/hooks/pc_settings.c')

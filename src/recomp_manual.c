@@ -137,12 +137,33 @@ void sub_000B54E0(void)
  * picture changes, so online matches stay in step (the render already runs a different number of times on
  * each PC). */
 #include "hooks/recording_mode.h"
+#include "hooks/eightway_hud.h"
+#include "hooks/eightway_summary.h"
 extern void sub_000B5AD0_gen(void);
 void sub_000B5AD0(void)
 {
     if (recording_mode_on()) { g_esp += 4; return; }
+    if (eightway_hud_draw(g_ecx)) { g_esp += 4; return; }
     sub_000B5AD0_gen();
 }
+/* 8-way: the fight HUD with more than 4 fighters, 8 of the game's own panels, smaller (src/hooks/eightway_hud.c).
+ * With 2 to 4 fighters all of these are the game's own code. */
+extern void sub_000B5710_gen(void);     /* the HUD's update (thiscall (hud)) */
+void sub_000B5710(void)
+{
+    if (eightway_hud_update(g_ecx)) { g_esp += 4; return; }
+    sub_000B5710_gen();
+}
+void sub_000B54A0_enter(void) { eightway_hud_reset(); }                     /* a new round */
+void sub_000B5C20_enter(void) { eightway_hud_reset(); }                     /* the HUD ends */
+void sub_000B38D0_enter(void) { eightway_hud_corner_word(); }               /* "KO" beside a panel */
+void sub_000B1540_enter(void) { eightway_hud_panel(); }                     /* a panel is started */
+void sub_0002E2F0_enter(void) { eightway_hud_vertex(); }                    /* a corner of a quad */
+extern void sub_000B08C0_gen(void);
+void sub_000B08C0(void) { eightway_hud_text(sub_000B08C0_gen); }            /* a HUD text */
+void sub_000B4CF0_enter(void) { eightway_hud_event(EWH_BLAZIN_ON); }
+void sub_000B4D40_enter(void) { eightway_hud_event(EWH_BLAZIN_OFF); }
+void sub_000B4DF0_enter(void) { eightway_hud_event(EWH_MOMENTUM); }
 /* Build 113, damage faces of HD fighter textures (community skins and new fighters). As health drops the game
  * draws a bruised head (the shape brNN of the fighter's .xsh) into its main texture: sub_000A4740 reads the
  * shape's 0x7C hotspot (sub_001DF775) and calls this function (cdecl: target, shape, x, y), which draws the shape
@@ -329,7 +350,7 @@ void sub_001C6CD0_enter(void)
  * stack argument. */
 void ws_apt_load_begin(uint32_t name);
 void ws_apt_load_done(uint32_t apt);
-void sub_001810B0_enter(void) { ws_apt_load_begin(MEM32(g_esp + 8)); fighter_banks_movie_load(g_esp + 8); }
+void sub_001810B0_enter(void) { ws_apt_load_begin(MEM32(g_esp + 8)); eightway_summary_load(MEM32(g_esp + 8)); fighter_banks_movie_load(g_esp + 8); }
 /* The APT loader's step (no arguments, once a frame from sub_00068D90): starts the next queued movie file or hands a
  * loaded one over. It rests while a MORE pick waits for its community window. */
 extern void sub_00181D20_gen(void);
@@ -340,7 +361,7 @@ void sub_00181D20(void)
 }
 /* The asynchronous file open (cdecl: path, flags); from the APT loader's queue (sub_00181BF0) it opens a picture's .big. */
 void sub_001E6690_enter(void) { if (MEM32(g_esp) == 0x00181CF5u) fighter_banks_picture_file(g_esp + 4); }
-void sub_00056F50_enter(void) { ws_apt_load_done(MEM32(g_esp + 8)); }
+void sub_00056F50_enter(void) { ws_apt_load_done(MEM32(g_esp + 8)); eightway_summary_loaded(MEM32(g_esp + 8)); }
 /* DynamicLoader's ELF parser: the input descriptor's +0x10 is the raw header,
  * still before section fixup, relocation and vertex-buffer upload. */
 /* The two dlopen + Resolve constructors (sub_0010B3E0, sub_0010B430): the address their caller left,
@@ -1629,6 +1650,8 @@ void sub_00079FA0(void)
 }
 void sub_001A6A80_enter(void)
 {
+    eightway_hud_result(MEM32(g_esp + 8), MEM32(g_esp + 12));
+    eightway_summary_result(MEM32(g_esp + 4), MEM32(g_esp + 12));
     if (defjam_test_observations_enabled())
         defjam_test_result(MEM32(g_esp + 4), MEM32(g_esp + 8), MEM32(g_esp + 12));
 }
@@ -3121,7 +3144,11 @@ extern void sub_00065070_8w(void);
 void sub_00065070(void) { sub_00065070_8w(); }
 extern void sub_00065AA0_gen(void);
 extern void sub_00065AA0_8w(void);
-void sub_00065AA0(void) { sub_00065AA0_8w(); }
+void sub_00065AA0(void) { eightway_awards(sub_00065AA0_8w); }  /* the match summary for 5..8 fighters: eightway_summary.c */
+extern void sub_000647F0_gen(void);
+void sub_000647F0(void) { if (!eightway_awards_winner()) sub_000647F0_gen(); }
+extern void sub_000466C0_gen(void);
+void sub_000466C0(void) { eightway_summary_text(sub_000466C0_gen); }
 extern void sub_0007E940_gen(void);
 extern void sub_0007E940_8w(void);
 void sub_0007E940(void) { sub_0007E940_8w(); }
@@ -3206,21 +3233,6 @@ void sub_000AFFCE(void) { sub_000AFFCE_8w(); }
 extern void sub_000B03D0_gen(void);
 extern void sub_000B03D0_8w(void);
 void sub_000B03D0(void) { sub_000B03D0_8w(); }
-extern void sub_000B0A50_gen(void);
-extern void sub_000B0A50_8w(void);
-void sub_000B0A50(void) { sub_000B0A50_8w(); }
-extern void sub_000B1540_gen(void);
-extern void sub_000B1540_8w(void);
-void sub_000B1540(void) { sub_000B1540_8w(); }
-extern void sub_000B1C50_gen(void);
-extern void sub_000B1C50_8w(void);
-void sub_000B1C50(void) { sub_000B1C50_8w(); }
-extern void sub_000B2190_gen(void);
-extern void sub_000B2190_8w(void);
-void sub_000B2190(void) { sub_000B2190_8w(); }
-extern void sub_000B2960_gen(void);
-extern void sub_000B2960_8w(void);
-void sub_000B2960(void) { sub_000B2960_8w(); }
 extern void sub_000BD860_gen(void);
 extern void sub_000BD860_8w(void);
 void sub_000BD860(void) { sub_000BD860_8w(); }

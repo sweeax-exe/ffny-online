@@ -191,7 +191,10 @@ FUNC_SUBS = {
 #   sub_000C8820  the AI manager's skill per slot (match + 0x2DC44: 4 slot AIs of 0x890 bytes, then other members).
 #                 It walks the CORE table; walked to n it wrote slot 4's skill 0x890 past the 4th AI, into the match
 #                 object (+0x30454), every frame. Slots 4.. share their source's AI (eightway_ai_links).
-KEEP_GAME = {'sub_000C8820'}
+#   sub_000B0A50  a bar of a HUD panel (eightway_hud.c): it reads the fight snapshot with the panel's number, which
+#                 counts from 1, so panel 4 is no 5th fighter.
+#   sub_00065540, sub_00065910  the match summary's columns and points: 4 columns.
+KEEP_GAME = {'sub_000C8820', 'sub_000B0A50', 'sub_00065540', 'sub_00065910'}
 
 # Functions whose loops over the fighters stay at 4 (record loop ends and table walker ends as the game has them;
 # their record addresses still move):
@@ -392,10 +395,10 @@ def table_pass(code, tabs):
 
 
 # Tables whose walking loops stay at 4 entries (no EW_IX step, no EW_TEND): their entries are not fighters.
-#   S340D3C  4 x 0xC8 a CONTROLLER / player profile (0x340D70 = entry 0 + 0x34, ...; the front end and the HUD
+#   S340D70  4 x 0xC8 the fight snapshot's fighter entries (sub_001A3D50 fills them; the match code and the HUD
 #            walk them, beside 4-entry pointer arrays such as 0x39C1C8 in sub_000B5710): walked to n they read past
 #            those arrays (timer / pause text missing with 5 fighters, 2026-12-10?). Indexed accesses keep EW_IX.
-NO_WALK = {'S340D3C'}
+NO_WALK = {'S340D70'}
 
 
 def walkers(lines, tabs):

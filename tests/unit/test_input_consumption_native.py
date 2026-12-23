@@ -24,6 +24,7 @@ static uint64_t generation=1;
 #define PAD(n) (0x3B8F48u+(n)*0x20u)
 static void put(uint32_t a,uint32_t v) { memcpy(memory+a,&v,4); }
 int input_latency_on(void) { return 0; }
+uint32_t eightway_actors(void) { return 0x3B92E0u; }    /* up to 4 fighters: the records stay the game's */
 static int rerun;
 int netplay_rerunning(void) { return rerun; }
 void xbox_InputTraceEmit(const char *s,int p,const void *d,unsigned n,uint64_t a,uint64_t b) {}

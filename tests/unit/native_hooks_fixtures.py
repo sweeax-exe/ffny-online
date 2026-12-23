@@ -47,6 +47,10 @@ void sub_001B5420(void)
     g_esp += 4;                         /* ret */
 }
 int netplay_local_slot(void) { const char *v = getenv("STUB_LOCAL_SLOT"); return v ? atoi(v) : -1; }
+/* up to 4 fighters: the records and the pads stay where the game has them (src/hooks/eightway.c) */
+uint32_t g_ew_slots, g_ew_actors;
+uint32_t eightway_actors(void) { return 0x3B92E0u; }
+uint32_t eightway_pad_row(uint32_t slot) { (void)slot; return 0; }
 int netplay_rerunning(void) { return 0; }
 int netplay_spectating(void) { return 0; }
 int netplay_fights_skipped(void) { return 0; }

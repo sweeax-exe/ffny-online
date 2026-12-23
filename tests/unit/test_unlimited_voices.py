@@ -221,8 +221,8 @@ def test_rematch_puts_own_voices_back():
     banks and skips sub_0003DB00, so the own voices are put back after it (fix/voice-rematch)."""
     manual = (ROOT / "src" / "recomp_manual.c").read_text(encoding="utf-8")
     body = manual.split("void sub_0003E170(void)\n{", 1)[1].split("}", 1)[0]
-    assert "extern void sub_0003E170_gen(void);" in manual
-    order = [body.index(s) for s in ("new_fighters_voice_setup(0);", "sub_0003E170_gen();",
+    assert "extern void sub_0003E170_8w(void);" in manual      # the 8-way copy of the game's own body
+    order = [body.index(s) for s in ("new_fighters_voice_setup(0);", "sub_0003E170_8w();",
                                      "new_fighters_voice_setup(1);")]
     assert order == sorted(order)
     src = (ROOT / "src" / "hooks" / "new_fighters.c").read_text(encoding="utf-8")

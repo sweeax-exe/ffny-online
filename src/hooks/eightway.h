@@ -64,7 +64,7 @@ enum { EW_SETUP = 1, EW_STATE = 2, EW_DATA = 3 };
     X(S3C1488, 0x3C1488u, 0x004u, 0x3C2C0u, EW_STATE)  /* own moves of a slot's character: how many (sub_001C1FF0) */ \
     X(S3C81F8, 0x3C81F8u, 0x118u, 0x3C300u, EW_STATE)  /* the same: 2 x 0x8C bytes a slot */ \
     X(S340678, 0x340678u, 0x004u, 0x0B1B0u, EW_STATE)  /* speech set-up (sub_0003E170) */ \
-    X(S340D3C, 0x340D3Cu, 0x0C8u, 0x0B1C0u, EW_STATE)  /* sub_000B2960 (base not confirmed) */ \
+    X(S340D70, 0x340D70u, 0x0C8u, 0x0B1C0u, EW_STATE)  /* the fight snapshot's fighter entries (sub_001A3D50) */ \
     X(S3A50A0, 0x3A50A0u, 0x010u, 0x0B4E0u, EW_STATE)  /* sub_00100BC0 */ \
     X(S3C13C8, 0x3C13C8u, 0x001u, 0x0B520u, EW_STATE)  /* a byte a fighter (sub_001B95F0) */ \
     X(S3B85C0, 0x3B85C0u, 0x004u, 0x0B540u, EW_STATE)  /* sub_001B3110: slot 7 wrote 1.0 over the move record size 0x3B85DC (2026-12-23) */
@@ -220,14 +220,15 @@ void eightway_trace(const char *what);   /* RECOMP_8WAY_GUARD: who called (entry
 #define EW_AI_COPY_OFF  0xD000u         /* slots 4-7: a copy of the slot AI they share (eightway_ai_links) */
 #define EW_AI_BYTES     0x890u
 #define EW_LIST_SCR_OFF 0xC240u         /* 4 words, eightway_targets' own */
+#define EW_HUD_SNAP_OFF 0xC280u         /* 0x550 bytes: the HUD snapshot of slots 4-7 (eightway_hud.c) */
+#define EW_HUD_NAMES_OFF 0xC800u        /* 8 x 0x40: the names the HUD panels are built with; then a text, 0x6C */
+#define EW_SUMMARY_OFF  0x3D000u        /* what the match summary's movie gets from us (eightway_summary.c) */
+#define EW_SUMMARY_BYTES 0x3000u
 #define EW_LIST9(a)     (EW_WIDE ? g_ew_actors + EW_LIST9_OFF : (uint32_t)(a))
 extern uint32_t g_ew_view;              /* the 4 records sub_001C5B50's moved copy looks at (eightway_targets) */
 void eightway_step(void);               /* sub_00087700, the fight step: slots 4.. drawn without changing the fight */
 void eightway_targets(void);
 uint32_t eightway_decided(void);        /* sub_001A6750 for more than 4 fighters */
-/* fighters 5..8 for the overlay (eightway_hud_ui.inc): the game's HUD has 4 panels */
-typedef struct EwHudFighter { int slot, source; float health, v0, v1, v2, v3; } EwHudFighter;
-int eightway_hud_extra(EwHudFighter *out, int max);
 void eightway_ai_links(void);
 void eightway_sound_slot(void);         /* sub_00034110 entry: slots 4.. play with their source's sound slot */           /* slots 4..: the AI of the slot they copy (sub_001B0EC0) */
 

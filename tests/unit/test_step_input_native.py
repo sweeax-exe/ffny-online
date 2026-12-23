@@ -51,7 +51,7 @@ SCRIPT = '''# slot first last buttons
 0 3 5 8
 0 5 6 20   # overlaps: bits are combined
 bad line
-7 1 2 1
+8 1 2 1
 0 9 8 40
 0 10 10 80
 '''
