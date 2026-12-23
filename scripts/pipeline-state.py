@@ -154,13 +154,32 @@ def verify_analysis(repo, toolkit, python=None):
     return state
 
 
+# 8-Way: the game functions that address the fighter records, copied for fights of more than four
+# (tools/eightway-reloc.py). A step of every lift, so the setup on each platform makes it too.
+EIGHTWAY_TOOL = 'tools/eightway-reloc.py'
+EIGHTWAY_INPUTS = (EIGHTWAY_TOOL, 'tools/eightway-funcs.txt', 'src/hooks/eightway.h')
+
+
+def eightway_inputs(repo):
+    if not (repo / EIGHTWAY_TOOL).is_file():
+        return {}       # a tree from before the mode
+    return {p: digest(repo / p) for p in EIGHTWAY_INPUTS}
+
+
+def eightway(repo, gen):
+    """Write gen/eightway_reloc.c from the generated code in gen."""
+    if eightway_inputs(repo) and subprocess.run(
+            [sys.executable, str(repo / EIGHTWAY_TOOL), str(repo), '--gen', str(gen)]).returncode:
+        raise ValueError('the 8-Way step (tools/eightway-reloc.py) failed')
+
+
 def lift_inputs(repo, toolkit, options=None, python=None):
     """options: the lifter's --split and extra arguments, as lift() records them."""
     state = verify_analysis(repo, toolkit, python)
     return {'key': KEY_VERSION, 'options': options,
             'analysis': {k: state[k] for k in ('inputs', 'outputs')},
             'manual': digest(repo / 'src/recomp_manual.c'),
-            'postprocess': POSTPROCESS,
+            'postprocess': POSTPROCESS, 'eightway': eightway_inputs(repo),
             'runtime_templates': hashes(toolkit, source_files(toolkit / 'templates/runtime', {'.h', '.c'}))}
 
 
@@ -316,6 +335,7 @@ def lift(repo, toolkit, split, extra):
     if (gen / '.gitkeep').is_file():
         (staged / '.gitkeep').write_bytes((gen / '.gitkeep').read_bytes())
     postprocess(staged)
+    eightway(repo, staged)
     write_state(staged / 'lift-state.json', {'inputs': inputs, 'outputs': generated_outputs(staged),
                                           'split': split, 'extra_args': extra})
     # A generated file that comes out byte for byte as before keeps its old modification time,

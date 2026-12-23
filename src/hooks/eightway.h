@@ -2,7 +2,7 @@
  *
  * The game kept 4 records at 0x3B92E0 + slot*0x12E8, with other data straight after slot 3 (0x3BDE80),
  * so there was no room for more. They now live in a block of EW_MAX_SLOTS records from the guest heap.
- * Every game function that addressed the old block runs from a moved copy (src/hooks/eightway_reloc.c,
+ * Every game function that addressed the old block runs from a moved copy (src/recomp/gen/eightway_reloc.c,
  * written at build time by tools/eightway-reloc.py), and the hooks read ACTORS through eightway_actors().
  */
 #ifndef EIGHTWAY_H

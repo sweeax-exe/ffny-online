@@ -1,12 +1,12 @@
 """FFNY 8-Way: write the moved copies of every game function that addresses the fighter records or the match
 set-up's per-slot tables.
 
-    python tools/eightway-reloc.py <8-way folder>              write src/hooks/eightway_reloc.c
+    python tools/eightway-reloc.py <8-way folder>              write src/recomp/gen/eightway_reloc.c
     python tools/eightway-reloc.py <8-way folder> --list       print the functions to wrap (from a lift
                                                                  made WITHOUT the 8-way wrappers)
 
-Runs after the lift. eightway-merge.py wraps each function in tools/eightway-funcs.txt in recomp_manual.c, so
-the lifter keeps the game's own body as sub_X_gen. This reads those bodies and writes sub_X_8w copies.
+The last step of every lift (scripts/pipeline-state.py). Each function in tools/eightway-funcs.txt is wrapped in
+recomp_manual.c, so the lifter keeps the game's own body as sub_X_gen. This reads those bodies and writes sub_X_8w copies.
 
 What moves: the 4 fighter records (0x3B92E0, 0x12E8 each), to the 8-way block (EW_BASE):
   * every address inside them becomes EW_BASE + the same distance;
@@ -627,6 +627,8 @@ def main():
     regs = regions(root)
     MEMS[:] = [(n_, off, abs_, size, ext) for n_, off, abs_, size, ext in regs[2]]
     gen = os.path.join(root, 'src', 'recomp', 'gen')
+    if '--gen' in sys.argv:     # the lift's own folder, before it is published (scripts/pipeline-state.py)
+        gen = sys.argv[sys.argv.index('--gen') + 1]
     funcs = bodies(gen)
     if not funcs:
         sys.exit('eightway-reloc: no generated code in %s' % gen)
@@ -646,7 +648,7 @@ def main():
            '#include "detmath/detmath_redirect.h"',
            '#define RECOMP_GENERATED_CODE',
            '#include "recomp/gen/recomp_funcs.h"',
-           '#include "eightway.h"',
+           '#include "hooks/eightway.h"',
            '#include <math.h>', '']
     total = ends = ixs = 0
     for w in want:
@@ -674,7 +676,7 @@ def main():
         for p in problems:
             print('  ' + p)
         sys.exit(1)
-    path = os.path.join(root, 'src', 'hooks', 'eightway_reloc.c')
+    path = os.path.join(gen, 'eightway_reloc.c')
     new = '\n'.join(out) + '\n'
     if not os.path.exists(path) or open(path, encoding='utf-8').read() != new:   # unchanged: keep the time
         open(path, 'w', encoding='utf-8', newline='\n').write(new)

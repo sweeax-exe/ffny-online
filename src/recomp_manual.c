@@ -3130,7 +3130,7 @@ int dynload_code_ok(uint32_t va)
 
 /* ffny 8-way */
 /* FFNY 8-Way: the game functions that addressed the fighter records run from moved copies
- * (src/hooks/eightway_reloc.c, written by tools/eightway-reloc.py after the lift). */
+ * (src/recomp/gen/eightway_reloc.c, written by tools/eightway-reloc.py after the lift). */
 /* sub_0003E170: upstream's own wrapper (above) runs the moved copy */
 extern void sub_00058BD0_gen(void);
 extern void sub_00058BD0_8w(void);

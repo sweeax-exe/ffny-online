@@ -1,4 +1,4 @@
-"""FFNY 8-Way: check that every moved copy (src/hooks/eightway_reloc.c) is the game's own code when 4 fighters are set.
+"""FFNY 8-Way: check that every moved copy (src/recomp/gen/eightway_reloc.c) is the game's own code when 4 fighters are set.
 
     python tools/eightway-check.py <8-way folder>
 
@@ -100,7 +100,7 @@ def bodies(path_glob, suffix):
 def main():
     root = sys.argv[1]
     gen = bodies(os.path.join(root, 'src', 'recomp', 'gen', 'recomp_0*.c'), '_gen')
-    moved = bodies(os.path.join(root, 'src', 'hooks', 'eightway_reloc.c'), '_8w')
+    moved = bodies(os.path.join(root, 'src', 'recomp', 'gen', 'eightway_reloc.c'), '_8w')
     bad = 0
     for name, body in sorted(moved.items()):
         g = gen.get(name)

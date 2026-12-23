@@ -70,3 +70,29 @@ def test_slow_functions_compile_unoptimised_only_without_floating_point(tmp_path
 
 def test_the_post_process_is_a_lift_input():
     assert state.POSTPROCESS['unoptimized'] == list(state.SLOW_COMPILE)
+
+
+def test_every_lift_writes_the_eightway_copies(tmp_path):
+    """The setup on a player's PC only runs the pipeline: the 8-Way step has to be part of the lift,
+    its files part of the lift's inputs, and a failing step must stop it."""
+    import pytest
+    repo, gen = tmp_path / 'repo', tmp_path / 'gen'
+    gen.mkdir()
+    assert state.eightway_inputs(repo) == {}
+    for name in state.EIGHTWAY_INPUTS:
+        assert (ROOT / name).is_file(), name
+        (repo / name).parent.mkdir(parents=True, exist_ok=True)
+        (repo / name).write_text('synthetic')
+    tool = repo / state.EIGHTWAY_TOOL
+    tool.write_text("import sys, os\ng = sys.argv[sys.argv.index('--gen') + 1]\n"
+                    "open(os.path.join(g, 'eightway_reloc.c'), 'w').write('/* made */')\n")
+    state.eightway(repo, gen)
+    assert 'eightway_reloc.c' in state.generated_outputs(gen)
+    before = state.eightway_inputs(repo)
+    (repo / 'tools/eightway-funcs.txt').write_text('changed')
+    assert state.eightway_inputs(repo) != before
+    tool.write_text('import sys; sys.exit(1)')
+    with pytest.raises(ValueError):
+        state.eightway(repo, gen)
+    text = (ROOT / 'scripts/pipeline-state.py').read_text(encoding='utf-8')
+    assert "'eightway': eightway_inputs(repo)" in text and '    eightway(repo, staged)\n' in text
