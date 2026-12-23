@@ -46,6 +46,7 @@ int saves_repair_profile_hair(uint8_t *slot, uint32_t size, const uint32_t items
 /* FFNY Online: dev_unlock.c asks whether a session is open (src/patches/online_guard.h). */
 #include "hooks/netplay.h"
 int netplay_active(void) { return 0; }
+void eightway_start_game(void (*real)(void), uint32_t gd) { (void)real; (void)gd; }   /* nothing to do with up to 4 fighters */
 enum NetplayState netplay_state(void) { return NETPLAY_OFF; }
 void sub_000158F0(void) { unlock_calls++; g_esp += 4; }
 void sub_00055640(void)

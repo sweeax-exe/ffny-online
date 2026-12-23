@@ -25,6 +25,7 @@ DRIVER = r'''
 
 unsigned char memory[0x500000];
 uint32_t g_eax, g_ecx = 0x55, g_edx, g_ebx, g_esp = 0x1000, g_ebp, g_esi, g_edi;
+uint32_t eightway_actors(void) { return 0x3B92E0u; }    /* up to 4 fighters: the records stay the game's */
 int g_fp_top;
 static int ready_calls, ready_slot = -1, gain_calls, gain_fills = 1, styles_calls;
 static uint32_t gain_record, gain_amount, styles_this;
