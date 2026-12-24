@@ -230,17 +230,23 @@ def run(case="quick", timeout=900, relay_port=27900, lock_timeout=None, log=None
             fight_over(1, (0,))
             ok("offline fight of 8")
             if case == "again":
+                # the Rematch menu follows the reward screen's save, with No chosen; left is Rematch
                 end = time.time() + 90
-                while "battle/rematch.swf" not in text(0):
+                while "MemCard.Save( battle/rewardun" not in text(0):
                     if time.time() > end:
                         raise Step("no rematch menu")
                     p[0].press("a")
                     time.sleep(1.2)
-                time.sleep(4)
+                time.sleep(3)
                 at = len(text(0))
                 p[0].press("dpad_left")
-                time.sleep(0.6)
+                time.sleep(1.5)
                 p[0].press("a")
+                end = time.time() + 40
+                while "Game.Rematch(" not in text(0)[at:]:
+                    if time.time() > end or "Game.Quit()" in text(0)[at:]:
+                        raise Step("Rematch was not chosen")
+                    time.sleep(0.5)
                 fight_over(2, (0,))
                 if "draw loops run 8" not in text(0)[at:]:
                     raise Step("the rematch is not a fight of 8")
