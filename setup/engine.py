@@ -161,6 +161,15 @@ def windows_sdk_too_old(have):
             'tick the newest one (10.0.22621.0 or later), choose Modify and wait for it to finish, then run setup again.')
 
 
+def objects_fit(built, version, installed):
+    """Whether the shared build folder's objects may be used for a version. built: the versions built there, the
+    latest last (none: made by a setup before build 126, which kept no list). They fit the same version again
+    (resumed), and a new one that follows the installed version they were made from."""
+    if not built or built[-1] == version:
+        return True
+    return built[-1] == installed and version not in built
+
+
 def stale_compiler_cache(cache_file, compiler):
     """True when a CMakeCache.txt names a C++ compiler other than `compiler` (paths compared
     case-insensitively and normalised); False when there is no cache or it names none."""
@@ -1232,8 +1241,11 @@ class Engine:
                 build_cwd = build_dir if IS_WINDOWS else self.source
                 self.run(self.in_container(['cmake', '--preset', PRESET, '-DDEFJAM_BUILD_GAME=ON', *overrides],
                                            self.source), cwd=build_cwd)
-                self.run(self.in_container(['cmake', '--build', '--preset', PRESET, '--target', 'defjam_recomp'],
-                                           self.source), cwd=build_cwd, progress=True)
+                build = self.in_container(['cmake', '--build', '--preset', PRESET, '--target', 'defjam_recomp'], self.source)
+                if IS_WINDOWS:
+                    self.build_shared(build, build_cwd, cache)
+                else:
+                    self.run(build, cwd=build_cwd, progress=True)
                 self.run([self.python, self.source / 'scripts/pipeline-state.py', 'record-build',
                           '--preset', PRESET], cwd=self.source)
                 verify()
@@ -1246,6 +1258,35 @@ class Engine:
             verify()
             if action == 'recomp':
                 self.keep_generated_times()
+
+    def build_shared(self, build, cwd, cache):
+        """Windows: the build in the folder every version shares. Ninja goes by file times, so what an
+        earlier build left is good for the version it was made from and for the one that follows it
+        (keep_unchanged_times). After a step back to an older version, or a failed attempt with another
+        one, old objects look newer than the source: 213 missing functions at the link, and every later
+        setup failed too. Then everything is compiled again."""
+        clean = ['cmake', '--build', '--preset', PRESET, '--target', 'clean']
+        reused = any((cache / PRESET).glob('CMakeFiles/defjam_recomp.dir/**/*.obj'))
+        note = cache / (PRESET + '.versions')           # the versions built here, the latest last
+        try:
+            built = note.read_text(encoding='utf-8').split()
+        except (OSError, ValueError):
+            built = []
+        previous = getattr(self, 'previous_source', None)
+        if reused and not objects_fit(built, self.version_root.name, previous.parent.name if previous else None):
+            self.event('Another version was built here last; compiling everything again')
+            self.run(clean, cwd=cwd)
+            reused = False
+        note.write_text('\n'.join([v for v in built if v != self.version_root.name][-20:] + [self.version_root.name]) + '\n',
+                        encoding='utf-8')
+        try:
+            self.run(build, cwd=cwd, progress=True)
+        except SetupError as error:
+            if error.code != 4 or not reused:           # 6: cancelled
+                raise
+            self.event('The build with the parts of the previous one failed; compiling everything again')
+            self.run(clean, cwd=cwd)
+            self.run(build, cwd=cwd, progress=True)
 
     def keep_generated_times(self):
         """After a new lift, a generated file that came out byte for byte as the previous

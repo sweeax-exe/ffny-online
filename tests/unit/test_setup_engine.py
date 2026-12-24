@@ -945,6 +945,52 @@ def test_a_cmake_cache_with_another_compiler_is_stale(tmp_path):
     assert not engine.stale_compiler_cache(cache, new)
 
 
+def test_the_shared_build_folder_is_used_only_for_the_next_or_the_same_version():
+    fit = engine.objects_fit
+    assert fit([], 'v126', 'v125')                      # made by an older setup, which kept no list
+    assert fit(['v125'], 'v126', 'v125')                # the usual update
+    assert fit(['v125', 'v126'], 'v126', 'v125')        # an update resumed
+    assert fit(['v126'], 'v126', None)                  # a repair
+    assert not fit(['v125', 'v126'], 'v125', 'v126')    # back to the older version: its source is older than the objects
+    assert not fit(['v125', 'v126'], 'v127', 'v125')    # after a failed 126
+    assert not fit(['v126', 'v125'], 'v126', None)      # after a failed step back
+
+
+@pytest.mark.parametrize('built, objects, fails, commands', [
+    (None, False, 0, ['build']),
+    (None, True, 0, ['build']),
+    (None, True, 1, ['build', 'clean', 'build']),       # an old setup went back: 213 missing functions at the link
+    (None, False, 1, ['build']),                        # nothing was reused: the failure is the source's or the PC's
+    ('v125\nv126\n', True, 0, ['clean', 'build']),      # the step back is known
+    ('v125\nv126\n', True, 1, ['clean', 'build']),
+])
+def test_a_shared_build_starts_afresh_when_old_parts_do_not_fit(tmp_path, built, objects, fails, commands):
+    setup = engine.Engine.__new__(engine.Engine)
+    setup.version_root, ran, left = tmp_path / 'versions/v125', [], [fails]
+    setup.previous_source = tmp_path / 'versions/v126/source'
+    setup.event = lambda text: None
+    if objects:
+        obj = tmp_path / engine.PRESET / 'CMakeFiles/defjam_recomp.dir/src/main.c.obj'
+        obj.parent.mkdir(parents=True)
+        obj.write_bytes(b'')
+    if built:
+        (tmp_path / (engine.PRESET + '.versions')).write_text(built)
+
+    def run(argv, cwd=None, progress=False):
+        ran.append('clean' if 'clean' in argv else 'build')
+        if ran[-1] == 'build' and left[0]:
+            left[0] -= 1
+            raise engine.SetupError('Stage failed with exit 1; see setup log')
+    setup.run = run
+    if fails and commands[-2:] != ['clean', 'build'] or built and fails:
+        with pytest.raises(engine.SetupError):
+            setup.build_shared(['cmake', '--build'], tmp_path, tmp_path)
+    else:
+        setup.build_shared(['cmake', '--build'], tmp_path, tmp_path)
+    assert ran == commands
+    assert (tmp_path / (engine.PRESET + '.versions')).read_text().split()[-1] == 'v125'
+
+
 def test_wizard_release_interface_maps_onto_the_bundled_version(tmp_path, capsys):
     """The macOS and Linux wizards pass upstream's release-picker arguments; this engine installs only
     the version it carries, checks the operation against the folder and refuses another release."""
