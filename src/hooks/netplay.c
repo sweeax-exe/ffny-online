@@ -7936,6 +7936,9 @@ static int report_json(const char *event, uint32_t winners, uint32_t left, int d
     return n < size ? n : 0;
 }
 
+/* for ac_match_begin: the match whose start was reported is still on */
+static int reported_fight_runs(void) { return N.match_live && N.start_reported; }
+
 static void report_event(const char *event, uint32_t winners, uint32_t left, int draw)
 {
     char json[6144];        /* build 112: 3072 before the illegal-tech list (up to 16 detections) */
@@ -7943,6 +7946,7 @@ static void report_event(const char *event, uint32_t winners, uint32_t left, int
     if (!report_json(event, winners, left, draw, json, (int)sizeof(json))) return;
     if (show < 0) show = getenv("RECOMP_NETPLAY_REPORT_LOG") != NULL;
     if (show) fprintf(stderr, "[NETPLAY] report: %s\n", json);
+    if (strcmp(event, "start")) ac_match_end();     /* its last word on this fight */
     account_report_match(json);
 }
 
@@ -9868,7 +9872,7 @@ static void match_start_body(void)
             N.watching ? " (watching)" : "");
     if (N.lobby && N.match_live && N.report_key[0] && !N.watching) {
         N.start_reported = 1;
-        ac_match_begin();
+        ac_match_begin(N.report_key, reported_fight_runs);
         report_event("start", 0, 0, 0);
         arm_crash_report();
     }

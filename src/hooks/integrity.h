@@ -100,6 +100,8 @@ void integrity_frame_done(void);
 void integrity_frame_begin(void);
 /* The findings of the running fight, as further fields of the report's "ac" object (each starts with a comma). */
 int integrity_json(char *json, int size, int n);
+/* Which kinds of findings the running fight has, a bit each (1 values, 2 bait, 4 code, 8 clock); libraries are none. */
+unsigned integrity_findings(void);
 /* Known tools found by their version text (the file may have another name): calls add for each, "name.exe (Cheat Engine)". */
 void integrity_tools(void (*add)(const char *name));
 

@@ -4,6 +4,7 @@
  * decision (relay/accounts/tamper.go) and the team's. */
 #define _CRT_SECURE_NO_WARNINGS
 #include "integrity.h"
+#include "anticheat.h"
 #include "eightway.h"
 #include "wine_info.h"
 #include <stdio.h>
@@ -25,6 +26,7 @@
 #define G_MATCH_PHASE  0x003B8F30u      /* 0 start, 1 fighting, 2 decided, 3 finished */
 #define BLOCK          0x10000u         /* the code is compared 64 KiB at a time */
 #define PASS_MS        10000u           /* between two passes over the code, the clocks and the programs */
+#define TELL_MS        2000u            /* between two looks whether there is something to tell the service */
 #define WATCH_MS       (30u * 60000u)
 #define DLLS_MAX       6
 #define FOUND_MAX      6
@@ -84,6 +86,14 @@ static const char *tamper(void)
     return v;
 }
 
+/* What was found goes to the service and not into the log on the player's PC (owner, 2026-12-26); there only in a test that
+ * makes the finding itself. */
+static int say(void)
+{
+    const char *t = tamper();
+    return !strcmp(t, "health") || !strcmp(t, "bait") || !strcmp(t, "code") || !strcmp(t, "clock");
+}
+
 void integrity_frame_done(void)
 {
     uint32_t rec[INTEGRITY_SLOTS][INTEGRITY_FIELDS];
@@ -121,13 +131,13 @@ void integrity_frame_begin(void)
     for (i = 0; g_bait_on && i < INTEGRITY_BAITS; i++) if (g_bait[i] != g_bait_was[i]) bait = 1;
     g_bait_on = 0;
     if (bait) { g_trap.baits++; g_trap.fields |= 0x80u; }
-    if (g_trap.writes != was && g_trap.writes <= 5)
+    if (say() && g_trap.writes != was && g_trap.writes <= 5)
         for (s = 0; s < slots; s++)
             for (f = 0; f < INTEGRITY_FIELDS; f++)
                 if (rec[s][f] != g_trap.rec[s][f])
                     fprintf(stderr, "[INTEGRITY] fighter %d +%03X changed while no game code ran: %08X -> %08X\n", s, k_field[f],
                             g_trap.rec[s][f], rec[s][f]);
-    if (bait && g_trap.baits <= 5) fprintf(stderr, "[INTEGRITY] a bait value was written\n");
+    if (say() && bait && g_trap.baits <= 5) fprintf(stderr, "[INTEGRITY] a bait value was written\n");
 }
 
 /* ---------------------------------------------------------------- code */
@@ -210,7 +220,7 @@ static void code_pass(void)
     }
     if (!bad) return;
     AcquireSRWLockExclusive(&g_lock);
-    if (!g_code_bad) fprintf(stderr, "[INTEGRITY] the game's code was changed: %u blocks, the first at +%X\n", bad, g_text_rva + first);
+    if (!g_code_bad && say()) fprintf(stderr, "[INTEGRITY] the game's code was changed: %u blocks, the first at +%X\n", bad, g_text_rva + first);
     g_code_bad = bad;
     g_code_at = g_text_rva + first;
     ReleaseSRWLockExclusive(&g_lock);
@@ -248,7 +258,7 @@ static void clock_pass(int restart)
         bad = integrity_clock_off(ref - ref0, tick - tick0) || integrity_clock_off(ref - ref0, qpc - qpc0);
         if (bad && bad_before) {        /* two stretches in a row */
             AcquireSRWLockExclusive(&g_lock);
-            if (!g_clock_bad++)
+            if (!g_clock_bad++ && say())
                 fprintf(stderr, "[INTEGRITY] the game's clocks run at another speed: %llu ms were %llu and %llu ms\n",
                         (unsigned long long)(ref - ref0), (unsigned long long)(tick - tick0), (unsigned long long)(qpc - qpc0));
             ReleaseSRWLockExclusive(&g_lock);
@@ -307,7 +317,7 @@ static void dll_pass(void)
         AcquireSRWLockExclusive(&g_lock);
         if (g_ndlls < DLLS_MAX) snprintf(g_dlls[g_ndlls++], sizeof g_dlls[0], "%s", name);
         ReleaseSRWLockExclusive(&g_lock);
-        fprintf(stderr, "[INTEGRITY] an unsigned library from outside is loaded: %s\n", name);
+        if (say()) fprintf(stderr, "[INTEGRITY] an unsigned library from outside is loaded: %s\n", name);
     }
 }
 
@@ -402,7 +412,7 @@ static DWORD WINAPI watch(LPVOID unused)
         code_pass();
         program_pass();
         dll_pass();
-        Sleep(PASS_MS);
+        for (until = 0; until < PASS_MS; until += TELL_MS) { Sleep(TELL_MS); ac_tell(); }
         clock_pass(0);
         AcquireSRWLockShared(&g_lock);
         until = g_until;
@@ -430,6 +440,11 @@ void integrity_match_begin(void)
     g_until = GetTickCount64() + WATCH_MS;
     if (!g_thread) g_thread = CreateThread(NULL, 0, watch, NULL, 0, NULL);
     ReleaseSRWLockExclusive(&g_lock);
+}
+
+unsigned integrity_findings(void)
+{
+    return (g_trap.writes ? 1u : 0u) | (g_trap.baits ? 2u : 0u) | (g_code_bad ? 4u : 0u) | (g_clock_bad ? 8u : 0u);
 }
 
 int integrity_json(char *json, int size, int n)
@@ -464,6 +479,7 @@ int integrity_json(char *json, int size, int n)
 void integrity_match_begin(void) {}
 void integrity_frame_done(void) {}
 void integrity_frame_begin(void) {}
+unsigned integrity_findings(void) { return 0; }
 int integrity_json(char *json, int size, int n) { (void)json; (void)size; return n; }
 void integrity_tools(void (*add)(const char *name)) { (void)add; }
 
