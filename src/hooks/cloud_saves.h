@@ -39,6 +39,8 @@ constexpr int kKeep = 5;                        // versions the service keeps
 constexpr const char *kTowersFile = "ffny/towers.json";   // build 97: the Towers climbs (<save>/ffny/towers.json)
 
 std::string sha256_hex(const uint8_t *data, size_t size);
+// Of the next `size` bytes of in, written to copy as well when it is not null; "" when in ends before that.
+std::string sha256_stream(std::istream &in, uint64_t size, std::ostream *copy);
 std::string content_hash(const Files &files);
 // "" when `name` may be in a cloud save with these bytes; else why not (for the log).
 std::string file_fault(const std::string &name, const Bytes &data);

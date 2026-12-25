@@ -64,6 +64,16 @@ HTTPS with the player's sign-in and goes on where a dropped line stopped it. Eve
 - Taking a beta back stops new installs; it does not remove an installed one. That player gets the next higher public build, or
   runs the normal setup from GitHub.
 
+### Files instead of a build
+
+From build 128 the same menu takes **any zip**, for songs or changed game files, without a signature or a build. The server sorts it into
+`music/`, `override/`, `mods/` and `extras/` of the data folder; the launcher (`src/hooks/beta_files.cpp`) asks
+`GET /api/updates/files?have=<ids>` at its start and every five minutes and puts the files there without asking. A file that was there
+before is kept in `<data>/beta-files/<id>/old` and comes back when the team takes the package back or another account signs in; a file
+the player changed since stays. Because nobody signs these packages, programs (`.exe`, `.dll`, scripts, ...) and every other folder are
+refused on the server and again in the launcher. Files that fights are calculated from (`k_fight_files` in `netplay.c`) work, but
+their players then only meet others with the same files; the menu says so.
+
 ## The server side
 
 The relay (`server/relay`) serves the update folder over HTTP on TCP **27778** when started with

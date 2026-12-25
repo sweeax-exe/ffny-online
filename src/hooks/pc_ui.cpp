@@ -82,6 +82,7 @@ extern "C" {
 #include "rts.h"
 #include "hd_build.h"
 #include "updater.h"
+#include "beta_files.h"
 #include "run_end.h"
 #include "next_song.h"
 #include "button_glyphs.h"
@@ -3447,6 +3448,7 @@ static UiResult draw_launcher(float x, float y, float width, float height)
         UpdaterState st = updater_state();
         next_check = ui_ticks() + 5 * 60000;
         if (st == UPDATER_IDLE || st == UPDATER_CURRENT || st == UPDATER_FAILED) updater_check();
+        beta_files_check(pcui::folder_path(pcui::Folder::Data).c_str());
     }
     // One design pixel: the layout is drawn for 1100 x 688 and scaled to the window, centred.
     const float s = std::min(width / 1100.0f, height / 688.0f);

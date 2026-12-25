@@ -240,6 +240,20 @@ std::string sha256_hex(const uint8_t *data, size_t size)
     return s.hex();
 }
 
+std::string sha256_stream(std::istream &in, uint64_t size, std::ostream *copy)
+{
+    std::vector<char> buf(1 << 20);
+    Sha256 s;
+    while (size) {
+        std::streamsize n = (std::streamsize)std::min<uint64_t>(size, buf.size());
+        if (!in.read(buf.data(), n)) return "";
+        s.add((const uint8_t *)buf.data(), (size_t)n);
+        if (copy) copy->write(buf.data(), n);
+        size -= (uint64_t)n;
+    }
+    return s.hex();
+}
+
 std::string content_hash(const Files &files)
 {
     Sha256 s;
