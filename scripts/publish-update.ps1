@@ -25,6 +25,9 @@
                    and the first one for as long as older installs ask there.
 .PARAMETER RelayOnly Relays that serve no downloads but need the manifest for their build gate
                    (the regional relays, ssh aliases ffny-nj, ffny-na2, ffny-sa, ffny-dfw, ffny-lax, ffny-mex, ffny-bog): latest.json and its signature only.
+.PARAMETER Beta      Make a beta update for single players instead (docs/updates.md, "Beta updates"): the same CI build and
+                   code signing, then one signed file, build/update/FFNY-Beta-<build>.zip, for the admin menu. Nothing goes to
+                   the update servers or to a GitHub release. HEAD must be on ffny/<Branch>; -LocalBuild works too.
 .PARAMETER NoUpload  Fetch (or build), verify and sign only (build/update/).
 .PARAMETER NoGitHub  Upload to the servers but make no GitHub release. With -NoUpload or
                    -NoGitHub nothing is pushed: HEAD must already be on ffny/<Branch>.
@@ -45,6 +48,7 @@ param(
     [string[]]$Server = @('ffny-online', 'hetzner-sweeax'),
     [string[]]$RelayOnly = @('ffny-nj', 'ffny-na2', 'ffny-sa', 'ffny-dfw', 'ffny-lax', 'ffny-mex', 'ffny-bog'),
     [string]$Key = "$env:USERPROFILE\.defjam\update-signing-key.pem",
+    [switch]$Beta,
     [switch]$NoUpload,
     [switch]$NoGitHub,
     [string]$Branch = 'main',
@@ -76,6 +80,18 @@ function Assert-CodeSigned([string]$Path) {
         throw "$Path is not validly signed by $CodeSignThumbprint ($($s.Status)); nothing was uploaded from here on"
     }
 }
+$build = [int](Get-Content config\remaster-version.txt -TotalCount 1)
+# A build number is used once: players who have beta N are never offered a public build N or lower.
+$adminBetas = '/var/lib/ffny-accounts/admin/betas/betas.json'
+if (-not $NoUpload -or $Beta) {
+    $online = $Server[0]
+    $taken = ssh -o BatchMode=yes $online "cat /opt/defjam-relay/updates/latest.json; echo; if [ -e $adminBetas ]; then cat $adminBetas; else echo '{}'; fi"
+    if ($LASTEXITCODE -or -not $taken) { throw "Cannot read the published build numbers from $online" }
+    $publicBuild = [int]($taken[0] | ConvertFrom-Json).build
+    $betaBuild = [int]((($taken | Select-Object -Skip 1) -join "`n") | ConvertFrom-Json).highest      # 0: never a beta
+    if ($build -le $betaBuild) { throw "Beta players have build $betaBuild and would not be offered build $build. Raise config/remaster-version.txt above $betaBuild" }
+    if ($Beta -and $build -le $publicBuild) { throw "Build $publicBuild is public already. Raise config/remaster-version.txt above it" }
+}
 if ($codeSign) {
     $cert = Get-Item -LiteralPath "Cert:\CurrentUser\My\$CodeSignThumbprint" -ErrorAction SilentlyContinue
     if (-not $cert) { throw "Code-signing certificate $CodeSignThumbprint is not in CurrentUser\My. Start SimplySign Desktop, or -NoCodeSign in an emergency." }
@@ -87,7 +103,6 @@ if ($codeSign) {
 } else {
     Write-Warning 'NO CODE SIGNING: players get an unsigned setup and launcher (SmartScreen warns). Use it only when signing cannot work and a fix cannot wait.'
 }
-$build = [int](Get-Content config\remaster-version.txt -TotalCount 1)
 $base = (Select-String -Path CMakeLists.txt -Pattern 'project\(\S+\s+VERSION\s+([0-9.]+)' | Select-Object -First 1).Matches.Groups[1].Value
 if (-not $base) { $base = '0.7.2' }
 $version = "$base-remaster.$build"
@@ -109,7 +124,7 @@ if ($LocalBuild) {
     if ($LASTEXITCODE) { throw "Cannot fetch ffny/$Branch" }
     git merge-base --is-ancestor $commit "ffny/$Branch"
     if ($LASTEXITCODE) {
-        if ($NoUpload -or $NoGitHub -or $Branch -ne 'main') { throw "HEAD $commit is not on ffny/$Branch; push it first (a dry run pushes nothing)" }
+        if ($Beta -or $NoUpload -or $NoGitHub -or $Branch -ne 'main') { throw "HEAD $commit is not on ffny/$Branch; push it first (a dry run pushes nothing)" }
         "Pushing $commit to ffny/main so CI builds the setup"
         git push ffny HEAD:main
         if ($LASTEXITCODE) { throw 'Push to GitHub failed; nothing was published' }
@@ -186,11 +201,13 @@ $hash = (Get-FileHash $setup -Algorithm SHA256).Hash.ToLowerInvariant()
 $size = (Get-Item $setup).Length
 
 $manifest = [ordered]@{ build = $build; version = $version; notes = $Notes; setup = $setupName; sha256 = $hash; size = $size }
+if ($Beta) { $manifest.beta = 1 }       # signed with the rest: a beta can never pass for everyone's update
+$manifestName = if ($Beta) { 'beta.json' } else { 'latest.json' }
 $json = $manifest | ConvertTo-Json -Compress
 # PowerShell 5.1 writes < > & ' as \u003c and so on; launchers before build 27 showed them literally
 # ("Launcher u003e Settings"). They are plain characters in JSON strings.
 $json = $json.Replace('\u003c', '<').Replace('\u003e', '>').Replace('\u0026', '&').Replace('\u0027', "'")
-[IO.File]::WriteAllText((Join-Path $out 'latest.json'), $json, (New-Object Text.UTF8Encoding($false)))
+[IO.File]::WriteAllText((Join-Path $out $manifestName), $json, (New-Object Text.UTF8Encoding($false)))
 
 # updatesign is in the private server repository, cloned as server\ (or where FFNY_SERVER_DIR points)
 $relaySrc = if ($env:FFNY_SERVER_DIR) { Join-Path $env:FFNY_SERVER_DIR 'relay' } else { Join-Path $repo 'server\relay' }
@@ -201,10 +218,25 @@ if (-not (Test-Path $sign)) {
     & "C:\Program Files\Go\bin\go.exe" build -o dist\updatesign.exe .\cmd\updatesign
     Pop-Location
 }
-& $sign sign -key $Key -in (Join-Path $out 'latest.json') -out (Join-Path $out 'latest.json.sig') | Out-Null
+& $sign sign -key $Key -in (Join-Path $out $manifestName) -out (Join-Path $out "$manifestName.sig") | Out-Null
 $pub = (Get-Content "$env:USERPROFILE\.defjam\update-signing-key.pub.txt" -TotalCount 1).Trim()
-& $sign verify -pub $pub -in (Join-Path $out 'latest.json') -sig (Join-Path $out 'latest.json.sig')
+& $sign verify -pub $pub -in (Join-Path $out $manifestName) -sig (Join-Path $out "$manifestName.sig")
 if ($LASTEXITCODE) { throw 'The fresh signature does not verify' }
+if ($Beta) {
+    if ($codeSign) { Assert-CodeSigned $setup }
+    $zip = Join-Path $out "FFNY-Beta-$build.zip"
+    if (Test-Path $zip) { Remove-Item $zip }
+    Add-Type -AssemblyName System.IO.Compression, System.IO.Compression.FileSystem
+    $z = [IO.Compression.ZipFile]::Open($zip, 'Create')
+    try {
+        foreach ($f in 'beta.json', 'beta.json.sig', $setupName) {
+            [void][IO.Compression.ZipFileExtensions]::CreateEntryFromFile($z, (Join-Path $out $f), $f, [IO.Compression.CompressionLevel]::NoCompression)
+        }
+    } finally { $z.Dispose() }
+    "Beta $version is ready: $zip"
+    'Upload it in the admin menu (server repository, docs/admin.md) and unlock it for the players who should test it.'
+    return
+}
 # The release notes (written now so a dry run shows them; only the GitHub release uses them).
 if ($codeSign) {
     $signedText = 'The setup and the launcher are code-signed (Certum open-source code signing). While the certificate is new, Windows SmartScreen may still warn; choose "More info" and "Run anyway".'

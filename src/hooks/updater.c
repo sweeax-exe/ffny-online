@@ -20,6 +20,7 @@
 #include <stdlib.h>
 #include <string.h>
 #include "updater.h"
+#include "account.h"
 #include "update_sig.h"
 #include "pc_launcher_saves.h"
 
@@ -29,6 +30,9 @@ void updater_check(void) {}
 void updater_restart(void) {}
 enum UpdaterState updater_state(void) { return UPDATER_CURRENT; }
 int updater_local_build(void) { return 0; }
+int updater_is_beta(void) { return 0; }
+int updater_beta_auto(void) { return 0; }
+int updater_public_build(void) { return 0; }
 void updater_info(int *b, char *v, int vs, char *n, int ns) { if (b) *b = 0; if (vs > 0) v[0] = 0; if (ns > 0) n[0] = 0; }
 int updater_can_install(void) { return 0; }
 void updater_install(void) {}
@@ -55,12 +59,14 @@ static const wchar_t *const k_update_hosts[] = { L"play.defjam.online", L"49.12.
 #define UPDATE_PORT 27778
 #define MANIFEST_MAX (64 * 1024)
 #define SETUP_MAX    (512u * 1024 * 1024)
+#define BETA_AUTO_TRIES 2
 
 static CRITICAL_SECTION g_cs;
 static INIT_ONCE g_once = INIT_ONCE_STATIC_INIT;
 static volatile LONG g_state = UPDATER_IDLE;
 static char g_message[512];
-static int g_build;
+static int g_build, g_beta;           /* g_beta: only for this player's account (updater_is_beta) */
+static volatile LONG g_public_build;
 static char g_version[64], g_notes[1024], g_setup[96], g_sha256[65];
 static unsigned long long g_size;
 static volatile LONG g_permille;
@@ -299,39 +305,87 @@ static int safe_name(const char *name)
     return strstr(name, "..") == NULL;
 }
 
+typedef struct {
+    int build, beta;
+    unsigned long long size;
+    char version[64], notes[1024], setup[96], sha256[65];
+} Offer;
+
+/* A manifest whose signature held: 1 when it names a complete update. */
+static int read_offer(const char *manifest, Offer *o)
+{
+    memset(o, 0, sizeof(*o));
+    o->build = (int)json_number(manifest, "build");
+    o->size = (unsigned long long)json_number(manifest, "size");
+    o->beta = json_number(manifest, "beta") == 1;
+    json_string(manifest, "version", o->version, sizeof(o->version));
+    json_string(manifest, "notes", o->notes, sizeof(o->notes));
+    json_string(manifest, "setup", o->setup, sizeof(o->setup));
+    json_string(manifest, "sha256", o->sha256, sizeof(o->sha256));
+    return o->build > 0 && safe_name(o->setup) && strlen(o->sha256) == 64 && o->size != 0 && o->size <= SETUP_MAX;
+}
+
+/* The beta update unlocked for the signed-in player: GET /api/updates/beta answers {"manifest","signature"}, the
+ * manifest as the signed text. 0 when there is none, nobody is signed in or the service does not answer. */
+static int beta_offer(int local, Offer *o)
+{
+    static char answer[2 * MANIFEST_MAX], manifest[MANIFEST_MAX + 1];       /* check_thread's: one at a time */
+    char path[64], sig[256];
+    snprintf(path, sizeof(path), "/api/updates/beta?build=%d", local);
+    if (account_call("GET", path, NULL, answer, sizeof(answer), 0, NULL) != 200) return 0;
+    if (!json_string(answer, "manifest", manifest, sizeof(manifest)) ||
+        !json_string(answer, "signature", sig, sizeof(sig)) || !signature_ok(manifest, strlen(manifest), sig)) {
+        fprintf(stderr, "[UPDATE] a beta update is not signed by the project; it was ignored\n");
+        return 0;
+    }
+    return read_offer(manifest, o) && o->beta;
+}
+
 static DWORD WINAPI check_thread(LPVOID unused)
 {
     static char manifest[MANIFEST_MAX + 1];
     char sig[256];
     Memory m = { manifest, 0, MANIFEST_MAX }, s = { sig, 0, sizeof(sig) - 1 };
-    int local = updater_local_build();
+    int local = updater_local_build(), known = 0;
+    const char *problem = NULL;
+    Offer offer, beta;
     (void)unused;
+    memset(&offer, 0, sizeof(offer));
     if (!http_get(L"/latest.json", to_memory, &m, NULL) || !http_get(L"/latest.json.sig", to_memory, &s, NULL)) {
-        say(UPDATER_FAILED, "Could not reach the update server; you can play as you are.");
-        return 0;
+        problem = "Could not reach the update server; you can play as you are.";
+    } else {
+        manifest[m.used] = 0;
+        sig[s.used] = 0;
+        if (!signature_ok(manifest, m.used, sig))
+            problem = "The update information is not signed by the project; it was ignored.";
+        else if (!read_offer(manifest, &offer) || offer.beta)       /* a beta is never everyone's update */
+            problem = "The update information is incomplete; it was ignored.";
+        else
+            known = 1;
     }
-    manifest[m.used] = 0;
-    sig[s.used] = 0;
-    if (!signature_ok(manifest, m.used, sig)) {
-        say(UPDATER_FAILED, "The update information is not signed by the project; it was ignored.");
+    if (known) InterlockedExchange(&g_public_build, offer.build);
+    if (beta_offer(local, &beta) && beta.build > local && (!known || beta.build > offer.build)) {
+        offer = beta;
+        known = 1;
+    }
+    if (!known) {
+        say(UPDATER_FAILED, "%s", problem);
         return 0;
     }
     EnterCriticalSection(&g_cs);
-    g_build = (int)json_number(manifest, "build");
-    g_size = (unsigned long long)json_number(manifest, "size");
-    if (!json_string(manifest, "version", g_version, sizeof(g_version))) g_version[0] = 0;
-    if (!json_string(manifest, "notes", g_notes, sizeof(g_notes))) g_notes[0] = 0;
-    if (!json_string(manifest, "setup", g_setup, sizeof(g_setup))) g_setup[0] = 0;
-    if (!json_string(manifest, "sha256", g_sha256, sizeof(g_sha256))) g_sha256[0] = 0;
+    g_build = offer.build;
+    g_beta = offer.beta;
+    g_size = offer.size;
+    memcpy(g_version, offer.version, sizeof(g_version));
+    memcpy(g_notes, offer.notes, sizeof(g_notes));
+    memcpy(g_setup, offer.setup, sizeof(g_setup));
+    memcpy(g_sha256, offer.sha256, sizeof(g_sha256));
     LeaveCriticalSection(&g_cs);
-    if (g_build <= 0 || !safe_name(g_setup) || strlen(g_sha256) != 64 || g_size == 0 || g_size > SETUP_MAX) {
-        say(UPDATER_FAILED, "The update information is incomplete; it was ignored.");
-        return 0;
-    }
-    if (g_build <= local)
+    if (offer.build <= local)
         say(UPDATER_CURRENT, "You have the newest version (build %d).", local);
     else
-        say(UPDATER_AVAILABLE, "Version %s (build %d) is available; you have build %d.", g_version, g_build, local);
+        say(UPDATER_AVAILABLE, "%s %s (build %d) is available; you have build %d.", offer.beta ? "Beta version" : "Version",
+            offer.version, offer.build, local);
     return 0;
 }
 
@@ -379,6 +433,7 @@ void updater_check(void)
     if (g_state == UPDATER_CHECKING || g_state == UPDATER_DOWNLOADING || g_state == UPDATER_INSTALLING
             || g_state == UPDATER_STARTED) return;
     if (getenv("RECOMP_NO_UPDATE_CHECK")) return;
+    account_init();         /* the saved sign-in: a beta update is asked for with it */
     InterlockedExchange(&g_state, UPDATER_CHECKING);
     t = CreateThread(NULL, 0, check_thread, NULL, 0, NULL);
     if (t) CloseHandle(t);
@@ -414,6 +469,27 @@ static int to_file(const void *data, DWORD size, void *user)
     InterlockedExchange64(&g_got, (LONG64)d->got);
     if (d->total) InterlockedExchange(&g_permille, (LONG)(d->got * 1000 / d->total));
     return 1;
+}
+
+static int to_file_sink(void *ctx, const char *data, unsigned n) { return to_file(data, n, ctx); }
+
+/* The setup of a beta update, with the player's sign-in; a line that drops goes on where it stopped. */
+static int beta_download(Download *d)
+{
+    char path[160];
+    int tries, partial, status = 0;
+    unsigned long long before;
+    snprintf(path, sizeof(path), "/api/updates/beta/%s", g_setup);
+    for (tries = 0; tries < 5 && d->got < d->total; tries++) {
+        if (tries) Sleep(2000);
+        before = d->got;
+        status = account_download(path, before, to_file_sink, d, &partial);
+        if (status == 200 && before) return 0;      /* sent from the start again: the hash will not hold */
+        if (status > 0 && status != 200 && status != 206) break;      /* taken back, or signed out */
+        if (status < 0) break;
+        if (d->got > before) tries = 0;
+    }
+    return d->got == d->total;
 }
 
 static DWORD install_run(void);
@@ -481,7 +557,7 @@ static DWORD install_run(void)
     InterlockedExchange(&g_permille, 0);
     InterlockedExchange64(&g_got, 0);
     say(UPDATER_DOWNLOADING, "Downloading the setup for version %s...", g_version);
-    ok = http_get(url, to_file, &d, NULL);
+    ok = g_beta ? beta_download(&d) : http_get(url, to_file, &d, NULL);
     CloseHandle(d.file);
     BCryptFinishHash(d.hash, digest, 32, 0);
     BCryptDestroyHash(d.hash);
@@ -622,6 +698,41 @@ enum UpdaterState updater_state(void)
     }
     return (enum UpdaterState)g_state;
 }
+
+int updater_is_beta(void) { return g_beta; }
+
+/* The tries so far to install this beta by itself, plus one: "<build> <tries>" beside the downloaded setup. */
+static int beta_try(int build)
+{
+    wchar_t dir[MAX_PATH * 2], path[MAX_PATH * 2];
+    int was = 0, tries = 0;
+    FILE *f;
+    if (!update_path(dir, MAX_PATH * 2, NULL) || !update_path(path, MAX_PATH * 2, L"beta-auto.txt")) return 0;
+    CreateDirectoryW(dir, NULL);
+    if ((f = _wfopen(path, L"r")) != NULL) {
+        if (fscanf(f, "%d %d", &was, &tries) != 2 || was != build) tries = 0;
+        fclose(f);
+    }
+    if (tries < 0 || tries >= BETA_AUTO_TRIES || (f = _wfopen(path, L"w")) == NULL) return 0;    /* not counted: not done */
+    fprintf(f, "%d %d\n", build, tries + 1);
+    return fclose(f) == 0;
+}
+
+int updater_beta_auto(void)
+{
+    static int asked, on;       /* asked: the build decided on */
+    if (g_state == UPDATER_AVAILABLE && g_beta && g_build != asked) {
+        asked = g_build;
+        on = updater_can_install() && beta_try(g_build);
+        if (on) {
+            fprintf(stderr, "[UPDATE] beta build %d installs by itself\n", g_build);
+            updater_install();
+        }
+    }
+    return on && g_beta && g_build == asked;
+}
+
+int updater_public_build(void) { return (int)g_public_build; }
 
 void updater_info(int *build, char *version, int version_size, char *notes, int notes_size)
 {

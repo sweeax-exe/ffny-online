@@ -2694,7 +2694,7 @@ static void game_card(ImVec2 a, ImVec2 b, float s, UiResult &result)
     case UPDATER_AVAILABLE: {
         char title[64];
         status_dot(dl, at, s, k_gold);
-        snprintf(title, sizeof(title), "Build %d is out", build);
+        snprintf(title, sizeof(title), updater_is_beta() ? "Beta build %d for you" : "Build %d is out", build);
         card_line(dl, head, s, k_white, title, true);
         snprintf(line, sizeof(line), "You have build %d", local);
         if (glass_button("##update", "Update", ImVec2(b.x - 112 * s, a.y + 40 * s), ImVec2(92 * s, 30 * s), s, GLASS_RED,
@@ -3211,7 +3211,22 @@ static void outside_launcher_notice()
 static void update_popup(UiResult &result)
 {
     static int offered;             // the build offered last: each new one is offered once
+    // A beta installs and restarts by itself: its players applied for it (updater.h). The window shows the progress.
+    const bool by_itself = updater_beta_auto() != 0;
     UpdaterState state = updater_state();
+    if (by_itself && offered >= 0) {
+        int beta = 0;
+        updater_info(&beta, nullptr, 0, nullptr, 0);
+        if (beta != offered) {
+            ImGui::OpenPopup("Update available");
+            offered = beta;
+        }
+        if (state == UPDATER_INSTALLED) {
+            offered = -1;                   // once: this copy closes and the helper starts the new launcher
+            updater_restart();
+            result.leave = true;
+        }
+    }
     char message[512];
     updater_message(message, sizeof(message));
     if (state == UPDATER_AVAILABLE) {
@@ -3230,6 +3245,15 @@ static void update_popup(UiResult &result)
     ImGui::TextColored(k_gold, "Version %s", version);
     ImGui::PopFont();
     ImGui::TextDisabled("Build %d - you have build %d", build, updater_local_build());
+    if (updater_is_beta()) {
+        ImGui::Spacing();
+        ImGui::PushTextWrapPos(ImGui::GetFontSize() * 28);
+        ImGui::TextUnformatted("This is a beta the FFNY team unlocked for your account. It may have bugs, and online you only "
+                               "meet players who have the same beta.");
+        if (by_itself && (state == UPDATER_DOWNLOADING || state == UPDATER_INSTALLING))
+            ImGui::TextUnformatted("It installs by itself, then the launcher restarts.");
+        ImGui::PopTextWrapPos();
+    }
     if (notes[0]) {
         ImGui::Spacing();
         ImGui::PushTextWrapPos(ImGui::GetFontSize() * 28);
@@ -3254,7 +3278,7 @@ static void update_popup(UiResult &result)
         fit_line(ImGui::GetFont(), ImGui::GetFontSize(), p.detail, width, text, sizeof(text));
         ImGui::TextUnformatted(text);
         if (p.elapsed[0]) ImGui::TextDisabled("%s", p.elapsed);
-        ImGui::TextDisabled("You can keep this window open; the game stays as it is until you restart.");
+        if (!by_itself) ImGui::TextDisabled("You can keep this window open; the game stays as it is until you restart.");
         if (ImGui::Button("Hide", ImVec2(ImGui::GetFontSize() * 8, 0))) ImGui::CloseCurrentPopup();
     } else if (state == UPDATER_INSTALLED) {
         ImGui::TextColored(k_green, "%s", message);
@@ -4912,7 +4936,8 @@ static bool update_notice(char *out, size_t size)
         }
     }
     if (!until || now >= until) return false;
-    snprintf(out, size, "Build %d is out: close the game and the launcher installs it.", shown_build);
+    snprintf(out, size, updater_is_beta() ? "Beta build %d is ready for you: close the game and the launcher installs it."
+                                          : "Build %d is out: close the game and the launcher installs it.", shown_build);
     return true;
 }
 

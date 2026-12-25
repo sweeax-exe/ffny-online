@@ -1000,10 +1000,7 @@ void draw_faction_pick(ImDrawList *dl, const Frame &f, const Pad &pad, ImVec2 di
 
 bool fw_outdated()      // a newer build is out: this one starts no new matches (as the hub's QUICK MATCH)
 {
-    int newer = 0;
-    enum UpdaterState us = updater_state();
-    if (us >= UPDATER_AVAILABLE && us <= UPDATER_STARTED) updater_info(&newer, nullptr, 0, nullptr, 0);
-    return updater_local_build() > 0 && newer > updater_local_build();
+    return updater_local_build() > 0 && updater_public_build() > updater_local_build();
 }
 
 const char *fw_queue_words(const FwQueue &q, int mine)

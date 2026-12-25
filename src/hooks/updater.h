@@ -36,6 +36,20 @@ enum UpdaterState updater_state(void);
 /* This build's number (config/remaster-version.txt), or 0 if unknown. */
 int updater_local_build(void);
 
+/* A beta update is one the team unlocked for this player's account in the admin menu (server docs/admin.md): signed like
+ * every update, but asked for with the player's sign-in and downloaded over HTTPS. 1 when the offered build is one. */
+int updater_is_beta(void);
+
+/* Beta players applied for it, so a beta installs without asking: the launcher calls this while it shows. It starts the
+ * install when a beta is offered and returns 1 while and after a beta installs this way (the launcher then restarts by
+ * itself). Two tries per build, counted over restarts; after that the beta is offered with a button like any update, so an
+ * install that does not take can not go round and round. */
+int updater_beta_auto(void);
+
+/* The newest build everyone gets, 0 while not known. Only this one makes a build outdated for online play: a beta that
+ * waits to be installed does not. */
+int updater_public_build(void);
+
 /* The offered build: its number, version text and release notes. */
 void updater_info(int *build, char *version, int version_size, char *notes, int notes_size);
 

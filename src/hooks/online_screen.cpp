@@ -566,7 +566,7 @@ void page_title(ImDrawList *dl, const Frame &f, const char *title)
     if (updater_state() == UPDATER_AVAILABLE) updater_info(&build, nullptr, 0, nullptr, 0);
     if (build > updater_local_build()) {
         char line[96];
-        snprintf(line, sizeof(line), "UPDATE: BUILD %d IS OUT", build);
+        snprintf(line, sizeof(line), updater_is_beta() ? "BETA BUILD %d IS READY FOR YOU" : "UPDATE: BUILD %d IS OUT", build);
         corner_plate(dl, f, line);
         text(dl, f, g_hand, 11, 606, 30, ORANGE, "close the game: the launcher installs it", RIGHT, 0.8f);
         g_corner_notice_bottom = 44;
@@ -2694,11 +2694,8 @@ void draw_hub(ImDrawList *dl, const Frame &f, const Pad &pad)
     enum AccountState acc = acc_state();
     bool signed_in = acc == ACCOUNT_IN;
     // A newer build is out: this one starts no new matches (the relay refuses them too, since build 26).
-    int newer = 0;
-    {
-        enum UpdaterState us = updater_state();
-        if (us >= UPDATER_AVAILABLE && us <= UPDATER_STARTED) updater_info(&newer, nullptr, 0, nullptr, 0);
-    }
+    // Only the public build counts: a beta waiting for this player (updater_is_beta) keeps nobody from playing.
+    int newer = updater_public_build();
     bool outdated = updater_local_build() > 0 && newer > updater_local_build();
     char news_names[256], problem[512];
     int news = content_news(news_names, sizeof(news_names));

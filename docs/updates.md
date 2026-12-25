@@ -37,6 +37,28 @@ that does not write it, still shows the line and the bar.
    (`-NoUpload` to stop before uploading).
 3. Launchers offer the build at their next start (Install now / Later), and on the General page.
 
+## Beta updates
+
+From build 127 the team can give a build to single players first.
+
+1. Raise the number in `config/remaster-version.txt`, commit and push it to a branch CI builds. A number is used once: the
+   public build after a beta needs a higher one, or the beta players would not be offered it (the script checks both ways).
+2. `.\scripts\publish-update.ps1 -Beta -Branch <branch> -Notes "What to test."` makes `build/update/FFNY-Beta-<build>.zip`:
+   `beta.json` (the manifest with `"beta": 1`), its signature and the code-signed setup. Nothing is uploaded.
+3. Upload the zip in the team's admin menu (server repository, `docs/admin.md`) and unlock it for players there.
+
+A launcher with a signed-in player asks `GET /api/updates/beta?build=<its build>` beside the public manifest, checks the same
+signature with the same key, and takes the beta when it is newer than both this build and the public one. Beta players applied for
+it, so it installs **without asking** and the launcher restarts itself (`updater_beta_auto`): at its start, or within five minutes
+while it is open. After two tries for the same build it only offers a button. The setup comes over
+HTTPS with the player's sign-in and goes on where a dropped line stopped it. Everyone else is told nothing. A manifest without
+`"beta": 1` is refused there, and one with it is refused as `latest.json`.
+
+- Both players of an online match need the same build, so beta players only meet others with the same beta.
+- A beta that waits to be installed does not close online play (`updater_public_build`).
+- Taking a beta back stops new installs; it does not remove an installed one. That player gets the next higher public build, or
+  runs the normal setup from GitHub.
+
 ## The server side
 
 The relay (`server/relay`) serves the update folder over HTTP on TCP **27778** when started with
