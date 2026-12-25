@@ -4,6 +4,7 @@
 #define _CRT_SECURE_NO_WARNINGS
 #include "beta_files.h"
 #include "cloud_saves.h"
+#include "pc_ui_model.h"         // pcui::path_utf8
 extern "C" {
 #include "account.h"
 }
@@ -369,7 +370,7 @@ int sync(const fs::path &data)
     Installed have;
     int changes = 0;
     for (fs::directory_iterator it(home, ec), end; !ec && it != end; it.increment(ec)) {
-        std::string name = it->path().filename().u8string();
+        std::string name = pcui::path_utf8(it->path().filename());
         if (name.empty() || name.size() > 9 || name.find_first_not_of("0123456789") != std::string::npos) continue;
         if (fs::exists(it->path() / "applying.txt", ec)) undo(data, it->path(), read_list(it->path() / "applying.txt"));
         std::vector<Entry> list = read_list(it->path() / "receipt.txt");
