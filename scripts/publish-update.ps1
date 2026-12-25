@@ -28,6 +28,9 @@
 .PARAMETER Beta      Make a beta update for single players instead (docs/updates.md, "Beta updates"): the same CI build and
                    code signing, then one signed file, build/update/FFNY-Beta-<build>.zip, for the admin menu. Nothing goes to
                    the update servers or to a GitHub release. HEAD must be on ffny/<Branch>; -LocalBuild works too.
+                   Its players meet everyone online when the second line of config/remaster-version.txt names the public build.
+                   That is only right while the fights calculate exactly alike (docs/updates.md); otherwise use -OwnPool.
+.PARAMETER OwnPool   With -Beta: this beta changes the fights or the online protocol, so its players only meet each other.
 .PARAMETER NoUpload  Fetch (or build), verify and sign only (build/update/).
 .PARAMETER NoGitHub  Upload to the servers but make no GitHub release. With -NoUpload or
                    -NoGitHub nothing is pushed: HEAD must already be on ffny/<Branch>.
@@ -49,6 +52,7 @@ param(
     [string[]]$RelayOnly = @('ffny-nj', 'ffny-na2', 'ffny-sa', 'ffny-dfw', 'ffny-lax', 'ffny-mex', 'ffny-bog'),
     [string]$Key = "$env:USERPROFILE\.defjam\update-signing-key.pem",
     [switch]$Beta,
+    [switch]$OwnPool,
     [switch]$NoUpload,
     [switch]$NoGitHub,
     [string]$Branch = 'main',
@@ -80,7 +84,10 @@ function Assert-CodeSigned([string]$Path) {
         throw "$Path is not validly signed by $CodeSignThumbprint ($($s.Status)); nothing was uploaded from here on"
     }
 }
-$build = [int](Get-Content config\remaster-version.txt -TotalCount 1)
+$numbers = @((Get-Content config\remaster-version.txt -Raw) -split '\s+' | Where-Object { $_ })
+$build = [int]$numbers[0]
+$playsAs = if ($numbers.Count -gt 1) { [int]$numbers[1] } else { 0 }      # updater_online_build
+if (-not $Beta -and $playsAs) { throw "config/remaster-version.txt says build $build plays online as build $playsAs. Only a beta may: remove the second line" }
 # A build number is used once: players who have beta N are never offered a public build N or lower.
 $adminBetas = '/var/lib/ffny-accounts/admin/betas/betas.json'
 if (-not $NoUpload -or $Beta) {
@@ -91,6 +98,10 @@ if (-not $NoUpload -or $Beta) {
     $betaBuild = [int]((($taken | Select-Object -Skip 1) -join "`n") | ConvertFrom-Json).highest      # 0: never a beta
     if ($build -le $betaBuild) { throw "Beta players have build $betaBuild and would not be offered build $build. Raise config/remaster-version.txt above $betaBuild" }
     if ($Beta -and $build -le $publicBuild) { throw "Build $publicBuild is public already. Raise config/remaster-version.txt above it" }
+    if ($Beta -and $OwnPool -and $playsAs) { throw "-OwnPool, but config/remaster-version.txt says it plays as build $playsAs. Remove the second line" }
+    if ($Beta -and -not $OwnPool -and $playsAs -ne $publicBuild) {
+        throw "For a beta that plays with everyone, the second line of config/remaster-version.txt must be $publicBuild, the public build. If the beta changes the fights or the online protocol, use -OwnPool instead"
+    }
 }
 if ($codeSign) {
     $cert = Get-Item -LiteralPath "Cert:\CurrentUser\My\$CodeSignThumbprint" -ErrorAction SilentlyContinue
@@ -201,7 +212,10 @@ $hash = (Get-FileHash $setup -Algorithm SHA256).Hash.ToLowerInvariant()
 $size = (Get-Item $setup).Length
 
 $manifest = [ordered]@{ build = $build; version = $version; notes = $Notes; setup = $setupName; sha256 = $hash; size = $size }
-if ($Beta) { $manifest.beta = 1 }       # signed with the rest: a beta can never pass for everyone's update
+if ($Beta) {       # signed with the rest: a beta can never pass for everyone's update
+    $manifest.beta = 1
+    if ($playsAs) { $manifest.online = $playsAs }
+}
 $manifestName = if ($Beta) { 'beta.json' } else { 'latest.json' }
 $json = $manifest | ConvertTo-Json -Compress
 # PowerShell 5.1 writes < > & ' as \u003c and so on; launchers before build 27 showed them literally

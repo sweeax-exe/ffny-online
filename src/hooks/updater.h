@@ -40,6 +40,14 @@ int updater_local_build(void);
  * every update, but asked for with the player's sign-in and downloaded over HTTPS. 1 when the offered build is one. */
 int updater_is_beta(void);
 
+/* The build this one plays online as (netplay.c's fingerprint): the second line of config/remaster-version.txt, a lower
+ * number, in a beta that meets the players of that public build; otherwise updater_local_build(). Only for a beta whose
+ * fights calculate exactly like that build's, or both games desync. */
+int updater_online_build(void);
+
+/* Whether the offered beta plays with everyone (1) or only with the same beta (0). */
+int updater_beta_with_everyone(void);
+
 /* Beta players applied for it, so a beta installs without asking: the launcher calls this while it shows. It starts the
  * install when a beta is offered and returns 1 while and after a beta installs this way (the launcher then restarts by
  * itself). Two tries per build, counted over restarts; after that the beta is offered with a button like any update, so an

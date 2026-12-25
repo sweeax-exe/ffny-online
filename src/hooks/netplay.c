@@ -6456,7 +6456,7 @@ static void build_fingerprint_of(uint8_t out[8], uint32_t content)
 {
     uint32_t h1 = 2166136261u, h2;
     const char *v;
-    int k, build = updater_local_build();
+    int k, build = updater_online_build();      /* a beta that plays with everyone: the public build's */
     for (v = DEFJAM_VERSION; *v; v++) h1 = (h1 ^ (uint8_t)*v) * 16777619u;
     for (k = 0; k < 4; k++) h1 = (h1 ^ (uint8_t)(build >> (8 * k))) * 16777619u;
     h2 = mix32(h1 ^ LOCKSTEP_VERSION);
@@ -6544,6 +6544,8 @@ static int start(const char *server, const char *name, int creating, const char 
     N.content = pc_content_print();
     build_fingerprint_of(N.build, N.content);
     /* build 94: the print the relay pairs by (rooms, quick matches and room lists meet only the same one) */
+    if (updater_online_build() != updater_local_build())
+        fprintf(stderr, "[NETPLAY] build %d plays online as build %d\n", updater_local_build(), updater_online_build());
     fprintf(stderr, "[NETPLAY] build print %02X%02X%02X%02X%02X%02X%02X%02X (content %08X)\n", N.build[0], N.build[1],
             N.build[2], N.build[3], N.build[4], N.build[5], N.build[6], N.build[7], (unsigned)N.content);
     N.have_token = 0;

@@ -3211,28 +3211,22 @@ static void outside_launcher_notice()
 static void update_popup(UiResult &result)
 {
     static int offered;             // the build offered last: each new one is offered once
-    // A beta installs and restarts by itself: its players applied for it (updater.h). The window shows the progress.
+    static bool restarted;
+    // A beta installs and restarts by itself, without this window: its players applied for it (updater.h). The Game card shows
+    // the progress, and has the Update button when it did not work.
     const bool by_itself = updater_beta_auto() != 0;
     UpdaterState state = updater_state();
-    if (by_itself && offered >= 0) {
-        int beta = 0;
-        updater_info(&beta, nullptr, 0, nullptr, 0);
-        if (beta != offered) {
-            ImGui::OpenPopup("Update available");
-            offered = beta;
-        }
-        if (state == UPDATER_INSTALLED) {
-            offered = -1;                   // once: this copy closes and the helper starts the new launcher
-            updater_restart();
-            result.leave = true;
-        }
+    if (by_itself && state == UPDATER_INSTALLED && !restarted) {
+        restarted = true;                   // this copy closes and the helper starts the new launcher
+        updater_restart();
+        result.leave = true;
     }
     char message[512];
     updater_message(message, sizeof(message));
     if (state == UPDATER_AVAILABLE) {
         int newest = 0;
         updater_info(&newest, nullptr, 0, nullptr, 0);
-        if (newest > 0 && newest != offered) {
+        if (newest > 0 && newest != offered && !updater_is_beta()) {
             ImGui::OpenPopup("Update available");
             offered = newest;
         }
@@ -3248,10 +3242,11 @@ static void update_popup(UiResult &result)
     if (updater_is_beta()) {
         ImGui::Spacing();
         ImGui::PushTextWrapPos(ImGui::GetFontSize() * 28);
-        ImGui::TextUnformatted("This is a beta the FFNY team unlocked for your account. It may have bugs, and online you only "
-                               "meet players who have the same beta.");
-        if (by_itself && (state == UPDATER_DOWNLOADING || state == UPDATER_INSTALLING))
-            ImGui::TextUnformatted("It installs by itself, then the launcher restarts.");
+        ImGui::TextUnformatted(updater_beta_with_everyone()
+                                   ? "This is a beta the FFNY team unlocked for your account. It may have bugs. Online you play with "
+                                     "everyone, as before."
+                                   : "This is a beta the FFNY team unlocked for your account. It may have bugs, and online you only "
+                                     "meet players who have the same beta.");
         ImGui::PopTextWrapPos();
     }
     if (notes[0]) {
@@ -3278,7 +3273,7 @@ static void update_popup(UiResult &result)
         fit_line(ImGui::GetFont(), ImGui::GetFontSize(), p.detail, width, text, sizeof(text));
         ImGui::TextUnformatted(text);
         if (p.elapsed[0]) ImGui::TextDisabled("%s", p.elapsed);
-        if (!by_itself) ImGui::TextDisabled("You can keep this window open; the game stays as it is until you restart.");
+        ImGui::TextDisabled("You can keep this window open; the game stays as it is until you restart.");
         if (ImGui::Button("Hide", ImVec2(ImGui::GetFontSize() * 8, 0))) ImGui::CloseCurrentPopup();
     } else if (state == UPDATER_INSTALLED) {
         ImGui::TextColored(k_green, "%s", message);

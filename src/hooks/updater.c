@@ -30,8 +30,10 @@ void updater_check(void) {}
 void updater_restart(void) {}
 enum UpdaterState updater_state(void) { return UPDATER_CURRENT; }
 int updater_local_build(void) { return 0; }
+int updater_online_build(void) { return 0; }
 int updater_is_beta(void) { return 0; }
 int updater_beta_auto(void) { return 0; }
+int updater_beta_with_everyone(void) { return 0; }
 int updater_public_build(void) { return 0; }
 void updater_info(int *b, char *v, int vs, char *n, int ns) { if (b) *b = 0; if (vs > 0) v[0] = 0; if (ns > 0) n[0] = 0; }
 int updater_can_install(void) { return 0; }
@@ -66,6 +68,7 @@ static INIT_ONCE g_once = INIT_ONCE_STATIC_INIT;
 static volatile LONG g_state = UPDATER_IDLE;
 static char g_message[512];
 static int g_build, g_beta;           /* g_beta: only for this player's account (updater_is_beta) */
+static int g_beta_online;             /* the public build that beta plays online as; 0: only with itself */
 static volatile LONG g_public_build;
 static char g_version[64], g_notes[1024], g_setup[96], g_sha256[65];
 static unsigned long long g_size;
@@ -122,6 +125,19 @@ int updater_local_build(void)
         fclose(f);
     }
     return build;
+}
+
+int updater_online_build(void)
+{
+    int local = updater_local_build(), own = 0, online = 0;
+    const char *test = getenv("RECOMP_TEST_ONLINE_BUILD");      /* tests, beside RECOMP_TEST_LOCAL_BUILD */
+    FILE *f = test ? NULL : fopen("config\\remaster-version.txt", "r");
+    if (test) online = atoi(test);
+    if (f) {
+        if (fscanf(f, "%d %d", &own, &online) != 2 || own != local) online = 0;
+        fclose(f);
+    }
+    return online > 0 && online < local ? online : local;
 }
 
 /* ---- the installation ---------------------------------------------------------------- */
@@ -306,7 +322,7 @@ static int safe_name(const char *name)
 }
 
 typedef struct {
-    int build, beta;
+    int build, beta, online;
     unsigned long long size;
     char version[64], notes[1024], setup[96], sha256[65];
 } Offer;
@@ -318,6 +334,7 @@ static int read_offer(const char *manifest, Offer *o)
     o->build = (int)json_number(manifest, "build");
     o->size = (unsigned long long)json_number(manifest, "size");
     o->beta = json_number(manifest, "beta") == 1;
+    o->online = (int)json_number(manifest, "online");
     json_string(manifest, "version", o->version, sizeof(o->version));
     json_string(manifest, "notes", o->notes, sizeof(o->notes));
     json_string(manifest, "setup", o->setup, sizeof(o->setup));
@@ -375,6 +392,7 @@ static DWORD WINAPI check_thread(LPVOID unused)
     EnterCriticalSection(&g_cs);
     g_build = offer.build;
     g_beta = offer.beta;
+    g_beta_online = offer.online;
     g_size = offer.size;
     memcpy(g_version, offer.version, sizeof(g_version));
     memcpy(g_notes, offer.notes, sizeof(g_notes));
@@ -700,6 +718,7 @@ enum UpdaterState updater_state(void)
 }
 
 int updater_is_beta(void) { return g_beta; }
+int updater_beta_with_everyone(void) { return g_beta && g_beta_online > 0; }
 
 /* The tries so far to install this beta by itself, plus one: "<build> <tries>" beside the downloaded setup. */
 static int beta_try(int build)

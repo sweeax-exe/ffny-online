@@ -54,7 +54,12 @@ while it is open. After two tries for the same build it only offers a button. Th
 HTTPS with the player's sign-in and goes on where a dropped line stopped it. Everyone else is told nothing. A manifest without
 `"beta": 1` is refused there, and one with it is refused as `latest.json`.
 
-- Both players of an online match need the same build, so beta players only meet others with the same beta.
+- Beta players play online **with everyone**: the second line of `config/remaster-version.txt` names the public build, and the beta
+  uses that build's fingerprint (`updater_online_build`), e.g. `128` and below it `127`. This is only right while the fights
+  calculate exactly alike. A beta that changes fighters, moves, damage, venues' rules, the lifted code's overrides or the online
+  protocol would put **both** games out of step, the other player's too: leave the second line out and publish with `-OwnPool`;
+  then its players only meet each other. Before handing out a beta that plays with everyone, play the release test with one
+  copy on the public build and one on the beta. A public build never has a second line (the script refuses).
 - A beta that waits to be installed does not close online play (`updater_public_build`).
 - Taking a beta back stops new installs; it does not remove an installed one. That player gets the next higher public build, or
   runs the normal setup from GitHub.

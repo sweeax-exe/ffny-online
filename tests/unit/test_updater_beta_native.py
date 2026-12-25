@@ -58,6 +58,7 @@ void saves_backup_before_update(void) { g_installs++; }       /* updater_install
 
 int main(int argc, char **argv)
 {
+    if (argc == 2) { printf("online|%d|%d\n", updater_local_build(), updater_online_build()); return 0; }
     int build = 0;
     char version[64], notes[1024];
     (void)argc;
@@ -70,6 +71,7 @@ int main(int argc, char **argv)
         int i, on = 0;
         for (i = 0; i < 100; i++) { on = updater_beta_auto(); Sleep(5); }
         printf("auto|%d|%d|%d\n", on, g_installs, (int)updater_state());
+        printf("everyone|%d\n", updater_beta_with_everyone());
         return 0;
     }
     if (updater_is_beta()) {
@@ -133,7 +135,7 @@ class Env:
         got = {}
         for line in out.splitlines():
             tag, *rest = line.split('|')
-            if tag in ('state', 'download', 'asked', 'auto'):
+            if tag in ('state', 'download', 'asked', 'auto', 'everyone'):
                 got[tag] = rest
             elif tag == 'part':
                 got.setdefault('part', []).append(rest)
@@ -237,6 +239,27 @@ def test_a_beta_installs_by_itself_twice_at_most(env):
     env.public(129)         # an update for everyone asks, as ever
     got = env.run(download=1)
     assert got['state'][:3] == [str(AVAILABLE), '129', '0'] and got['auto'][:2] == ['0', '0']
+
+
+def test_plays_online_as_the_public_build(env):
+    """config/remaster-version.txt: the build, and in a beta that plays with everyone the public build below it."""
+    import os
+    (env.folder / 'config').mkdir(exist_ok=True)
+    version = env.folder / 'config' / 'remaster-version.txt'
+    plain = {k: v for k, v in os.environ.items() if not k.startswith('RECOMP_')}
+    try:
+        for text, want in (('127\n', ['127', '127']), ('128\n127\n', ['128', '127']), ('128\r\n127\r\n', ['128', '127']),
+                           ('128\n129\n', ['128', '128']), ('128\n0\n', ['128', '128']), ('128\nx\n', ['128', '128'])):
+            version.write_bytes(text.encode())
+            out = subprocess.run([str(env.exe), 'online'], cwd=env.folder, capture_output=True, text=True, check=True, env=plain).stdout
+            assert out.strip().split('|')[1:] == want, text
+    finally:
+        version.unlink()
+    env.public(127)
+    env.beta(140, online=127)
+    assert env.run(local=127, download=1)['everyone'] == ['1']
+    env.beta(140)
+    assert env.run(local=127, download=1)['everyone'] == ['0']
 
 
 def test_a_source_checkout_installs_nothing(env):
