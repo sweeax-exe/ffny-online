@@ -22,6 +22,7 @@
 #define _CRT_SECURE_NO_WARNINGS
 #include "anticheat.h"
 #include "hw_info.h"
+#include "integrity.h"
 #include "wine_info.h"
 #include <stdio.h>
 #include <stdlib.h>
@@ -51,7 +52,7 @@ static SRWLOCK g_lock = SRWLOCK_INIT;
 static uint64_t g_last_tick;
 static int g_armed;
 static uint32_t g_froze_ms, g_freezes, g_longest_ms;
-static char g_tools[AC_TOOLS_MAX][40];
+static char g_tools[AC_TOOLS_MAX][64];
 static int g_ntools;
 static int g_instances;
 static int g_games;
@@ -262,6 +263,7 @@ void ac_match_begin(void)
     count_games();
     make_hwid();
     ReleaseSRWLockExclusive(&g_lock);
+    integrity_match_begin();
     fprintf(stderr, "[ANTICHEAT] match armed: %d game%s running (%d process%s), %d known tool%s\n", g_games,
             g_games == 1 ? "" : "s", g_instances, g_instances == 1 ? "" : "es", g_ntools, g_ntools == 1 ? "" : "s");
 }
@@ -330,6 +332,7 @@ int ac_json(char *json, int size, int n)
     int i;
     AcquireSRWLockExclusive(&g_lock);
     scan_processes();
+    integrity_tools(add_tool);          /* the same tools under another file name */
     count_games();
     n += snprintf(json + n, (size_t)(size - n), ",\"ac\":{\"froze_ms\":%u,\"freezes\":%u,\"longest_ms\":%u,\"copies\":%d,\"game_copies\":%d,\"pc\":\"%s\",\"tools\":[",
                   g_froze_ms, g_freezes, g_longest_ms, g_instances, g_games, g_hwid);
@@ -337,7 +340,9 @@ int ac_json(char *json, int size, int n)
         if (i) json[n++] = ',';
         n = put_name(json, size, n, g_tools[i]);
     }
-    n += snprintf(json + n, (size_t)(size - n), "]}");
+    n += snprintf(json + n, (size_t)(size - n), "]");
+    n = integrity_json(json, size - 2, n);      /* build 127: writes from outside, changed code, a wrong clock */
+    n += snprintf(json + n, (size_t)(size - n), "}");
     ReleaseSRWLockExclusive(&g_lock);
     return n < size ? n : size - 1;
 }

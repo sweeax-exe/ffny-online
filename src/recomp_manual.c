@@ -1969,6 +1969,10 @@ static void step_gate_check(void)
 extern void sub_000D75E0_gen(void);
 extern int netplay_step_would_wait(void);           /* src/hooks/netplay.c */
 void defjam_frame_clock_give_back(void);
+/* Between the gate's stop and the next frame's first check no game code runs: what changes the fighters then is no part
+ * of the game (src/hooks/integrity.c). */
+extern void integrity_frame_done(void);
+extern void integrity_frame_begin(void);
 void sub_000D75E0(void)
 {
     static uint32_t due, taken;
@@ -1976,6 +1980,7 @@ void sub_000D75E0(void)
     int first = MEM32(queue + 0x1A5C) == 0;
     step_gate_check();
     if (first) {
+        integrity_frame_begin();
         due = MEM32(queue + 0x17CC);
         taken = 0;
     } else if (frame_start_one_batch() && (taken >= due || netplay_step_would_wait())) {
@@ -1983,10 +1988,12 @@ void sub_000D75E0(void)
         MEM32(queue + 0x1A5C) = 0;                  /* as the gate leaves it when it says stop */
         g_eax &= 0xFFFFFF00u;
         g_esp += 4;
+        integrity_frame_done();
         return;
     }
     sub_000D75E0_gen();
     if (g_eax & 0xFFu) taken++;
+    else integrity_frame_done();
 }
 
 /* The shift for a frame-clock tick due at `target`, or 0. Also writes it into
