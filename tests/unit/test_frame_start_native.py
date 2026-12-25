@@ -40,6 +40,9 @@ void sub_000D75E0_gen(void)
     if(++MEM32(q+0x1A5C)<5) { g_eax=0x101;return; }
     MEM32(q+0x1A5C)=0;g_eax=0x100;
 }
+static int ig_begun,ig_done;    /* integrity.c watches between a frame's last step and the next frame's first check */
+void integrity_frame_begin(void){ig_begun++;}
+void integrity_frame_done(void){ig_done++;}
 #include "step_gate.inc"
 static unsigned a_frame(unsigned ticks)
 {
@@ -118,6 +121,7 @@ int main(void)
     /* Online, ahead of the other player: no second step that would wait, a tick given back instead. */
     entry_late=1;CHECK(a_frame(2)==1 && given==1 && a_frame(0)==1 && given==1);entry_late=0;CHECK(a_frame(2)==2 && given==1);
     MEM32(0x3B8F30)=2;tick_in_step=1;CHECK(a_frame(1)==2);MEM32(0x3B8F30)=1;    /* outside a fight as the title does it */
+    CHECK(ig_begun==ig_done && ig_begun>10);    /* every frame opens and closes the watch once */
     MEM32(FENCE)=100;frame_start_swap(102);
     for(i=0;i<60;i++) frame_start_gate();       /* grows while nothing comes out, and always returns */
     { double ms=gate_ms();CHECK(ms>6 && ms<13); }
