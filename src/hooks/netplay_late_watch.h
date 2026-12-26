@@ -34,6 +34,7 @@ static struct {
     ULONGLONG asked, next_at;       /* the last FEEDGET; when `next` last moved */
     int got, none;                  /* FEED packets since; the relay has no log of it */
     uint32_t skip;                  /* a fight given up: not started late again */
+    int skipping;                   /* that one is what the players are in */
     unsigned asks, packets, bytes, bad;
 } g_feed;                           /* under g_cs */
 
@@ -48,6 +49,15 @@ static DWORD g_catch_tid;
 int netplay_catching_up(void) { return N.catching && GetCurrentThreadId() == g_catch_tid; }
 
 static int feed_offered(void) { return N.relay_caps > 0 && (N.relay_ext & EXT_FEED) != 0; }
+
+static int spec_no_log(void)        /* the fight under way will not be shown: no log of it, or given up */
+{
+    int no;
+    EnterCriticalSection(&g_cs);
+    no = g_feed.none || g_feed.skipping;
+    LeaveCriticalSection(&g_cs);
+    return no;
+}
 
 static void feed_reset(void)        /* under g_cs: a new START */
 {
@@ -99,7 +109,8 @@ static void feed_tick(ULONGLONG now)
                 cur = f;
                 match = g_steps_match[i];
             }
-        if (match == g_feed.skip) match = 0;
+        if (match) g_feed.skipping = match == g_feed.skip;
+        if (g_feed.skipping) match = 0;
     } else {
         match = N.spec_catch ? g_feed.match : N.lockstep && N.step ? N.match : 0;
     }

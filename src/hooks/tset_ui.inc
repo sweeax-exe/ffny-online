@@ -18,6 +18,7 @@
 // stock fighters only: the created fighters left out).
 
 struct TSetUi {
+    int gallery_waits = 0;          // the gallery: netplay_watch_waits
     bool gallery_entry = false;     // the gallery: TOURNAMENTS on the sample hub
     bool sample_on = false;         // the gallery: the sample set below is this room's
     NetTSet sample = {};
@@ -389,16 +390,25 @@ void draw_tset(ImDrawList *dl, const Frame &f, const Pad &pad, const NetRoom &r,
         text(dl, f, g_stencil, 21, 320, 352, TSET_GOLD, "THE HOST STEPPED IN", CENTER, 1.4f);
         text(dl, f, g_hand, fit_size(f, g_hand, 14, word.c_str(), 540), 320, 376, ORANGE, word.c_str(), CENTER, 0.8f);
     } else if (watcher && r.phase == 2 && t.state != NETTSET_OVER) {       // a fight runs that this PC does not show
-        bool late = gallery_on() || netplay_watch_waits();
-        const char *big = late ? "FIGHT UNDER WAY - YOU ARE IN FROM THE NEXT ONE" : "THE NEXT GAME STARTS BY ITSELF";
+        // the fight that runs comes from the relay's log and is caught up with; without the log it is the next one
+        static unsigned long long fetch_at;
+        static unsigned fetch_game;
+        int waits = gallery_on() ? TS.gallery_waits : netplay_watch_waits();
+        unsigned key = t.match * 64u + (unsigned)t.game;
+        if (waits != 2) fetch_at = 0;
+        else if (!fetch_at || fetch_game != key) { fetch_at = GetTickCount64(); fetch_game = key; }
+        else if (GetTickCount64() - fetch_at > 10000) waits = 1;
+        bool late = waits != 0;
+        const char *big = waits == 2 ? "FIGHT UNDER WAY - IT STARTS HERE IN A MOMENT" : late ? "FIGHT UNDER WAY - YOU ARE IN FROM THE NEXT ONE"
+                                                                                             : "THE NEXT GAME STARTS BY ITSELF";
         text(dl, f, g_stencil, fit_size(f, g_stencil, 21, big, 540), 320, 352, TSET_GOLD, big, CENTER, 1.4f);
         std::string s = tset_name(r, 0) + "  " + std::to_string(t.wins[0]) + "-" + std::to_string(t.wins[1]) + "  " + tset_name(r, 1);
         if (late) s += "   -   game " + std::to_string(t.game) + (t.venue ? std::string(" at ") + online_venue_name(t.venue) : "");
-        if (late && std::max(t.wins[0], t.wins[1]) + 1 > t.best_of / 2) s += ", it can be the last";
+        if (waits == 1 && std::max(t.wins[0], t.wins[1]) + 1 > t.best_of / 2) s += ", it can be the last";
         text(dl, f, g_hand, fit_size(f, g_hand, 14, s.c_str(), 540), 320, 376, ORANGE, s.c_str(), CENTER, 0.8f);
     } else if (t.state == NETTSET_OVER) {
         std::string big = t.winner == r.you ? "YOU WIN THE SET" : t.winner < 2 ? upper(tset_name(r, t.winner).c_str()) + " WINS THE SET"
-                                                                               : "NO WINNER";
+                                                                               : t.why[0] ? "THE SET WAS STOPPED" : "NO WINNER";
         float bs = fit_size(f, g_stencil, 22, big.c_str(), 540);
         text(dl, f, g_stencil, bs, 320, 352, t.winner == r.you ? TSET_GOLD : CREAM, big.c_str(), CENTER, 1.4f);
         text(dl, f, g_hand, 13, 320, 376, ORANGE, line.c_str(), CENTER, 0.8f, 540);
@@ -487,6 +497,7 @@ void draw_tset_intro(ImDrawList *dl, const Frame &f, const Pad &pad, const NetRo
 bool tset_gallery(const std::string &p)
 {
     TS.gallery_entry = p == "hub-tset";
+    TS.gallery_waits = 0;
     TS.sample_on = false;
     if (p == "hub-tset") { S.page = HUB; S.hub_sel = HUB_TSET; G.ranked = true; TW.gallery_entry = true; return true; }
     if (p.compare(0, 5, "tset-") != 0) return false;
@@ -561,15 +572,16 @@ bool tset_gallery(const std::string &p)
     } else if (p == "tset-grid") {          // CHOOSE FIGHTER in a stock-only set: no created fighter offered
         G.cp_slots = 1;
         S.page = FIGHTERS; S.fighter_sel = 0; S.fighter_top = 0;
-    } else if (p == "tset-watch" || p == "tset-watch-late") {       // a watcher between two games; one who came during a fight
+    } else if (p == "tset-watch" || p == "tset-watch-late" || p == "tset-watch-get") {       // a watcher between two games; one who came during a fight
         game(10, 0, NETTSET_WIN);
         t.locks[0] = fid(0);
         t.venue = 4;
         G.room.you = NETPLAY_SLOT_SPECTATOR;
         G.room.watchers = 37;
-        if (p == "tset-watch-late") {
+        if (p != "tset-watch") {
             t.state = NETTSET_PLAYING;
             G.room.phase = 2;
+            TS.gallery_waits = p == "tset-watch-get" ? 2 : 1;
             G.room.players[0].ready = G.room.players[1].ready = 1;
             snprintf(G.room.players[0].name, sizeof(G.room.players[0].name), "The Real Money Making Mitch 99");     // the longest there are
             snprintf(G.room.players[1].name, sizeof(G.room.players[1].name), "xX_WWWWWWWWWWWWWWWWWWWWWWWW_Xx");
