@@ -418,7 +418,8 @@ void netplay_lobby_spectate(const char *code);
 int netplay_fights_skipped(void);
 /* The spectator's ESC (any thread): stop watching the running match, as START on its controller does. */
 void netplay_spectate_stop(void);
-/* 1 while this PC came during a fight and waits, in the room, for the players' next one. */
+/* This PC came to watch during a fight: 1 it waits, in the room, for the players' next one; 2 it gets the running one
+ * from the relay's log; 3 it loads and catches up with it. 0 otherwise. */
 int netplay_watch_waits(void);
 int netplay_spectating(void);   /* 1 while this PC watches a room or one of its matches */
 /* 1 while this PC only listens to the room's voice chat: a spectator, or a watcher in an ordinary room.

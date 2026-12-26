@@ -395,6 +395,7 @@ void draw_tset(ImDrawList *dl, const Frame &f, const Pad &pad, const NetRoom &r,
         static unsigned fetch_game;
         int waits = gallery_on() ? TS.gallery_waits : netplay_watch_waits();
         unsigned key = t.match * 64u + (unsigned)t.game;
+        if (waits == 3) waits = 2;
         if (waits != 2) fetch_at = 0;
         else if (!fetch_at || fetch_game != key) { fetch_at = GetTickCount64(); fetch_game = key; }
         else if (GetTickCount64() - fetch_at > 10000) waits = 1;

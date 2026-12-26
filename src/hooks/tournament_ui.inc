@@ -989,7 +989,13 @@ void tn_tick(const NetRoom &room, int moved)
                     if (!strcmp(want, "gone")) { if (!old.id) old = m; continue; }
                     bool on = false;
                     for (int g = 0; g < TN.doc->games; g++) if (TN.doc->g[g].match == m.id && !TN.doc->g[g].winner && TN.doc->g[g].no == m.game) on = true;
-                    if (!strcmp(want, "late") && !on) continue;
+                    if (!strncmp(want, "late", 4)) {        // "late:30": that many seconds after this PC saw the game begin
+                        static long long on_key;
+                        static unsigned long long on_at;
+                        if (!on) continue;
+                        if (on_key != m.id * 64 + m.game) { on_key = m.id * 64 + m.game; on_at = now; }
+                        if (want[4] == ':' && now - on_at < (unsigned long long)atoi(want + 5) * 1000) break;
+                    }
                     seen.push_back(m.id);
                     TN.sel_match = m.id;
                     tn_watch(m, TN.open_id);

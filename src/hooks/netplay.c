@@ -5493,8 +5493,13 @@ static void on_start(const uint8_t *b, int len) { on_start_as(b, len, 0); }
 
 static int feed_offered(void);
 static int spec_no_log(void);
-/* 1: the fight under way cannot be shown here (no log of it, given up): from the next one. 2: it is being fetched. */
-int netplay_watch_waits(void) { return !N.watching || !N.spec_late ? 0 : !feed_offered() || spec_no_log() ? 1 : 2; }
+/* 1: the fight under way cannot be shown here (no log of it, given up): from the next one. 2: it is being fetched.
+ * 3: it loads here and is caught up with. */
+int netplay_watch_waits(void)
+{
+    if (!N.watching || !N.spec_late) return N.watching && N.spec_catch ? 3 : 0;
+    return !feed_offered() || spec_no_log() ? 1 : 2;
+}
 
 /* Spectator mode, a WATCHLATE held: whether player pos's entry for step s of that match is here. */
 static int spec_has(int pos, uint32_t s, uint32_t match)
