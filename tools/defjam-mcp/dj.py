@@ -399,7 +399,7 @@ def main(argv=None):
     sc.add_argument("--spectate-after", type=int, default=0, help="online: the spectators start once match N is over "
                     "(they come while the match runs, e.g. on its results before a --rematch), and must watch a later fight")
     sc.add_argument("--spectate-delay", type=float, default=0, help="online: with --spectate-after, that many seconds later "
-                    "(e.g. into the next fight)")
+                    "(e.g. into the next fight); alone: that many seconds after the first match started")
     sc.add_argument("--maintenance", type=int, default=0, help="online: the relay's restart countdown (SECS) holds the "
                     "fights from the start until the file goes SECS + 5 s later; copy 0's online screens are captured")
     sc.add_argument("--room-menu", help="online, koth/ffarot: COPY@K:F, copy COPY presses START on the results of its K-th "
