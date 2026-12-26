@@ -36,7 +36,8 @@ int main(int argc, char **argv)
     }
     if (!strcmp(argv[1], "error")) { char e[64]; tb_error(buf, e, sizeof(e)); printf("%s\n", e); return 0; }
     if (!strcmp(argv[1], "png")) { int w = 0, h = 0, ok = tb_png_size((unsigned char *)buf, n, &w, &h); printf("%d %d %d\n", ok, w, h); return 0; }
-    printf("doc %d %d %d %d %d %d\n", tb_parse(buf, n, &d), d.tourneys, d.players, d.matches, d.games, d.lines);
+    i = tb_parse(buf, n, &d);   /* first: C does not say in which order arguments are worked out */
+    printf("doc %d %d %d %d %d %d\n", i, d.tourneys, d.players, d.matches, d.games, d.lines);
     for (i = 0; i < d.tourneys; i++) {
         printf("t %lld %d %d %d %d %d ", d.t[i].id, d.t[i].status, d.t[i].format, d.t[i].me, d.t[i].signup, d.t[i].accepted);
         dumpstr(d.t[i].name); printf(" [%s]\n", d.t[i].banner);
