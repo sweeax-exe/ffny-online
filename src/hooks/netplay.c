@@ -45,6 +45,7 @@
 #include "netplay.h"
 #include "netplay_delay_rules.h"
 #include "netplay_feel_rules.h"
+#include "netplay_feed.h"
 #include "netplay_lineup_rules.h"
 #include "fighter_modes.h"
 #include "recomp_settings.h"
@@ -402,6 +403,8 @@ void netplay_crowd_update(void) { sub_00081170(); }
 #define IT_FLAG_ENFORCE 1u
 #define IT_RESULT     0x49
 #define WINNER_VOID   0xFEu
+#define T_FEEDGET     0x4B      /* late watching (netplay_late_watch.h; relay feed.go): a watcher asks for a running fight's steps */
+#define T_FEED        0x4C
 #define TSET_RETRY_MS 2000      /* TJOIN again while no answer came (the relay asks the account service) */
 #define TSET_TRIES    15
 #define IDENT_OK      0
@@ -554,6 +557,7 @@ uint32_t netplay_client_caps(void)
                                  * sends a voided game's RESULT as WINNER_VOID with IT_RESULT */
 #define EXT_MODES     8u        /* build 115: COMMUNITY rooms and searches, both ways (relay fighter_modes.go) */
 #define EXT_8WAY      16u       /* 8-way rooms (5 to 8 fighters), both ways (relay eightway.go) */
+#define EXT_FEED      32u       /* late watching, both ways: the relay's log of a running fight (netplay_late_watch.h) */
 #define CAPS_EXT_TRIES 2
 #define WINNER_DRAW   0xFFu
 #define SET_MENU_MS   4000u     /* a ranked set's game: the results' Rematch menu goes back to the room by itself */
@@ -1021,6 +1025,9 @@ static struct {
      * every seeding's count (netplay_on_seed), as the players' fights before it counted theirs */
     int spec_late;
     AutoMatch spec_late_m;
+    /* netplay_late_watch.h: this fight was under way when this PC came and it is not live yet; the updates of the
+     * catching up run now; back in the room, ask for the WATCHLATE again */
+    int spec_catch, catching, spec_rearm, spec_from_late;
     /* build 70, a hill room's waiting player: the watched match is a hill fight run here (hill_watch); it is
      * being left for the hill screen (hill_leave: this PC is called, the fight is over, START, the next
      * fight came), since hill_leave_at; the fight whose WATCH is not run again (START took this PC back
@@ -2801,6 +2808,16 @@ static NetCheck g_spec_rh[MAXP][SPEC_HASHES], g_spec_lh[SPEC_HASHES];
 static unsigned g_hash_matches;     /* checksums compared and equal, this session */
 static void hill_stop_watching(const char *why);
 static void desync_detail(const NetCheck *mine, const NetCheck *theirs);
+/* late watching (netplay_late_watch.h) */
+static void feed_reset(void);
+static void feed_tick(ULONGLONG now);
+static void on_feed(const uint8_t *b, int len);
+static int feed_offered(void);
+static void spec_sum_put(int from, uint32_t match, uint32_t step, uint32_t hash);
+static void spec_sums_due(uint32_t s);
+static void spec_catch_begin(uint32_t match);
+static void spec_catch_up(void);
+static void spec_rearm(void);
 
 /* The spectator's playback buffer. The players' entries reach a spectator unevenly (each player's
  * own path through the relay, a rollback player's entries as it plays), and a spectator that plays
@@ -2844,6 +2861,7 @@ static void spec_reset(void)
             if (g_spec[i][c]) memset(g_spec[i][c]->match, 0, sizeof(g_spec[i][c]->match));
     memset(g_spec_rh, 0, sizeof(g_spec_rh));
     memset(g_spec_lh, 0, sizeof(g_spec_lh));
+    feed_reset();
 }
 
 static void spec_store(int from, uint32_t match, uint32_t s, const uint8_t *e)
@@ -2902,6 +2920,7 @@ static void spec_remote_hash(int from, const NetCheck *in)
 {
     unsigned k;
     if (from < 0 || from >= MAXP || !in->step || in->step % HASH_EVERY) return;
+    if (N.spec_late || N.spec_catch) spec_sum_put(from, in->match, in->step, in->hash);
     k = (in->step / HASH_EVERY) % SPEC_HASHES;
     g_spec_rh[from][k] = *in;
     spec_compare(k);
@@ -5127,6 +5146,11 @@ static void on_start_as(const uint8_t *b, int len, int watching)
                     watching ? "the next fight's WATCH" : "this PC's START");
         }
     }
+    if (N.lobby && watching && !late && N.watching && N.match_live && N.spec_from_late && !N.spec_late && !N.spec_results && !N.spec_menu) {
+        /* late watching: the next fight came while the one this PC came late to loads or runs here: the same */
+        deferred = leaving = 1;
+        fprintf(stderr, "[NETPLAY] late watching: the next match's WATCH while the last fight still runs here: leaving it first\n");
+    }
     /* positions follow the room slots in order */
     for (i = 1; i < count; i++)
         for (j = i; j > 0 && slots[j - 1] > slots[j]; j--) {
@@ -5516,7 +5540,7 @@ static void spec_late_tick(void)
     if (cur && first) { target = cur; how = "its first entries are here"; }
     else if (all && after + 1u > cur) { target = after + 1u; how = "every player chose Rematch"; }
     if (!target) {
-        if (cur && told != cur) {
+        if (cur && told != cur && !feed_offered()) {
             told = cur;
             fprintf(stderr, "[NETPLAY] watching: the players are in fight %u of their match; watching from the next\n", cur);
         }
@@ -5531,6 +5555,7 @@ static void spec_late_tick(void)
     N.start_tick = GetTickCount64();
     fprintf(stderr, "[NETPLAY] watching: the players' fight %u of the match starts (%s); watching it from its first step\n",
             target, how);
+    if (!all) spec_catch_begin(mix32(N.session ^ (target * 0x9E3779B9u)));     /* it may be well under way */
     become_connected();
     EnterCriticalSection(&g_cs);
     if (!cp_records_complete(1)) {
@@ -5667,6 +5692,8 @@ static void on_packet(const uint8_t *b, int len)
                             ext & EXT_RESUME ? " (the fight resume)" : "", ext & EXT_TEAM_CPU ? " (Team rooms with CPUs)" : "",
                             ext & EXT_IT_ENFORCE ? " (illegal-tech enforcement)" : "",
                             ext & EXT_MODES ? " (STANDARD and COMMUNITY)" : "", ext & EXT_8WAY ? " (8-way)" : "");
+                if ((ext ^ N.relay_ext) & EXT_FEED)
+                    fprintf(stderr, "[NETPLAY] the relay %s running fights for late watchers\n", ext & EXT_FEED ? "logs" : "no longer logs");
                 N.relay_ext = ext;
             }
             if (had != N.relay_caps)
@@ -5746,6 +5773,9 @@ static void on_packet(const uint8_t *b, int len)
         break;
     case T_WATCHLATE:   /* spectator mode: a match that runs already; this PC watches its next fight */
         if (N.lobby && !NETPLAY_IS_HILL(N.roomv.settings.mode) && SPECTATOR_HERE()) on_start_as(b + 6, len - 6, 2);
+        break;
+    case T_FEED:        /* late watching: the steps this PC missed */
+        if (N.lobby) on_feed(b + 6, len - 6);
         break;
     case T_RESUME:      /* build 110: the fight resume (on_resume) */
         if (N.lobby) on_resume(b + 6, len - 6);
@@ -6161,7 +6191,8 @@ static DWORD WINAPI net_thread(LPVOID unused)
                                    (getenv("RECOMP_TEST_NO_TEAM_CPU") ? 0u : EXT_TEAM_CPU) |
                                    (getenv("RECOMP_TEST_NO_IT_ENFORCE") ? 0u : EXT_IT_ENFORCE) |
                                    (getenv("RECOMP_TEST_NO_MODES") ? 0u : EXT_MODES) |
-                                   (getenv("RECOMP_TEST_NO_8WAY") ? 0u : EXT_8WAY);
+                                   (getenv("RECOMP_TEST_NO_8WAY") ? 0u : EXT_8WAY) |
+                                   (getenv("RECOMP_TEST_NO_FEED") ? 0u : EXT_FEED);
                     if (ext) { put32(cb + n, ext); n += 4; }
                 }
                 send_raw(cb, n);
@@ -6352,6 +6383,7 @@ static DWORD WINAPI net_thread(LPVOID unused)
         /* Hub: our ping for this START, until the match is under way. */
         if (N.lobby && N.match_live && !N.match_seen && now - N.last_rtt_sent >= 100)
             send_rtt();
+        if (N.lobby) feed_tick(now);
         if (N.lobby) spec_late_tick();
         p2p_tick(now);     /* the direct connection (P2P) */
         /* The room is playing but this PC never got its START: a VOTE makes the server send it again.
@@ -8370,6 +8402,7 @@ void netplay_on_main_menu(void)
     N.hill_quit_at = 0;
     if (N.lobby && N.match_live && N.match_seen && N.watching) {
         end_hub_match("Back in the room; watching the next match when it starts.");
+        spec_rearm();
         N.koth_results = N.koth_quit = 0;
         return;
     }
@@ -10640,11 +10673,9 @@ static void spec_fill(uint32_t s)
     if (!full) g_spec_play.fills_short++;
 }
 
-static void spec_step(uint32_t s)
+/* This PC's checksum of step s against the players'. */
+static void spec_own_hash(uint32_t s)
 {
-    ULONGLONG since;
-    LARGE_INTEGER t0, t1;
-    int waited_long = 0, waited = 0;
     if (s % HASH_EVERY == 0 && N.hash_tag[s % RING] == s + 1) {
         uint32_t k = s % RING;
         unsigned slot = (s / HASH_EVERY) % SPEC_HASHES;
@@ -10659,9 +10690,18 @@ static void spec_step(uint32_t s)
         c.has_parts = c.has_extra = 1;
         EnterCriticalSection(&g_cs);
         g_spec_lh[slot] = c;
+        spec_sums_due(s);
         spec_compare(slot);
         LeaveCriticalSection(&g_cs);
     }
+}
+
+static void spec_step(uint32_t s)
+{
+    ULONGLONG since;
+    LARGE_INTEGER t0, t1;
+    int waited_long = 0, waited = 0;
+    spec_own_hash(s);
     if (N.hill_watch && s % 60 == 0 && !N.hill_leave) {
         /* build 70: a hill watcher far behind the fighters (a slow load, a slow PC) drops to the hill screen:
          * the next fight is called before it sees this one end */
@@ -11334,6 +11374,7 @@ static void step_run(void)
             }
         }
     }
+    if (N.catching) spec_own_hash(s);
     if (N.resim) return;                /* a re-run: the entries are all known or predicted */
     if (N.watching) { spec_step(s); return; }
     /* Build 76: this PC's entry for step s + delay is committed by this step's own pad read
@@ -12671,6 +12712,8 @@ static int spec_quit_fight(const char *who)
     return 1;
 }
 
+#include "netplay_late_watch.h"
+
 /* The front end's memory-card save manager (sub_000D2ED0 pumps it every frame): MemCard.Save
  * (sub_00052B60) queues its entries (count 0x39FCFA, state 0x39FD00 nonzero while they are written),
  * and the end of the queue (sub_000D1620) zeroes both and calls the menu's
@@ -13231,6 +13274,7 @@ void netplay_on_update(void)
     intro_update();
     intro_variants();
     koth_check_result(0);       /* also between the fight's steps: an ending can stop them */
+    if (!N.resim) spec_catch_up();      /* late watching: the steps this PC is behind */
     if (N.resim || !N.rb_on) return;
     /* before any save, load or the reference copy: the device holds no texture or palette. At every
      * update while rollback is on, not only in the phase "fighting": the lead-in before it (phase 0,

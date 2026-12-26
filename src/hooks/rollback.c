@@ -728,7 +728,7 @@ void rollback_hang_dump(void)
             (long)s_tracking, s_arena_state, s_nchunk, s_nblk, s_arena_total / 1024u, (unsigned)(ARENA_MAX / 1024u), s_arena_live / 1024u);
 }
 
-int rollback_on_game_thread(void) { return s_game_tid && GetCurrentThreadId() == s_game_tid; }
+int rollback_on_game_thread(void) { return (s_game_tid && GetCurrentThreadId() == s_game_tid) || netplay_catching_up(); }
 
 /* For crash reports: how the save states treat the page of a guest address. */
 static int mixmask_keep(void);
@@ -3006,7 +3006,7 @@ unsigned rollback_dynamic_loads(void) { return 0; }
 void rollback_check_alloc(uint32_t caller, uint32_t size, uint32_t block) { (void)caller; (void)size; (void)block; }
 void rollback_check_tables(const char *where) { (void)where; }
 void rollback_sound_context(int on) { (void)on; }
-int rollback_on_game_thread(void) { return 0; }
+int rollback_on_game_thread(void) { return netplay_catching_up(); }
 void rollback_mixer_lock_a(void) {}
 void rollback_mixer_lock_b(void) {}
 void rollback_mixer_unlock_a(void) {}

@@ -608,6 +608,7 @@ int netplay_fight_step(uint32_t *step);
  * there, the fight over (the quick-chat wheel may open; never in the fight). */
 int netplay_on_results(void);
 int netplay_rerunning(void);
+int netplay_catching_up(void);   /* on the game thread, while it runs the steps a late watcher missed (rerunning too) */
 /* Build 76: the input delay line ([online] delay_display). in_fight: an online fight's own numbers;
  * otherwise (estimate = 1) a room's guess before the START from the members' pings. Returns 0 when there
  * is nothing to show. netplay_delay_rules.h words it (netdelay_line). */
