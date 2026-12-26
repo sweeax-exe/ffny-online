@@ -7107,7 +7107,7 @@ void gallery_step()
                                          "hub-turf", "turf", "turf-zoom", "turf-detail", "turf-open", "turf-claim", "turf-member", "turf-why", "turf-season", "turf-empty",
                                          // tournament sets (tset_ui.inc)
                                          "hub-tset", "tset-coin", "tset-select", "tset-why", "tset-pick", "tset-pick-wait",
-                                         "tset-intro", "tset-waiting", "tset-over", "tset-grid", "tset-watch", "tset-watch-late",
+                                         "tset-intro", "tset-waiting", "tset-over", "tset-grid", "tset-watch", "tset-watch-late", "tset-watch-get",
                                          // build 129: TOURNAMENTS (tournament_ui.inc)
                                          "hub-tourn", "hub-tourn-ready", "tourn-list", "tourn-list-banner", "tourn-list-empty",
                                          "tourn-list-off", "tourn-open", "tourn-startgg", "tourn-checkin", "tourn-checkedin",

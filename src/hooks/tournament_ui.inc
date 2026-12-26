@@ -1678,7 +1678,8 @@ void draw_tournament(ImDrawList *dl, const Frame &f, const Pad &pad_in, ImVec2 d
         auto nm = [&](int k) { return m->name[k][0] ? tn_upper(m->name[k]) : std::string("?"); };
         if (tn_if_needed(*m)) s += m->state == TB_VOID ? "NOT NEEDED" : "PLAYED IF THE LOSERS' SIDE WINS THE GRAND FINAL";
         else if (m->state == TB_CONFIRMED && m->winner)
-            s += nm(m->winner - 1) + " BEAT " + nm(2 - m->winner) + "  " + std::to_string(m->score[m->winner - 1]) + "-" + std::to_string(m->score[2 - m->winner]);
+            s += nm(m->winner - 1) + " BEAT " + nm(2 - m->winner) +
+                 (m->score[0] || m->score[1] ? "  " + std::to_string(m->score[m->winner - 1]) + "-" + std::to_string(m->score[2 - m->winner]) : "");
         else {
             s += nm(0) + "  V  " + nm(1) + "  -  " + tn_state_word(*m);
             if (m->state == TB_LIVE) {

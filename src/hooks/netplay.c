@@ -5442,7 +5442,7 @@ static void on_start_as(const uint8_t *b, int len, int watching)
         InterlockedExchange(&N.lockstep, 0);
         N.spec_late_m = m;
         N.spec_late = 1;
-        set_status("Watching: the players' match runs; you watch from their next fight.");
+        set_status(feed_offered() ? "Watching: the players' match runs." : "Watching: the players' match runs; you watch from their next fight.");
         return;
     }
     if (deferred) {
@@ -5491,7 +5491,10 @@ static void on_start_as(const uint8_t *b, int len, int watching)
 
 static void on_start(const uint8_t *b, int len) { on_start_as(b, len, 0); }
 
-int netplay_watch_waits(void) { return N.watching && N.spec_late; }
+static int feed_offered(void);
+static int spec_no_log(void);
+/* 1: the fight under way cannot be shown here (no log of it, given up): from the next one. 2: it is being fetched. */
+int netplay_watch_waits(void) { return !N.watching || !N.spec_late ? 0 : !feed_offered() || spec_no_log() ? 1 : 2; }
 
 /* Spectator mode, a WATCHLATE held: whether player pos's entry for step s of that match is here. */
 static int spec_has(int pos, uint32_t s, uint32_t match)
