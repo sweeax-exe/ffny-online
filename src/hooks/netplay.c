@@ -207,6 +207,7 @@ void netplay_lobby_join(const char *c) { (void)c; }
 void netplay_lobby_quick(int m, int x) { (void)m; (void)x; }
 void netplay_lobby_spectate(const char *c) { (void)c; }
 int netplay_spectating(void) { return 0; }
+int netplay_watch_waits(void) { return 0; }
 int netplay_listen_only(void) { return 0; }
 int netplay_hill_watch(NetHillWatch *o) { memset(o, 0, sizeof(*o)); return 0; }
 int netplay_hill_menu(NetHillMenu *o) { memset(o, 0, sizeof(*o)); o->auto_ms = o->pick = -1; return 0; }
@@ -4292,6 +4293,7 @@ static void on_room(const uint8_t *b, int len)
             rdstr(&r, name, sizeof(name));
             if (i < NETPLAY_MAX_SPECTATORS) snprintf(v.spectators[i], sizeof(v.spectators[i]), "%s", name);
         }
+        v.watchers = sc;
         v.spectator_count = sc < NETPLAY_MAX_SPECTATORS ? sc : NETPLAY_MAX_SPECTATORS;
         if (r.bad) return;
     }
@@ -5454,6 +5456,8 @@ static void on_start_as(const uint8_t *b, int len, int watching)
 }
 
 static void on_start(const uint8_t *b, int len) { on_start_as(b, len, 0); }
+
+int netplay_watch_waits(void) { return N.watching && N.spec_late; }
 
 /* Spectator mode, a WATCHLATE held: whether player pos's entry for step s of that match is here. */
 static int spec_has(int pos, uint32_t s, uint32_t match)
@@ -8969,11 +8973,13 @@ static DWORD WINAPI autostart_thread(LPVOID unused)
         } else if (!strcmp(mode, "tset")) {
             /* RECOMP_NETPLAY=tset (tests, tournament sets): TOURNAMENT MATCH as the hub's entry does it (TJOIN
              * RECOMP_TEST_TSET_MATCH, default 0: this account's ready match); again after a refusal, every 5 s
-             * for up to 2 minutes (the host may make the match after the copies are up) */
-            const char *tm = getenv("RECOMP_TEST_TSET_MATCH");
+             * for up to 2 minutes (the host may make the match after the copies are up). With
+             * RECOMP_TEST_TOURNAMENT_AUTO=1 the tournaments menu enters the matches (tournament_ui.inc); the loop below
+             * readies and picks, and leaves each set's room once it is over. */
+            const char *tm = getenv("RECOMP_TEST_TSET_MATCH"), *by_menu = getenv("RECOMP_TEST_TOURNAMENT_AUTO");
             unsigned want = tm && *tm ? (unsigned)atoi(tm) : 0, seen = netplay_lobby_tset_refusal(NULL, 0);
             NetRoom tr;
-            for (i = 0; i < 24 && !N.stop; i++) {
+            for (i = by_menu && *by_menu == '1' ? 24 : 0; i < 24 && !N.stop; i++) {
                 int k;
                 netplay_lobby_tset_join(want);
                 for (k = 0; k < 50 && netplay_lobby_tset_joining(); k++) Sleep(100);
@@ -9297,7 +9303,7 @@ static DWORD WINAPI autostart_thread(LPVOID unused)
                  * the relay offers, else its first choice) two seconds after the pick opened; nothing after
                  * the set is over (the relay refuses READY then) */
                 static unsigned pick_key, over_told;
-                static ULONGLONG pick_at;
+                static ULONGLONG pick_at, over_at;
                 NetTSet ts;
                 if (netplay_lobby_tset(&ts)) {
                     unsigned key = ts.match * 64u + (unsigned)ts.game;
@@ -9306,6 +9312,11 @@ static DWORD WINAPI autostart_thread(LPVOID unused)
                             fprintf(stderr, "[NETPLAY] tests: tournament set %u over, winner slot %d, %d-%d\n", ts.match,
                                     ts.winner, ts.wins[0], ts.wins[1]);
                             over_told = ts.match;
+                            over_at = GetTickCount64();
+                        } else if (getenv("RECOMP_TEST_TOURNAMENT_AUTO") && over_at && GetTickCount64() - over_at > 6000) {
+                            fprintf(stderr, "[NETPLAY] tests: tournament set %u: leaving its room\n", ts.match);
+                            over_at = 0;
+                            netplay_lobby_leave();
                         }
                         Sleep(100);
                         continue;

@@ -8,7 +8,7 @@
 //                       fighters choice (LB or a click), who fights right now
 //   beside it           RANKED MATCH (who searches), RUN THE STREETS (only with the closed test's access, the same
 //                       rts_access() check as before), FIGHT COMPLEX (the crowned king), TOWERS (your best floor),
-//                       TOURNAMENT MATCH (while a relay offers sets), FIND A ROOM (open rooms), CREATE A ROOM
+//                       TOURNAMENTS (signed in, while the service has them), FIND A ROOM (open rooms), CREATE A ROOM
 //   the bar             MY STATS, TURF WAR, MY CREW, PLAYERS ONLINE, VOICE CHAT, MY MUSIC (RB too), LEAVE (B too)
 //
 // The stick or the D-pad moves in 2D (hub_grid.c, tests/unit/test_hub_grid_native.py), A opens, B leaves, the
@@ -374,6 +374,8 @@ void hub_tiles_draw(ImDrawList *dl, const Frame &f, const Pad &pad, const int *s
                         live = std::string("THE WEEKLY: ") + (wk.title[0] ? wk.title : "ON");
                         on = true;
                     } else if (best > 0) { live = "YOUR BEST: FLOOR " + std::to_string(best); on = true; }
+                } else if (id == HUB_TSET) {      // build 129: the own match, live matches, or the next tournament
+                    live = tn_hub_live(&on);
                 } else if (id == 2 && rooms >= 0) {
                     live = std::to_string(rooms) + (rooms == 1 ? " OPEN ROOM" : " OPEN ROOMS");
                     on = rooms > 0;
