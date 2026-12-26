@@ -20,6 +20,7 @@
  * Wine there is none of it: what Wine answers is its own, not the PC's.
  */
 #define _CRT_SECURE_NO_WARNINGS
+#include "account.h"
 #include "anticheat.h"
 #include "hw_info.h"
 #include "integrity.h"
@@ -54,6 +55,10 @@ static int g_armed;
 static uint32_t g_froze_ms, g_freezes, g_longest_ms;
 static char g_tools[AC_TOOLS_MAX][64];
 static int g_ntools;
+static char g_key[80];              /* the running fight for the service; "": none */
+static int (*g_running)(void);
+static unsigned g_told;             /* the kinds of findings the service has (integrity_findings; 16: a tool) */
+static int g_tell_tries;
 static int g_instances;
 static int g_games;
 static HANDLE g_game_mark;
@@ -252,9 +257,13 @@ static void read_hardware(void)
             g_hw[HW_DISK][0] ? "yes" : "no", g_vm ? g_vm : "no");
 }
 
-void ac_match_begin(void)
+void ac_match_begin(const char *key, int (*running)(void))
 {
     AcquireSRWLockExclusive(&g_lock);
+    snprintf(g_key, sizeof g_key, "%s", key ? key : "");
+    g_running = running;
+    g_told = 0;
+    g_tell_tries = 0;
     g_froze_ms = g_freezes = g_longest_ms = 0;
     g_ntools = g_instances = g_games = 0;
     g_armed = 1;
@@ -264,8 +273,43 @@ void ac_match_begin(void)
     make_hwid();
     ReleaseSRWLockExclusive(&g_lock);
     integrity_match_begin();
-    fprintf(stderr, "[ANTICHEAT] match armed: %d game%s running (%d process%s), %d known tool%s\n", g_games,
-            g_games == 1 ? "" : "s", g_instances, g_instances == 1 ? "" : "es", g_ntools, g_ntools == 1 ? "" : "s");
+    fprintf(stderr, "[ANTICHEAT] match armed\n");
+}
+
+void ac_match_end(void)
+{
+    AcquireSRWLockExclusive(&g_lock);
+    g_key[0] = 0;
+    g_running = NULL;
+    ReleaseSRWLockExclusive(&g_lock);
+}
+
+void ac_tell(void)
+{
+    char json[2048], key[sizeof g_key], buf[256];
+    int (*running)(void);
+    unsigned now, told;
+    int n, status, tries;
+    AcquireSRWLockShared(&g_lock);
+    memcpy(key, g_key, sizeof key);
+    running = g_running;
+    told = g_told;
+    tries = g_tell_tries;
+    now = integrity_findings() | (g_ntools ? 16u : 0u);
+    ReleaseSRWLockShared(&g_lock);
+    if (!key[0] || !running || !running() || !(now & ~told) || tries >= 5) return;
+    n = snprintf(json, sizeof json, "{\"key\":\"%s\"", key);
+    n = ac_json(json, (int)sizeof json - 2, n);
+    if (n >= (int)sizeof json - 2) return;
+    json[n++] = '}';
+    json[n] = 0;
+    status = account_call("POST", "/api/matches/notice", json, buf, (int)sizeof buf, 5000, NULL);
+    AcquireSRWLockExclusive(&g_lock);
+    if (!strcmp(key, g_key)) {          /* still the same fight */
+        if (status >= 200 && status < 300) { g_told |= now; g_tell_tries = 0; }
+        else g_tell_tries++;            /* its start report may still be on the way */
+    }
+    ReleaseSRWLockExclusive(&g_lock);
 }
 
 void ac_net_tick(uint64_t now_ms)
@@ -349,7 +393,9 @@ int ac_json(char *json, int size, int n)
 
 #else
 
-void ac_match_begin(void) {}
+void ac_match_begin(const char *key, int (*running)(void)) { (void)key; (void)running; }
+void ac_match_end(void) {}
+void ac_tell(void) {}
 void ac_net_tick(uint64_t now_ms) { (void)now_ms; }
 int ac_json(char *json, int size, int n) { (void)json; (void)size; return n; }
 int ac_device_json(char *json, int size, int n) { (void)json; (void)size; return n; }

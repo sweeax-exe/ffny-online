@@ -153,16 +153,20 @@ static DWORD WINAPI ac_ticker(LPVOID unused)
     return 0;
 }
 
-static void ac_start(void)
+static int ac_runs(void) { return InterlockedCompareExchange(&g_ac_on, 1, 1) != 0; }
+
+static void ac_start(const char *run, int floor)
 {
+    char key[80] = "";
     if (InterlockedExchange(&g_ac_on, 1)) return;
-    ac_match_begin();
+    if (run[0]) snprintf(key, sizeof key, "towers %s-%d", run, floor);     /* the account service's name for it (tamper.go) */
+    ac_match_begin(key, ac_runs);
     ac_net_tick(GetTickCount64());
     if (g_ac_thread) { WaitForSingleObject(g_ac_thread, 1000); CloseHandle(g_ac_thread); }
     g_ac_thread = CreateThread(NULL, 0, ac_ticker, NULL, 0, NULL);
 }
 
-static void ac_stop(void) { InterlockedExchange(&g_ac_on, 0); }
+static void ac_stop(void) { InterlockedExchange(&g_ac_on, 0); ac_match_end(); }
 
 static CRITICAL_SECTION g_qcs;          /* the account service's queue (below) */
 
@@ -1626,7 +1630,7 @@ void towers_match_start(void)
         towers_ai_created(g_run.cc);
         if (TOWER_IS_TEAM(g_run.tower)) towers_ai_begin_team(g_run.tower, g_run.floor, g_run.floors);  /* both CPUs */
         else towers_ai_begin(g_run.tower, g_run.floor, g_run.floors);     /* the CPU past Hard (towers_ai.c) */
-        ac_start();
+        ac_start(g_run.run_id, g_run.floor);
         net_fight(&g_run, g_run.floor, "start", NULL, 0, 0, 0, 0);
         /* the CPU's level for this floor and the climber's fixed one, after the set-up copied the words and before
          * the CPU brains load (netplay.c cpu_level_apply) */
