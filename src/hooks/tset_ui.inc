@@ -571,6 +571,8 @@ bool tset_gallery(const std::string &p)
             t.state = NETTSET_PLAYING;
             G.room.phase = 2;
             G.room.players[0].ready = G.room.players[1].ready = 1;
+            snprintf(G.room.players[0].name, sizeof(G.room.players[0].name), "The Real Money Making Mitch 99");     // the longest there are
+            snprintf(G.room.players[1].name, sizeof(G.room.players[1].name), "xX_WWWWWWWWWWWWWWWWWWWWWWWW_Xx");
         }
     } else if (p == "tset-over") {
         game(10, 0, NETTSET_WIN);
