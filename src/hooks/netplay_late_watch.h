@@ -72,9 +72,11 @@ static void on_viewers(const uint8_t *b, int len)
     ms = b[3] | b[4] << 8;
     EnterCriticalSection(&g_cs);
     if (you && !N.viewer) fprintf(stderr, "[NETPLAY] watching as a viewer: from the relay's log, %d ms behind the players\n", ms);
-    if (N.roomv.watchers != (b[0] | b[1] << 8)) {
-        N.roomv.watchers = b[0] | b[1] << 8;
-        N.roomv.version++;
+    N.view_count = b[0] | b[1] << 8;
+    if (N.roomv.in_room) {
+        int all = N.view_count > N.roomv.spectator_count ? N.view_count : N.roomv.spectator_count;
+        if (N.roomv.watchers != all) N.roomv.version++;
+        N.roomv.watchers = all;
     }
     N.viewer = you;
     N.view_delay = (uint32_t)(ms < 500 ? 500 : ms > 20000 ? 20000 : ms) * 60u / 1000u;

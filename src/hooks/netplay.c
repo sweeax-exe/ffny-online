@@ -1033,6 +1033,7 @@ static struct {
      * catching up run now; back in the room, ask for the WATCHLATE again */
     int spec_catch, catching, spec_rearm, spec_from_late;
     int viewer; uint32_t view_delay;    /* this PC is a viewer of its room (T_VIEWERS), steps behind the players */
+    int view_count;                     /* how many watch the room, 0: those ROOM names */
     /* build 70, a hill room's waiting player: the watched match is a hill fight run here (hill_watch); it is
      * being left for the hill screen (hill_leave: this PC is called, the fight is over, START, the next
      * fight came), since hill_leave_at; the fight whose WATCH is not run again (START took this PC back
@@ -2274,7 +2275,7 @@ static void request(uint8_t type, const uint8_t *body, int len)
     if (!N.lobby || !N.have_token || len < 0 || len > (int)sizeof(b) - 14) return;
     if (type == T_CREATE || type == T_JOIN || type == T_SPECTATE || type == T_QUICK || type == T_CREWJOIN ||
         type == T_RANKED)
-        N.left_room[0] = 0, N.viewer = 0;   /* into a room again (maybe the one just left): its ROOM counts */
+        N.left_room[0] = 0, N.viewer = N.view_count = 0;   /* into a room again (maybe the one just left): its ROOM counts */
     n = header(b, type);
     memcpy(b + n, N.token, 8); n += 8;
     if (len) memcpy(b + n, body, (size_t)len);
@@ -4396,7 +4397,7 @@ static void on_room(const uint8_t *b, int len)
     /* the line comes in its own message (HILL, after every ROOM of such a room): keep the last */
     if (NETPLAY_IS_HILL(v.settings.mode) && N.roomv.in_room && !memcmp(N.roomv.code, v.code, 6))
         v.hill = N.roomv.hill;
-    if (N.roomv.in_room && !memcmp(N.roomv.code, v.code, 6)) v.watchers = N.roomv.watchers;     /* T_VIEWERS says it */
+    if (N.view_count > v.watchers) v.watchers = N.view_count;       /* the viewers are not named (T_VIEWERS) */
     N.roomv = v;
     N.slot = v.you;
     {   /* created fighters: a slot nobody holds any more has no record */
@@ -9154,18 +9155,18 @@ static DWORD WINAPI autostart_thread(LPVOID unused)
                 Sleep(100);
                 continue;
             }
-            if (r.in_room && ready_spectators > 0 && r.spectator_count < ready_spectators && !N.match_live &&
+            if (r.in_room && ready_spectators > 0 && r.watchers < ready_spectators && !N.match_live &&
                 !NETPLAY_IS_HILL(r.settings.mode)) {
                 if (!told_spec) {
                     fprintf(stderr, "[NETPLAY] tests: %d of %d spectators in the room; not ready until all are\n",
-                            r.spectator_count, ready_spectators);
+                            r.watchers, ready_spectators);
                     told_spec = 1;
                 }
                 Sleep(100);
                 continue;
             }
             if (told_spec) {
-                fprintf(stderr, "[NETPLAY] tests: %d spectators watch the room; readying\n", r.spectator_count);
+                fprintf(stderr, "[NETPLAY] tests: %d spectators watch the room; readying\n", r.watchers);
                 told_spec = 0;
             }
             if (r.in_room && r.player_count >= ready_players && told_wait) {
