@@ -134,6 +134,7 @@ DESYNC_RE = re.compile(r"\[NETPLAY\] desync in match (\w+) at step (\d+) \(local
 DETAIL_RE = re.compile(r"\[NETPLAY\] desync detail: (.*)")
 FIELDS_RE = re.compile(r"\[NETPLAY\] desync fields: (.*)")      # build 35 on: the raw words that differ
 GAVEUP_RE = re.compile(r"\[NETPLAY\] gave up at step (\d+)(.*)")
+LATE_RE = re.compile(r"\[NETPLAY\] late watching: ((?:caught up|given up).*)")
 WAITED_RE = re.compile(r"\[NETPLAY\] waited ([\d.]+) s at the fight's start for player (\d+)")
 DELAY_RE = re.compile(r"\[NETPLAY\] input delay (\d+) steps \(pings ([^)]*)\)")
 RB_ON_RE = re.compile(r"\[NETPLAY\] rollback on for this match")
@@ -227,6 +228,8 @@ def parse_matches(lines):
             cur["rollbacks"] = l[len("[ROLLBACK] "):][:120]
         elif UNPLUG_RE.match(l):
             cur["unplugged"].append(UNPLUG_RE.match(l).group(1)[:120])
+        elif LATE_RE.match(l):
+            cur["late"] = LATE_RE.match(l).group(1)
         elif REFUSED_RE.match(l):
             cur["refused"].append(REFUSED_RE.match(l).group(1)[:120])
     # checksums compared and equal, per match: the running count's growth over the match

@@ -1938,7 +1938,7 @@ def online(matches=3, mode="1v1", players=2, fighters=None, rollback="off", fast
     players' match runs (with rematch: on the results or in the next fight) and the players do not wait
     for them; each must then watch at least one later fight, checked against the players' fight with the
     same id (late_spectators in the result); spectate_delay: that many seconds later still (into the
-    next fight). ranked: "classic" or
+    next fight), or without spectate_after that many seconds after the first match started. ranked: "classic" or
     "open" (or "classic,open"): a ranked set instead of a quick match, against a local account service
     (accounts -ranked -test-accounts) the relay asks (-accounts-internal); the copies sign in with its test
     sessions, queue (RECOMP_NETPLAY=ranked, RECOMP_TEST_RANKED_MODES), accept and play the set's games.
@@ -2132,7 +2132,7 @@ def online(matches=3, mode="1v1", players=2, fighters=None, rollback="off", fast
                 # first pair) as soon as two are there and ready, and a later copy then opened a room of
                 # its own (src/hooks/netplay.c autostart_thread)
                 env["RECOMP_TEST_READY_PLAYERS"] = str(players)
-            if spectators and not spectate_after:   # the spectators watch from the first match on
+            if spectators and not (spectate_after or spectate_delay):   # the spectators watch from the first match on
                 env["RECOMP_TEST_READY_SPECTATORS"] = str(spectators)
             if fast_ko:
                 env["RECOMP_TEST_KO_STEP"] = "%d,%s" % (int(fast_ko), winner)
@@ -2227,9 +2227,11 @@ def online(matches=3, mode="1v1", players=2, fighters=None, rollback="off", fast
             root = s.make_root(i)
             before[i] = _save_files(root)
             s.launch(i, env=env, root=root, core=base_core + 2 * i, watch=WATCH)
-        late = set(range(players, players + spectators)) if spectate_after else set()
+        # late: they come while a fight runs, spectate_delay s after match spectate_after is over (0: after the first starts)
+        came_late = bool(spectators and (spectate_after or spectate_delay))
+        late = set(range(players, players + spectators)) if came_late else set()
         spectate_due = None
-        if not spectate_after:
+        if not came_late:
             for k in range(spectators):
                 launch_spectator(k)
         deadline = time.time() + timeout
@@ -2244,16 +2246,17 @@ def online(matches=3, mode="1v1", players=2, fighters=None, rollback="off", fast
                 # does; so does one that went to the room screen or left from them): each fight's summary counts
                 rewards = [c.watch.count("[FUNCCALL] Game.GetMatchSummary(0)") for c in cs]
             gone = set([leaver[0]] if leaver else []) | set([results_leaver[0]] if results_leaver else []) | set([idle_copy[0]] if idle_copy else [])
-            if spectate_after and len(cs) == players and rewards[0] >= spectate_after and not spectate_due:
+            if came_late and len(cs) == players and not spectate_due and \
+                    (rewards[0] >= spectate_after if spectate_after else cs[0].watch.count(" starts in ")):
                 spectate_due = time.time() + float(spectate_delay or 0)
             if spectate_due and len(cs) == players and time.time() >= spectate_due:
                 log("copy 0 finished match %d: the spectators start" % spectate_after) if log else None
                 for k in range(spectators):
                     launch_spectator(k)
                 continue
-            if spectate_after and len(cs) == players:
+            if came_late and len(cs) == players:
                 done = False
-            elif spectate_after:    # the players' matches, and a watched fight on every late spectator
+            elif came_late:    # the players' matches, and a watched fight on every late spectator
                 done = all(n >= matches for c, n in zip(cs, rewards) if c.index not in late) and \
                     all(n >= 1 for c, n in zip(cs, rewards) if c.index in late)
             elif koth and len(cs) > 2:
@@ -2399,7 +2402,7 @@ def online(matches=3, mode="1v1", players=2, fighters=None, rollback="off", fast
     analyses = {i: logparse.analyze_copy(logparse.read_text(p)) for i, p in logs.items()}
     if password:
         result["password"] = password_check(s.dir, logs, players, pw_secrets, problems)
-    if spectate_after:
+    if spectators and (spectate_after or spectate_delay):
         result["late_spectators"] = late_spectator_check(analyses, players, spectators, problems)
     if drop_downlink:
         result["stall"] = stall_check(logs, rot_relay_log or "", problems)
@@ -2883,6 +2886,8 @@ def late_spectator_check(analyses, players, spectators, problems):
             row = {"id": m.get("id"), "players_match": ref.index(p) + 1 if p else None, "checks": m.get("checks", 0),
                    "winners": m.get("winners"), "desync": (m.get("desync") or {}).get("step")}
             rows.append(row)
+            if m.get("late"):
+                row["late"] = m["late"]
             tag = "late spectator copy %d, fight %s: " % (i, m.get("id"))
             if p is None:
                 problems.append(tag + "no player fight has its id")
