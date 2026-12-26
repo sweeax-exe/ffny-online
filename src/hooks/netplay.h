@@ -211,6 +211,7 @@ typedef struct NetRoom {
     NetHill hill;                   /* King of the Hill and FFA rotation rooms only */
     int spectator_count;            /* spectator mode: who watches (relays with NETPLAY_CAP_SPECTATE) */
     char spectators[NETPLAY_MAX_SPECTATORS][25];
+    int watchers;                   /* how many watch in all, more than are named (relay viewers.go); 0: those named */
     char error[96];                 /* the last refusal, "" if none */
     unsigned version;               /* changes whenever anything here does */
     int blocked_count;              /* build 68: the fighters this room's rules leave out (NETPLAY_CREATED_FIGHTER */
