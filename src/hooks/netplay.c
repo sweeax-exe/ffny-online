@@ -558,6 +558,7 @@ uint32_t netplay_client_caps(void)
 #define EXT_MODES     8u        /* build 115: COMMUNITY rooms and searches, both ways (relay fighter_modes.go) */
 #define EXT_8WAY      16u       /* 8-way rooms (5 to 8 fighters), both ways (relay eightway.go) */
 #define T_VIEWERS     0x4D      /* how many watch the room, and whether this PC is one of its viewers (netplay_late_watch.h) */
+#define EXT_HILL_FEED 128u      /* late watching in hill rooms, both ways: a WATCH to a player who joins during a fight */
 #define EXT_VIEW      64u       /* viewers, both ways: watchers past the spectators' places, from the relay's log */
 #define EXT_FEED      32u       /* late watching, both ways: the relay's log of a running fight (netplay_late_watch.h) */
 #define CAPS_EXT_TRIES 2
@@ -2927,7 +2928,7 @@ static void spec_remote_hash(int from, const NetCheck *in)
 {
     unsigned k;
     if (from < 0 || from >= MAXP || !in->step || in->step % HASH_EVERY) return;
-    if (N.spec_late || N.spec_catch) spec_sum_put(from, in->match, in->step, in->hash);
+    if (N.watching && feed_offered()) spec_sum_put(from, in->match, in->step, in->hash);
     k = (in->step / HASH_EVERY) % SPEC_HASHES;
     g_spec_rh[from][k] = *in;
     spec_compare(k);
@@ -6203,7 +6204,7 @@ static DWORD WINAPI net_thread(LPVOID unused)
                                    (getenv("RECOMP_TEST_NO_IT_ENFORCE") ? 0u : EXT_IT_ENFORCE) |
                                    (getenv("RECOMP_TEST_NO_MODES") ? 0u : EXT_MODES) |
                                    (getenv("RECOMP_TEST_NO_8WAY") ? 0u : EXT_8WAY) |
-                                   (getenv("RECOMP_TEST_NO_FEED") ? 0u : EXT_FEED | EXT_VIEW);
+                                   (getenv("RECOMP_TEST_NO_FEED") ? 0u : EXT_FEED | EXT_VIEW | EXT_HILL_FEED);
                     if (ext) { put32(cb + n, ext); n += 4; }
                 }
                 send_raw(cb, n);
@@ -10714,7 +10715,7 @@ static void spec_step(uint32_t s)
     LARGE_INTEGER t0, t1;
     int waited_long = 0, waited = 0;
     spec_own_hash(s);
-    if (N.hill_watch && s % 60 == 0 && !N.hill_leave) {
+    if (N.hill_watch && s % 60 == 0 && !N.hill_leave && !N.spec_catch) {
         /* build 70: a hill watcher far behind the fighters (a slow load, a slow PC) drops to the hill screen:
          * the next fight is called before it sees this one end */
         uint32_t ahead = 0;
