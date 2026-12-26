@@ -34,11 +34,19 @@ extern "C" int account_download(const char *path, unsigned long long from, int (
     FILE *f = fopen((std::string("packs/") + (strrchr(path, '/') + 1)).c_str(), "rb");
     if (!f) return 404;
     if (g_cut && from >= (unsigned long long)g_cut) { fclose(f); return -1; }
+    if (getenv("WHOLE")) {                              // no dropped lines: for the big one
+        *partial = from != 0;
+        _fseeki64(f, (long long)from, SEEK_SET);
+        for (size_t n; (n = fread(part, 1, sizeof part, f)) != 0;) if (!sink(ctx, part, (unsigned)n)) { fclose(f); return 0; }
+        fclose(f);
+        return from ? 206 : 200;
+    }
     fseek(f, (long)from, SEEK_SET);
     size_t n = fread(part, 1, sizeof part, f);          // the line drops after 200000 bytes
     fclose(f);
     *partial = from != 0;
     if (n && !sink(ctx, part, (unsigned)n)) return 0;
+    if (getenv("PLAY")) beta_files_stop();              // the player pressed PLAY
     return n == sizeof part ? 0 : from ? 206 : 200;
 }
 int main(int, char **argv)
@@ -142,6 +150,15 @@ def test_paused_is_not_fetched_and_a_cut_line_goes_on(env):
     env.offer(1, {'music/a.mp3': SONG})
     assert env.run(cut=400000) == 0 and env.tree() == {}
     assert env.run() == 1 and env.out[1] == 'get /api/updates/files/1 400000' and env.tree() == {'music/a.mp3': SONG}
+
+
+def test_the_game_stops_a_download(env, monkeypatch):
+    env.offer(1, {'music/a.mp3': SONG})
+    monkeypatch.setenv('PLAY', '1')
+    assert env.run() == 0 and env.tree() == {}
+    assert [x for x in env.out if x.startswith('get')] == ['get /api/updates/files/1 0']
+    monkeypatch.delenv('PLAY')
+    assert env.run() == 1 and env.out[1] == 'get /api/updates/files/1 200000' and env.tree() == {'music/a.mp3': SONG}
 
 
 @pytest.mark.parametrize('order', [(1, 2), (2, 1)])
@@ -258,3 +275,26 @@ def test_as_many_files_as_fit(env):
     assert env.run() == 1 and env.tree() == {}
     env.offer(3, many | {'extras/one more': b''})
     assert env.run() == 0 and 'not a package' in env.log and env.tree() == {}
+
+
+@pytest.mark.slow
+@pytest.mark.skipif('FFNY_BIG_PACK' not in os.environ, reason='FFNY_BIG_PACK: the files.pack of the service\'s TestBetaFilesBig')
+def test_more_than_4_gb(env, monkeypatch):
+    monkeypatch.setenv('WHOLE', '1')
+    source = Path(os.environ['FFNY_BIG_PACK'])
+    os.link(source, env.folder / 'packs/1')
+    size = source.stat().st_size
+    assert size > 5 << 30
+    part = env.data / 'beta-files/1/files.pack'     # cut off behind 4 GB: goes on there
+    part.parent.mkdir(parents=True)
+    with open(source, 'rb') as f, open(part, 'wb') as g:
+        for _ in range(4400):
+            g.write(f.read(1 << 20))
+    env.offers[1] = (size, 0)
+    assert env.run() == 1, env.log
+    assert env.out[1] == f'get /api/updates/files/1 {4400 << 20}'
+    assert (env.data / 'music/big.wav').stat().st_size == 4500 << 20
+    assert (env.data / 'override/movies/one.vp6').stat().st_size == 900 << 20
+    assert not part.exists()
+    env.offers = {}
+    assert env.run() == 1 and env.tree() == {}

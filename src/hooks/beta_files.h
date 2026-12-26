@@ -30,6 +30,9 @@ extern "C" {
 /* Starts a round in the background unless one is running (the launcher, at its start and every five minutes). data: the data
  * folder, UTF-8. */
 void beta_files_check(const char *data);
+/* The game starts, and this process stays behind it: no download beside an online fight. What was fetched is kept, the next
+ * launcher goes on there. Returns when no file is being moved into place any more (15 s at most). */
+void beta_files_stop(void);
 #ifdef __cplusplus
 }
 #endif

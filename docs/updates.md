@@ -72,7 +72,8 @@ From build 128 the same menu takes **any zip**, for songs or changed game files,
 before is kept in `<data>/beta-files/<id>/old` and comes back when the team takes the package back or another account signs in; a file
 the player changed since stays. Because nobody signs these packages, programs (`.exe`, `.dll`, scripts, ...) and every other folder are
 refused on the server and again in the launcher. Files that fights are calculated from (`k_fight_files` in `netplay.c`) work, but
-their players then only meet others with the same files; the menu says so.
+their players then only meet others with the same files; the menu says so. A package holds up to 70,000 files, of any size; the player's
+drive needs twice that while it goes in. PLAY stops a download (`beta_files_stop`), and the next launcher goes on where it was.
 
 ## The server side
 

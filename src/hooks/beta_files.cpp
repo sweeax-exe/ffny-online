@@ -35,8 +35,17 @@ namespace betafiles
 namespace fs = std::filesystem;
 namespace
 {
-constexpr uint64_t kMaxTotal = 800ull << 20;
+constexpr uint64_t kMaxTotal = 1ull << 40;             // no limit but the disk; this only keeps the sums below right
 constexpr size_t kMaxHead = 24u << 20, kMaxFiles = 70000, kMaxPath = 180;      // a line of the list is at most 257 bytes
+
+std::atomic<bool> g_stop{false}, g_moving{false};       // beta_files_stop
+
+// Around the moves in the data folder: beta_files_stop waits for them, and none begin after it.
+struct Moving
+{
+    Moving() { g_moving = true; }
+    ~Moving() { g_moving = false; }
+};
 
 const char *const kFolders[] = { "music", "override", "mods", "extras" };
 const char *const kPrograms[] = {
@@ -162,6 +171,8 @@ using Installed = std::map<long long, std::vector<Entry>>;
 // Takes a package out. A file the player changed since stays. False when something is in use: then it is tried again later.
 bool take_out(const fs::path &data, const fs::path &home, Installed &have, long long id)
 {
+    Moving moving;
+    if (g_stop) return false;
     fs::path dir = home / std::to_string(id);
     std::error_code ec;
     bool all = true, kept = false;
@@ -203,7 +214,7 @@ struct Sink { std::ofstream file; uint64_t got = 0, total = 0; };
 int to_file(void *ctx, const char *data, unsigned n)
 {
     Sink *s = (Sink *)ctx;
-    if (s->got + n > s->total || !s->file.write(data, n)) return 0;
+    if (g_stop || s->got + n > s->total || !s->file.write(data, n)) return 0;
     s->got += n;
     return 1;
 }
@@ -218,7 +229,7 @@ bool fetch(long long id, const fs::path &part, uint64_t total)
     s.got = fs::exists(part, ec) ? fs::file_size(part, ec) : 0;
     s.file.open(part, std::ios::binary | std::ios::app);
     if (!s.file) return false;
-    for (int tries = 0; tries < 5 && s.got < total; tries++) {
+    for (int tries = 0; tries < 5 && s.got < total && !g_stop; tries++) {
         if (tries) std::this_thread::sleep_for(std::chrono::seconds(2));
         uint64_t before = s.got;
         int partial = 0, status = account_download(path.c_str(), before, to_file, &s, &partial);
@@ -242,7 +253,9 @@ bool put_in(const fs::path &data, const fs::path &home, Installed &have, long lo
     std::error_code ec;
     fs::create_directories(dir, ec);
     auto space = fs::space(dir, ec);
-    if (!ec && space.available < total * 2 + (300ull << 20)) {
+    std::error_code none;
+    uint64_t there = fs::exists(part, none) ? std::min<uint64_t>(fs::file_size(part, none), total) : 0;     // fetched before a cut
+    if (!ec && space.available < total * 2 - there + (300ull << 20)) {
         say("package " + std::to_string(id) + ": not enough free space");
         return false;
     }
@@ -257,6 +270,7 @@ bool put_in(const fs::path &data, const fs::path &home, Installed &have, long lo
     in.clear();
     in.seekg((std::streamoff)start);
     for (size_t i = 0; i < list.size() && why.empty(); i++) {
+        if (g_stop) return false;
         std::ofstream out(numbered(dir, "new", i), std::ios::binary | std::ios::trunc);
         std::string sum = cloud::sha256_stream(in, list[i].size, &out);
         out.close();
@@ -270,6 +284,8 @@ bool put_in(const fs::path &data, const fs::path &home, Installed &have, long lo
         fs::remove_all(dir, ec);
         return false;
     }
+    Moving moving;
+    if (g_stop) return false;
     {
         std::ofstream f(dir / "applying.txt", std::ios::binary | std::ios::trunc);
         f << list_text(list);
@@ -412,7 +428,7 @@ int sync(const fs::path &data)
 extern "C" void beta_files_check(const char *data)
 {
     static std::atomic<bool> running{false};
-    if (!data || !*data || getenv("RECOMP_NO_UPDATE_CHECK") || running.exchange(true)) return;
+    if (!data || !*data || getenv("RECOMP_NO_UPDATE_CHECK") || betafiles::g_stop || running.exchange(true)) return;
     account_init();
     std::thread([folder = std::string(data)] {
 #if defined(_WIN32)
@@ -428,4 +444,10 @@ extern "C" void beta_files_check(const char *data)
 #endif
         running = false;
     }).detach();
+}
+
+extern "C" void beta_files_stop(void)
+{
+    betafiles::g_stop = true;
+    for (int i = 0; i < 300 && betafiles::g_moving; i++) std::this_thread::sleep_for(std::chrono::milliseconds(50));
 }

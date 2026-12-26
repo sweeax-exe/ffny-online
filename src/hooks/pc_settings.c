@@ -47,6 +47,7 @@
 #include "patches/picture.h"
 #include "patches/cheats.h"
 #include "run_end.h"
+#include "beta_files.h"
 #include "wine_info.h"
 
 /* Picture shape: the console's 4:3, stretched, or widescreen (docs/widescreen); the widescreen
@@ -1115,6 +1116,7 @@ static void run_launcher_if_wanted(void)
         discord_presence_end();
         ExitProcess(0);
     }
+    beta_files_stop();
     if (!getenv("RECOMP_LAUNCHER_SAME_PROCESS")) {
         discord_presence_end();     /* the game's process shows its own */
         start_game_process(1);
@@ -1144,6 +1146,7 @@ static void run_launcher_if_wanted(void)
         fflush(stdout);
         _Exit(0);
     }
+    beta_files_stop();
     pc_input_restart();
 #endif
 }
