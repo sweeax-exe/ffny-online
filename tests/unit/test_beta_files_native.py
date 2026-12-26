@@ -72,7 +72,7 @@ class Env:
     def run(self, status=200, cut=0):
         lines = ''.join(f'{n} {size} {paused}\\n' for n, (size, paused) in sorted(self.offers.items()))
         (self.folder / 'answer.json').write_text('{"files":"%s"}\n' % lines)
-        r = subprocess.run([str(self.exe), str(status), str(cut)], cwd=self.folder, capture_output=True, timeout=60)
+        r = subprocess.run([str(self.exe), str(status), str(cut)], cwd=self.folder, capture_output=True, timeout=600)
         assert r.returncode == 0, r.stderr
         self.log = r.stderr.decode()
         self.out = r.stdout.decode().splitlines()
@@ -240,3 +240,21 @@ def test_damaged_packages(env):
         assert env.run() == 0 and env.tree() == {}
     env.offer(1, None, raw=good)
     assert env.run() == 1 and len(env.tree()) == 2
+
+
+@pytest.mark.slow
+def test_as_many_files_as_fit(env):
+    """70000 files (the service's limit), with a newer package on top of some; one more file is refused."""
+    many = {f'extras/some folder {i % 300}/a file with a rather long name {i}.dat': b'%d' % i for i in range(70000)}
+    few = {k: b'newer' for k in list(many)[:3]}
+    env.offer(1, many)
+    env.offer(2, few)
+    assert env.run() == 2, env.log
+    assert env.tree() == many | few
+    assert env.run() == 0
+    del env.offers[1]
+    assert env.run() == 1 and env.tree() == few
+    env.offers = {}
+    assert env.run() == 1 and env.tree() == {}
+    env.offer(3, many | {'extras/one more': b''})
+    assert env.run() == 0 and 'not a package' in env.log and env.tree() == {}

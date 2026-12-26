@@ -36,7 +36,7 @@ namespace fs = std::filesystem;
 namespace
 {
 constexpr uint64_t kMaxTotal = 800ull << 20;
-constexpr size_t kMaxHead = 1u << 20, kMaxFiles = 2000, kMaxPath = 180;
+constexpr size_t kMaxHead = 24u << 20, kMaxFiles = 70000, kMaxPath = 180;      // a line of the list is at most 257 bytes
 
 const char *const kFolders[] = { "music", "override", "mods", "extras" };
 const char *const kPrograms[] = {
@@ -166,18 +166,17 @@ bool take_out(const fs::path &data, const fs::path &home, Installed &have, long 
     std::error_code ec;
     bool all = true, kept = false;
     const std::vector<Entry> list = have[id];
+    std::map<std::string, fs::path> replaced;           // by a newer package: where that one keeps what was there before
+    for (auto it = have.upper_bound(id); it != have.end(); ++it)
+        for (size_t k = 0; k < it->second.size(); k++)
+            replaced.emplace(lower(it->second[k].path), numbered(home / std::to_string(it->first), "old", k));
     for (size_t i = 0; i < list.size(); i++) {
         const Entry &e = list[i];
         fs::path to = below(data, e.path), old = numbered(dir, "old", i);
         // a newer package replaced this file: what was there before now belongs to that one
-        fs::path at = to;
-        bool newer = false;
-        for (auto it = have.upper_bound(id); it != have.end() && !newer; ++it)
-            for (size_t k = 0; k < it->second.size() && !newer; k++)
-                if (lower(it->second[k].path) == lower(e.path)) {
-                    at = numbered(home / std::to_string(it->first), "old", k);
-                    newer = true;
-                }
+        auto by = replaced.find(lower(e.path));
+        const bool newer = by != replaced.end();
+        const fs::path at = newer ? by->second : to;
         if (fs::exists(at, ec)) {
             if (!is_file(at, e)) {                      // the player's own by now
                 if (fs::exists(old, ec)) kept = true;
