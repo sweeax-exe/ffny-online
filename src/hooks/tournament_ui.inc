@@ -68,6 +68,11 @@ struct TnUi {
     // coming back
     long long room_tournament = 0;
     bool was_in_room = false;
+    // the match of the room this PC is in, as the bracket has it: the host may decide it or open it again meanwhile
+    long long room_match = 0;
+    int room_word = 0, room_hits = 0;       // 1 decided, 2 opened again; said after two answers in a row
+    bool room_live = false;
+    unsigned long long room_word_at = 0;
     // YOUR MATCH IS READY
     long long told_match = 0;
     unsigned long long told_at = 0, banner_until = 0;
@@ -773,6 +778,57 @@ void tn_back()
     else S.page = HUB;
 }
 
+// In a match's room, between its games: the bracket is asked every 10 s. The room's server learns only with the next
+// game that the host decided the match or opened it again; whoever waits there alone would wait for nothing.
+void tn_room_tick(const NetRoom &room, const NetTSet &set, bool fresh)
+{
+    if ((long long)set.match != TN.room_match) {
+        TN.room_match = set.match;
+        TN.room_word = TN.room_hits = 0;
+        TN.room_live = false;
+    }
+    if (TN.room_tournament <= 0) return;
+    if (TN.open_id != TN.room_tournament) {
+        TN.open_id = TN.room_tournament;
+        TN.doc.reset();
+        TN.lay.reset();
+        TN.placed = false;
+        TN.doc_at = 0;
+    }
+    unsigned long long now = GetTickCount64();
+    if (set.state == NETTSET_OVER || room.phase == 2) { TN.room_hits = 0; return; }
+    if (!TN.doc_at || now - TN.doc_at > 10000) tn_fetch_doc(TN.open_id);
+    if (!fresh || !TN.doc || TN.doc_stale) return;
+    int word = 0;
+    for (int i = 0; i < TN.doc->matches; i++) {
+        const TbMatch &m = TN.doc->m[i];
+        if (m.id != TN.room_match) continue;
+        if (m.state == TB_LIVE) TN.room_live = true;
+        else if (m.state == TB_CONFIRMED || m.state == TB_VOID) word = 1;
+        else if (m.state == TB_READY && TN.room_live) word = 2;
+    }
+    TN.room_hits = word ? TN.room_hits + 1 : 0;
+    if (!word) TN.room_word = 0;
+    else if (TN.room_hits >= 2 && TN.room_word != word) {
+        TN.room_word = word;
+        TN.room_word_at = now;
+        fprintf(stderr, "[TOURNAMENT] match %lld: the host %s; told in the room\n", TN.room_match, word == 1 ? "has decided it" : "opened it again");
+    }
+}
+// What the room says about it ("" nothing).
+std::string tn_room_words(unsigned match)
+{
+    if (gallery_on() || TN.room_match != (long long)match || !TN.room_word) return "";
+    if (TN.room_word == 2) return "The host opened this match again. Leave the room and enter it once more.";
+    if (TN.doc)
+        for (int i = 0; i < TN.doc->matches; i++) {
+            const TbMatch &m = TN.doc->m[i];
+            if (m.id == TN.room_match && m.state == TB_CONFIRMED && (m.winner == 1 || m.winner == 2))
+                return "The host has decided this match: " + tn_upper(m.name[m.winner - 1]) + " wins. You can leave the room.";
+        }
+    return "The host has decided this match. You can leave the room.";
+}
+
 // The bracket's matches count at once; one made by hand waits for the host (as does one of an unknown tournament).
 bool tn_host_confirms(unsigned match)
 {
@@ -855,6 +911,7 @@ void tn_tick(const NetRoom &room, int moved)
     bool in_set = tset_room(room, &set);
     // take over the answers
     int list_status, doc_status;
+    bool fresh = false;
     {
         std::lock_guard<std::mutex> lock(TNN.mu);
         list_status = TNN.list_status;
@@ -871,6 +928,7 @@ void tn_tick(const NetRoom &room, int moved)
         }
         if (TNN.doc_seq != TN.doc_seq) {
             TN.doc_seq = TNN.doc_seq;
+            fresh = TNN.doc_id == TN.open_id && doc_status == 200;
             if (TNN.doc_id == TN.open_id) {
                 TN.doc_stale = doc_status != 200;
                 if (doc_status == 200 && TNN.doc) {
@@ -944,6 +1002,8 @@ void tn_tick(const NetRoom &room, int moved)
         static int automatic = -1;
         static unsigned long long next;
         if (automatic < 0) { const char *v = getenv("RECOMP_TEST_TOURNAMENT_AUTO"); automatic = v && *v == '1'; }
+        static const char *skip = getenv("RECOMP_TEST_TOURNAMENT_SKIP");    // a match this player never comes to
+        if (skip && tn_playable() == atoll(skip)) next = now + 1000;
         if (automatic && TN.go == TNGO_IDLE && !room.in_room && net_in_lobby() && tn_playable() && now > next) { next = now + 6000; tn_go(); }
     }
     // the room of a match: where to go once it is left
@@ -957,6 +1017,13 @@ void tn_tick(const NetRoom &room, int moved)
     } else if (TN.was_in_room && !room.in_room && net_in_lobby() && netplay_state() == NETPLAY_LOBBY) {
         if (S.page == HUB) tn_back();
         else TN.was_in_room = false;
+    }
+    if (in_set) tn_room_tick(room, set, fresh);
+    else if (!room.in_room) TN.room_match = 0;
+    {   // tests: the room is left once the host's word was shown (as a player would)
+        static int automatic = -1;
+        if (automatic < 0) { const char *v = getenv("RECOMP_TEST_TOURNAMENT_AUTO"); automatic = v && *v == '1'; }
+        if (automatic && in_set && TN.room_word && now - TN.room_word_at > 8000) { TN.room_word_at = now; netplay_lobby_leave(); }
     }
     // a match became ready: said once, and again every minute until it is entered
     long long ready = tn_playable();

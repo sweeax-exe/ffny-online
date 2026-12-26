@@ -31,6 +31,7 @@ struct TSetUi {
 const ImU32 TSET_GOLD = IM_COL32(255, 205, 60, 255), TSET_BLUE = IM_COL32(118, 170, 255, 255);
 
 void tn_back();                     // tournament_ui.inc: out of the room, back on the tournament's page
+std::string tn_room_words(unsigned match);  // the host decided the match of this room or opened it again ("" no)
 bool tn_host_confirms(unsigned match);  // a match made by hand: its result waits for the host
 
 bool tset_room(const NetRoom &r, NetTSet *out)
@@ -350,7 +351,7 @@ void draw_tset(ImDrawList *dl, const Frame &f, const Pad &pad, const NetRoom &r,
     case NETTSET_OVER: {
         const char *next = tn_host_confirms(t.match) ? ". The host confirms the result." : ". The bracket has the result.";
         if (t.winner == NETTSET_LEVEL || t.winner == NETTSET_NONE)
-            line = "The set ended level: the tournament host decides.";
+            line = t.why[0] ? std::string(t.why) : "The set ended level: the tournament host decides.";
         else if (t.winner == r.you)
             line = "You win the set " + std::to_string(t.wins[r.you]) + "-" + std::to_string(t.wins[other]) + next;
         else
@@ -378,12 +379,16 @@ void draw_tset(ImDrawList *dl, const Frame &f, const Pad &pad, const NetRoom &r,
             line = "Ready: the game starts when both are.";
         }
     }
+    std::string word = t.state != NETTSET_OVER ? tn_room_words(t.match) : std::string();
     if (watcher) {
         rect(dl, f, 50, 60, text_width(f, g_title, 11, "SPECTATING") + 14, 18, IM_COL32(20, 70, 150, 220), 5);
         text(dl, f, g_title, 11, 57, 62, WHITE, "SPECTATING", LEFT, 0.8f);
     }
     if (r.watchers > 0) text(dl, f, g_title, 11, 590, 396, GREY, ("WATCHING: " + std::to_string(r.watchers)).c_str(), RIGHT, 0.6f);
-    if (watcher && r.phase == 2 && t.state != NETTSET_OVER) {       // a fight runs that this PC does not show
+    if (!word.empty()) {
+        text(dl, f, g_stencil, 21, 320, 352, TSET_GOLD, "THE HOST STEPPED IN", CENTER, 1.4f);
+        text(dl, f, g_hand, fit_size(f, g_hand, 14, word.c_str(), 540), 320, 376, ORANGE, word.c_str(), CENTER, 0.8f);
+    } else if (watcher && r.phase == 2 && t.state != NETTSET_OVER) {       // a fight runs that this PC does not show
         bool late = gallery_on() || netplay_watch_waits();
         const char *big = late ? "FIGHT UNDER WAY - YOU ARE IN FROM THE NEXT ONE" : "THE NEXT GAME STARTS BY ITSELF";
         text(dl, f, g_stencil, fit_size(f, g_stencil, 21, big, 540), 320, 352, TSET_GOLD, big, CENTER, 1.4f);
@@ -412,7 +417,7 @@ void draw_tset(ImDrawList *dl, const Frame &f, const Pad &pad, const NetRoom &r,
         if (pad.b) { netplay_lobby_leave(); tn_back(); say("You stopped watching the set."); }
         return;
     }
-    bool can_ready = t.state == NETTSET_SELECT && !hold;
+    bool can_ready = t.state == NETTSET_SELECT && !hold && word.empty();
     if (t.state == NETTSET_OVER) {
         hint(dl, f, hx, hy, "b", "LEAVE ROOM");
         tset_leave(pad, true);

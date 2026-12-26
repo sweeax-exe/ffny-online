@@ -9307,6 +9307,20 @@ static DWORD WINAPI autostart_thread(LPVOID unused)
                 NetTSet ts;
                 if (netplay_lobby_tset(&ts)) {
                     unsigned key = ts.match * 64u + (unsigned)ts.game;
+                    if (ts.state != NETTSET_OVER) {
+                        /* RECOMP_TEST_TOURNAMENT_LEAVE=<match>: this player leaves its room once after its first game */
+                        static const char *lv; static int lv_read, lv_done;
+                        if (!lv_read) { lv_read = 1; lv = getenv("RECOMP_TEST_TOURNAMENT_LEAVE"); }
+                        if (over_told == ts.match) over_told = 0;       /* played again */
+                        if (lv && !lv_done && (unsigned)atoi(lv) == ts.match && ts.wins[0] + ts.wins[1] == 1) {
+                            lv_done = 1;
+                            fprintf(stderr, "[NETPLAY] tests: tournament set %u: leaving in the middle, at %d-%d\n", ts.match, ts.wins[0], ts.wins[1]);
+                            netplay_lobby_leave();
+                            readied = 0;
+                            Sleep(2000);
+                            continue;
+                        }
+                    }
                     if (ts.state == NETTSET_OVER) {
                         if (over_told != ts.match) {
                             fprintf(stderr, "[NETPLAY] tests: tournament set %u over, winner slot %d, %d-%d\n", ts.match,
