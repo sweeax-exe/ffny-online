@@ -93,13 +93,25 @@ The battle itself is an ordinary crew battle: the other crew accepts it, then bo
 page; its screen says which venue it is for and, at the end, what it did to the map. Sign in with Discord
 to see your crew and act; the map is visible to everyone.
 
-## Tournament matches
+## Tournaments
 
-When you play in a tournament on FFNY Online, its host makes your match (you and your opponent) on the
-tournament page. Signed in with Discord on a server that runs tournaments, the hub shows **TOURNAMENT
-MATCH** under RANKED MATCH. Choose it and you are put into your match's room, on the tournament's server;
-when no match of yours is ready, the hub says why (no match yet, another server, already played). If you
-lose the connection, choose it again: you get your place back and the set goes on.
+Signed in with Discord, the hub shows **TOURNAMENTS**: every tournament on FFNY Online that is coming up, open for
+sign-up, running or lately finished, with its start in your PC's time, its players and what you are in it. A opens one:
+
+- **BRACKET**: every round with the names, the score and LIVE marks, the winners' side above, the losers' side below
+  and the grand final at the right; your own matches are marked. It opens on your match, or else on the first live one,
+  and stays up to date by itself. The left stick, the d-pad or a click selects a match, the right stick or dragging
+  moves the view, LT and RT or the wheel zoom. A round robin shows its matches by round and a table of the standings.
+- **PLAYERS**: the seeds and who has checked in, later the places; **RULES**: the format, the set lengths and the
+  host's own words.
+- **SIGN UP**, **WITHDRAW** and **CHECK IN** are at the bottom while they are possible. When the sign-up is on
+  start.gg, the page shows the web address instead.
+- **PLAY MY MATCH**: when your match is ready the hub says so (also on other pages, never during a fight). You are
+  taken to the server the match is on and into its room. If you lose the connection, choose it again: you get your
+  place back and the set goes on. After the set you are back on the tournament's page.
+- **WATCH LIVE** on a live match takes you into its room as a spectator. While a fight is under way the room shows the
+  score and says that you are in from the next one; it then plays on your screen, and so does the rest of the set.
+- **GAMES** on a finished match lists its games: the stage, both fighters and who won.
 
 The server runs the set by the tournament's rules; the game only shows them and sends your choices:
 
@@ -116,7 +128,11 @@ The server runs the set by the tournament's rules; the game only shows them and 
 - Before each game its stage shows for a few seconds; A starts it sooner.
 - Leaving the room (B twice) or a lost connection during a game loses that game. A player who is out of
   the room for the tournament's DQ time forfeits the set; the page counts it down. When the set is over
-  the page shows the winner, and the result goes to the host to confirm.
+  the page shows the winner. In a bracket the result counts at once and the next match opens; a match the host made by
+  hand waits for the host to confirm it.
+- When the host decides your match on the tournament's page (the other player never came), or opens it again to be
+  played once more, the room says so within about half a minute while no fight runs. Leave the room; if the match is to
+  be played again, choose PLAY MY MATCH once more.
 
 Older builds cannot enter a tournament room: the server asks them to update.
 

@@ -1263,7 +1263,7 @@ def tset(timeout=None, relay_port=27900, lock_timeout=None, log=None, keep_roots
         st, loc, text, form = _web_form(base, tokens["Host"], "/tournaments/new?preset=tyf", "/tournaments/new",
                                         {"name": "Local Test Cup", "start": start, "region": "eu"})
         steps["create"] = "%d %s" % (st, loc or text[:200])
-        tid = loc.rsplit("/", 1)[-1] if st == 303 and loc.startswith("/tournaments/") else ""
+        tid = loc.split("?")[0].rsplit("/", 1)[-1] if st == 303 and loc.startswith("/tournaments/") else ""
         if not tid.isdigit():
             raise RuntimeError("the tournament was not made: " + steps["create"])
         page = "/tournaments/" + tid
@@ -1406,6 +1406,230 @@ def tset(timeout=None, relay_port=27900, lock_timeout=None, log=None, keep_roots
     finally:
         _finish(s, result, t0)
     return result
+
+
+# ---- a tournament's bracket -------------------------------------------------------------------------
+
+def _shrink_shots(folder):
+    """The raw captures of a copy as small JPEGs; the .bmp files go (they are megabytes each)."""
+    n = 0
+    try:
+        from PIL import Image
+    except ImportError:
+        Image = None
+    for p in sorted(glob.glob(os.path.join(folder, "*.bmp"))):
+        try:
+            if Image:
+                im = Image.open(p).convert("RGB")
+                im.thumbnail((1280, 720))
+                im.save(os.path.splitext(p)[0] + ".jpg", quality=82)
+                n += 1
+        except OSError:
+            pass
+        os.remove(p)
+    return n
+
+
+def bracket(players=4, watchers=0, timeout=None, relay_port=27900, lock_timeout=None, log=None, keep_roots=False,
+            extra_env=None, copy_env=None, fast_ko=600, winner=1, best_of=3, region="any", watch_how="0", cases=False, rollback="off", rollback_modes=None):
+    """A whole bracket through the game's TOURNAMENTS menu, on two local relays (eu and na) and a local account
+    service: the host makes a double elimination through the web pages, everyone signs up and the host starts it.
+    The players' hubs are on eu and na by turns; each copy enters every match of its own as PLAY MY MATCH does
+    (RECOMP_TEST_TOURNAMENT_AUTO), so one side of a match has to move to the other relay. Knockouts at a step, side
+    `winner` (0 or 1) wins every game: with 1 the losers' side wins the grand final, so the reset is played too.
+    watchers: further copies that open the bracket and watch as WATCH LIVE does (RECOMP_TEST_TOURNAMENT_WATCH=watch_how:
+    0 the first live match, late while a game is being played, gone the room of a match that is over).
+    Checked: the tournament finished with a winner, every match entered and counted, a move between the relays, no
+    copy left behind on a refusal; with cases (4 players): copy 3 leaves match 1 after a game and comes back, copy 2 never
+    comes to match 2 until the host decides it for the one who waits, and the host presses "Play again" on match 3 after
+    its first game, with both in the room; a watcher saw a fight, the set's result and came back to the bracket."""
+    t0 = time.time()
+    timeout = timeout or 2400
+    s = copies.Session("bracket", lock_timeout=lock_timeout, log=log, keep_roots=keep_roots).open()
+    result = {"scenario": "bracket", "ok": False}
+    shots = {}
+    try:
+        h = harness()
+        acc_port = relay_port + 100
+        base = "http://127.0.0.1:%d" % acc_port
+        everyone = ["Copy %d" % i for i in range(players + watchers)]
+        entrants = everyone[:players]
+        tokens = s.accounts(acc_port, ["Host"] + everyone, extra=["-tournaments", "-social"])
+        for k, name in enumerate(("eu", "na")):
+            s.relay(relay_port + k, rollback=(rollback != "off"),
+                    extra=["-relay-name", name, "-accounts-internal", "http://127.0.0.1:%d" % (acc_port + 1)] +
+                    _rb_relay_extra(rollback, rollback_modes))
+        steps = {}
+        import datetime
+        start = (datetime.datetime.now(datetime.timezone.utc) + datetime.timedelta(hours=2)).strftime("%Y-%m-%dT%H:%M")
+        n = str(int(best_of))
+        st, loc, text, _ = _web_form(base, tokens["Host"], "/tournaments/new?preset=tyf", "/tournaments/new",
+                                     {"name": "Local Bracket Cup", "start": start, "region": region, "format": "double",
+                                      "set_length": n, "top8_length": n, "gf_length": n, "gf_reset": "on"})
+        steps["create"] = "%d %s" % (st, loc or text[:200])
+        tid = loc.split("?")[0].rsplit("/", 1)[-1] if st == 303 and loc.startswith("/tournaments/") else ""
+        if not tid.isdigit():
+            raise RuntimeError("the tournament was not made: " + steps["create"])
+        page = "/tournaments/" + tid
+        for name in entrants:
+            st, loc, text, _ = _web_form(base, tokens[name], page, "/signup")
+            steps["signup " + name] = "%d %s" % (st, loc or text[:160])
+        st, _, text = _web(base, "GET", page, tokens["Host"])
+        rd = _FormReader()
+        rd.feed(text)
+        for act in sorted({f["action"] for f in rd.forms if "/entrants/" in f["action"]}):
+            _web_form(base, tokens["Host"], page, act, {"status": "accepted"})
+
+        def start_bracket():
+            out = {}
+            _, _, page_text = _web(base, "GET", page, tokens["Host"])
+            if 'value="checkin"' in page_text:
+                st, loc, text = _bracket_post(base, tokens["Host"], page, "checkin")
+                out["checkin"] = "%d %s" % (st, loc or text[:160])
+            st, loc, text = _bracket_post(base, tokens["Host"], page, "start")
+            out["start"] = "%d %s" % (st, loc or text[:160])
+            return out
+
+        watch = WATCH + ["[TOURNAMENT] list:", "over, winner slot", "[NETPLAY] tournament"]
+        # A through each fight's summary, in the short form: a script over 4095 characters or 32 anchors is no good
+        presses = ",".join("@game.getmatchsummary(0%s,a:4:37:3:0.3" % ("#%d" % k if k > 1 else "") for k in range(1, 23))
+        for i, name in enumerate(everyone):
+            watcher = i >= players
+            shots[i] = os.path.join(s.dir, "shots%d" % i)
+            os.makedirs(shots[i], exist_ok=True)
+            env = dict(VIRTUAL_PAD_ENV)
+            env.update({
+                "RECOMP_INPUT_VIRTUAL_PADS": "1",
+                "RECOMP_NETPLAY": "lobby" if watcher else "tset", "RECOMP_NETPLAY_SERVER": ("eu", "na")[(i + watcher) % 2],
+                "RECOMP_NETPLAY_SERVER_EU": "127.0.0.1:%d" % relay_port,
+                "RECOMP_NETPLAY_SERVER_NA": "127.0.0.1:%d" % (relay_port + 1),
+                "RECOMP_NETPLAY_FIGHTER": str([55, 22, 30, 41][i % 4]),
+                "RECOMP_NETPLAY_NAME": name,
+                "RECOMP_ROLLBACK": _rb_env(rollback),
+                "RECOMP_SCRIPT_ANCHOR": TITLE_ANCHOR,
+                "RECOMP_PAD_SCRIPT": h.build_pad_script(["getscreeninfo(intmain/mainmenu=lt@0.5"],
+                                                        "" if watcher else presses),
+                "RECOMP_ACCOUNT_SERVER": "127.0.0.1:%d" % acc_port,
+                "RECOMP_ACCOUNT_TEST_TOKEN": tokens[name],
+                "RECOMP_TEST_OPEN_ONLINE": "1",
+                "RECOMP_OVERLAY_SHOT_DIR": shots[i], "RECOMP_OVERLAY_SHOT_MS": "2500" if watcher else "6000",
+            })
+            env["RECOMP_TEST_TOURNAMENT_WATCH" if watcher else "RECOMP_TEST_TOURNAMENT_AUTO"] = watch_how if watcher else "1"
+            if cases and i in (2, 3):
+                env.update({"RECOMP_TEST_TOURNAMENT_SKIP": "2"} if i == 2 else {"RECOMP_TEST_TOURNAMENT_LEAVE": "1"})
+            if fast_ko:
+                env["RECOMP_TEST_KO_STEP"] = "%d,%d" % (int(fast_ko), int(winner))
+            env.update(extra_env or {})
+            env.update((copy_env or {}).get(i, {}))
+            s.launch(i, env=env, core=2 + 2 * i, watch=watch)
+            time.sleep(3)
+        deadline = time.time() + timeout
+        decided_at = 0
+        stop, started, service, finished_at = None, False, {}, 0
+        while time.time() < deadline:
+            s.poll()
+            cs = list(s.copies.values())
+            if any(c.watch.count("[CRASH]") or c.watch.count("[WATCHDOG]") for c in cs) or any(not c.alive() for c in cs):
+                stop = "a copy crashed or exited"
+                break
+            if any(c.watch.count("[NETPLAY] desync in") or c.watch.count("[NETPLAY] gave up") for c in cs):
+                time.sleep(5)
+                stop = "desync or gave up"
+                break
+            if not started and all(c.watch.count("[TOURNAMENT] list:") for c in cs):
+                steps.update(start_bracket())       # everyone is in the hub and has read the list
+                started = True
+                if not steps["start"].startswith("303"):
+                    stop = "the bracket did not start"
+                    break
+            for i in shots:
+                _shrink_shots(shots[i])
+            if started:
+                st, _, text = _web(base, "GET", "/api/tournaments/" + tid, tokens["Host"])
+                try:
+                    service = json.loads(text)
+                except ValueError:
+                    service = {"error": "%d %s" % (st, text[:200])}
+                by_id = {m.get("id"): m for m in service.get("matches") or []}
+                if cases and "decide 2" not in steps and by_id.get(2, {}).get("state") == "live":
+                    decided_at = decided_at or time.time()
+                    if time.time() - decided_at > 25:       # copy 1 has waited alone for a while
+                        st, loc, text = _bracket_post(base, tokens["Host"], page, "p1", match=2)
+                        steps["decide 2"] = "%d %s" % (st, loc or text[:160])
+                if cases and "again 3" not in steps and by_id.get(3, {}).get("state") == "live" and sum(by_id[3].get("score") or [0]) == 1:
+                    st, loc, text = _bracket_post(base, tokens["Host"], page, "reopen", match=3)
+                    steps["again 3"] = "%d %s" % (st, loc or text[:160])
+                if str(service.get("status", service.get("state", ""))) == "finished":
+                    finished_at = finished_at or time.time()
+                    # the service counts the last set at its KO; the copies see it after the end scene and the summary,
+                    # then the players and the watchers go back to the bracket
+                    if time.time() - finished_at > 75:
+                        stop = "done"
+                        break
+            time.sleep(2)
+        else:
+            stop = "timeout after %d s" % timeout
+        s.poll()
+        texts = {i: logparse.read_text(c.log) for i, c in s.copies.items()}
+
+        def lines(i, *marks):
+            return [l for l in texts[i].splitlines() if all(m in l for m in marks)]
+        matches = service.get("matches") or []
+        played = [m for m in matches if m.get("state") == "confirmed"]
+        checks = {
+            "started": started and steps.get("start", "").startswith("303"),
+            "finished": bool(finished_at),
+            "all_confirmed": bool(played) and all(m.get("state") in ("confirmed", "void", "bye") for m in matches),
+            "moved_relays": sum(len(lines(i, "[TOURNAMENT] match", "moving to")) for i in range(players)) > 0,
+            "entered": sum(len(lines(i, "[NETPLAY] tests: tournament set", " over, winner slot")) for i in range(players)) == 2 * len(played),
+            "no_refusals": not any(lines(i, "[TOURNAMENT] match", "refused") for i in range(players)),
+        }
+        if cases:
+            del checks["entered"]       # match 2 is not played, match 3 is entered twice
+            checks["host_posts"] = steps.get("decide 2", "").startswith("303") and steps.get("again 3", "").startswith("303")
+            checks["left_and_back"] = bool(lines(3, "tournament set 1: leaving in the middle")) and bool(lines(3, "tournament set 1 over, winner slot"))
+            checks["waiting_player_told"] = bool(lines(1, "[TOURNAMENT] match 2: the host has decided it"))
+            checks["played_again"] = all(len(lines(i, "tournament set 3 over, winner slot")) == 2 for i in range(4)
+                                         if lines(i, "tournament set 3 over")) and any(lines(i, "tournament set 3 over") for i in range(4))
+        for i in range(players, players + watchers):
+            if watch_how == "gone":
+                checks["watcher%d_told" % i] = bool(lines(i, "[TOURNAMENT] watch match", "refused", "This match is over"))
+                continue
+            if watch_how == "late":
+                checks["watcher%d_late" % i] = bool(lines(i, "[TOURNAMENT] watch match", "in its room (phase 2)"))
+            checks["watcher%d_in_room" % i] = bool(lines(i, "[TOURNAMENT] watch match", "in its room"))
+            checks["watcher%d_saw_fight" % i] = bool(lines(i, "[NETPLAY] watching: the match's summary"))
+            checks["watcher%d_back" % i] = bool(lines(i, "[TOURNAMENT] watch match", "back from its room"))
+        result["setup"] = steps
+        result["checks"] = checks
+        result["matches"] = [{k: m.get(k) for k in ("id", "round", "label", "state", "p1", "p2", "names", "winner", "score", "relay") if k in m} for m in matches]
+        result["status"] = {k: v for k, v in service.items() if k in ("status", "state", "winner", "placements", "error")}
+        result["moves"] = {i: [l.split("[TOURNAMENT] ", 1)[-1][:110] for l in lines(i, "[TOURNAMENT]", "match ")][:40] for i in texts}
+        result["stop"] = stop
+        result["faults"] = {i: _faults(t) for i, t in texts.items() if _faults(t)}
+        result["logs"] = [_relpath(c.log) for c in s.copies.values()]
+        result["ok"] = stop == "done" and all(checks.values()) and not result["faults"]
+    except Exception as e:      # noqa: BLE001
+        result["error"] = str(e)[:400]
+    finally:
+        _finish(s, result, t0)
+        for d in shots.values():
+            _shrink_shots(d)
+    return result
+
+
+def _bracket_post(base, cookie, page, action, match=0):
+    """A press of the host's /bracket form with this action (the page has one form an action), or of a match's
+    (p1, p2, reopen)."""
+    _, _, text = _web(base, "GET", page, cookie)
+    rd = _FormReader()
+    rd.feed(text)
+    form = next((f for f in rd.forms if f["action"].endswith("/matches/%d" % match if match else "/bracket")), None)
+    if not form:
+        return 0, "", "no bracket form on the page"
+    fields = [(k, v) for k, v in form["fields"] if k not in ("action", "confirm")] + [("action", action), ("confirm", "yes")]
+    st, loc, text = _web(base, "POST", form["action"], cookie, fields)
+    return st, loc, text
 
 
 # ---- turf -----------------------------------------------------------------------------------------

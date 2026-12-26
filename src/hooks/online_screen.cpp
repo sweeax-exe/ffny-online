@@ -31,6 +31,7 @@
 #include <chrono>
 #include <exception>
 #include <map>
+#include <memory>
 #include <mutex>
 #include <string>
 #include <thread>
@@ -47,6 +48,8 @@
 #include "char_groups.h"        // build 96: character groups (one card a group, the version window)
 #include "netplay.h"
 #include "netplay_servers.h"
+#include "netplay_servers_rules.h"
+#include "tournament_bracket.h"
 #include "netplay_delay_rules.h"
 #include "netplay_lobby97_rules.h"  // build 97: host kick, the quick ping limit, AFK
 #include "netplay_room_venues.h"   // build 110: CUSTOM venues in the room settings
@@ -1011,7 +1014,7 @@ std::string upper(const char *s)
 // ---- the screens --------------------------------------------------------------------------------
 
 enum Page { HUB, ROOMS, SETTINGS, FIGHTERS, CODE, STATS, PLAYERS, RANKED, VOICE, SERVERS, NAME, RANKED_MODES, RANKED_RESULTS,
-            QUICK, LOCKER, RANKED_BOARD, TURF, MUSIC, RTS, COMPLEX, TOWERS, FACTIONS, FACTION_PICK };
+            QUICK, LOCKER, RANKED_BOARD, TURF, MUSIC, RTS, COMPLEX, TOWERS, FACTIONS, FACTION_PICK, TOURNAMENTS, TOURNAMENT };
 
 struct State {
     Page page = HUB;
@@ -2266,7 +2269,7 @@ void hub_tiles_draw(ImDrawList *dl, const Frame &f, const Pad &pad, const int *s
                     const char *const *subs, const char *const *descs);
 void open_music();      // music_ui.inc
 // The hub's order: TURF WAR (stage 4) after MY STATS; it shows while the account service answers the map.
-// TOURNAMENT MATCH after RANKED MATCH; it shows while signed in on a relay that offers tournament sets.
+// TOURNAMENTS after RANKED MATCH (build 129, tournament_ui.inc); it shows while signed in and the service has tournaments.
 // MY CREW (build 77) after TURF WAR (after MY STATS when TURF WAR is hidden): the chat window's CREW tab
 // on the crew's page in one step (social_ui.inc); it shows while the social service offers crews, and
 // signed out (A then asks for the sign-in).
@@ -2280,9 +2283,9 @@ void open_rts();
 void open_towers();     // towers_ui.inc
 bool my_crew_shown();   // social_ui.inc
 void open_my_crew();
-bool tset_shown();      // tset_ui.inc
+bool tset_shown();      // tournament_ui.inc: TOURNAMENTS
 void tset_join();
-void tset_poll();
+std::string tn_hub_live(bool *on);
 
 // RANKED MATCH shows once a relay's STATUS says its ranked queue is on (the account service's switch,
 // server/docs/ranked-design.md); RECOMP_RANKED=1 shows it for tests (a local relay is not probed).
@@ -2612,11 +2615,11 @@ void draw_servers(ImDrawList *dl, const Frame &f, const Pad &pad)
 void draw_hub(ImDrawList *dl, const Frame &f, const Pad &pad)
 {
     static const char *const items[] = { "QUICK MATCH", "RANKED MATCH", "FIND A ROOM", "CREATE A ROOM", "MY STATS",
-                                         "PLAYERS ONLINE", "VOICE CHAT", "LEAVE", "TURF WAR", "TOURNAMENT MATCH", "MY CREW",
+                                         "PLAYERS ONLINE", "VOICE CHAT", "LEAVE", "TURF WAR", "TOURNAMENTS", "MY CREW",
                                          "RUN THE STREETS", "FIGHT COMPLEX", "TOWERS", "FACTION WAR" };
     static const char *const subs[] = { "STRAIGHT INTO A FIGHT", "ONE ON ONE FOR YOUR RATING", "OPEN ROOMS", "YOUR RULES",
                                         "RECORD, RANKED AND TOWERS", "WHO IS AROUND", "TALK IN ROOMS AND FIGHTS",
-                                        "BACK TO THE MENU", "CREWS FIGHT FOR NEW YORK", "YOUR SET IN A TOURNAMENT",
+                                        "BACK TO THE MENU", "CREWS FIGHT FOR NEW YORK", "LIVE BRACKETS AND YOUR MATCH",
                                         "YOUR CREW'S PAGE", "THE CITY IS YOURS - CLOSED TEST", "KING OF THE RING", "CLIMB NEW YORK",
                                         "D-MOB'S TEAM VS CROW'S TEAM" };
     static const char *const descs[] = {
@@ -2632,8 +2635,8 @@ void draw_hub(ImDrawList *dl, const Frame &f, const Pad &pad)
         "Back to the main menu. You stay reachable until you go offline in the settings.",
         "Crews hold the city's venues: who holds what, the open challenges and the season's standings. A Boss or a "
         "Lieutenant challenges; a crew battle decides.",
-        "Your tournament set, once the host has made your match: you are put into its room. The server runs the "
-        "set by the tournament's rules: the coin toss, the stage picks, Dave's rule and the winner's fighter.",
+        "Every tournament with its live bracket. Sign up, check in, play your match and watch the others live. The "
+        "server runs each match by the tournament's rules.",
         "Your crew's page: its members and who is online, its level, record and turf, the crew chat and the "
         "ladder. Not in a crew yet: your crew invites, or found one of your own. Sign in with Discord to have one.",
         "A whole New York block at night, up to four fighters loose on the streets. Get knocked out, you are back "
@@ -2651,7 +2654,6 @@ void draw_hub(ImDrawList *dl, const Frame &f, const Pad &pad)
     // the relay's answer can add modes in the middle: the chosen one stays chosen
     if (mode_count && S.quick_type >= 0 && quick_modes[S.quick_mode] != S.quick_type && !gallery_on()) S.quick_mode = cycle_index(quick_modes, S.quick_type);
     turf_poll();
-    tset_poll();
     rings_poll();
     int shown[HUB_ITEMS], count = 0, at = 0;
     bool turf = turf_shown(), tour = tset_shown(), crew = my_crew_shown(), rts = gallery_on() ? G.rts : rts_access() != 0;
@@ -5652,6 +5654,7 @@ void draw_hill(ImDrawList *dl, const Frame &f, const Pad &pad, const NetRoom &r)
 
 bool tset_room(const NetRoom &r, NetTSet *out);       // tset_ui.inc
 void draw_tset(ImDrawList *dl, const Frame &f, const Pad &pad, const NetRoom &r, const NetTSet &t);
+const char *tn_note(const char *error);     // tournament_ui.inc
 void draw_tset_intro(ImDrawList *dl, const Frame &f, const Pad &pad, const NetRoom &r, const NetTSet &t);
 void tset_banner(ImDrawList *dl, const Frame &f, const NetRoom &r, const NetTSet &t, float y);
 
@@ -5744,7 +5747,7 @@ void draw_room(ImDrawList *dl, const Frame &f, const Pad &pad, const NetRoom &r)
     // a tournament match's room: the set page (no room settings, no venue vote: the relay runs the set)
     NetTSet tset;
     bool tour = tset_room(r, &tset);
-    if (tour && r.phase == 0) { draw_tset(dl, f, pad, r, tset); return; }
+    if (tour && (r.phase == 0 || (r.phase == 2 && r.you == NETPLAY_SLOT_SPECTATOR))) { draw_tset(dl, f, pad, r, tset); return; }
     if (tour && r.phase == 1) { draw_tset_intro(dl, f, pad, r, tset); return; }
     {   // a Draft set's pick and ban (ranked_ui.inc)
         NetDraft d;
@@ -6499,7 +6502,7 @@ void draw_status(ImDrawList *dl, const Frame &f)
     lobby_room(&r);
     unsigned long long now = GetTickCount64();
     const char *note = nullptr;
-    if (r.error[0]) note = r.error;
+    if (r.error[0]) note = tn_note(r.error);
     else if (now < S.note_until) note = S.note.c_str();
     if (!note) return;
     if (S.page == TURF && turf_board_up()) { turf_board_note(dl, note, r.error[0] != 0); return; }
@@ -6954,6 +6957,7 @@ void eight_gallery_room(const std::string &p)
 #include "turf_ui.inc"
 #include "rings_ui.inc"
 #include "tset_ui.inc"
+#include "tournament_ui.inc"      // build 129: TOURNAMENTS
 #include "delay_hud_ui.inc"
 #include "milestones_ui.inc"
 #include "music_ui.inc"
@@ -7103,7 +7107,13 @@ void gallery_step()
                                          "hub-turf", "turf", "turf-zoom", "turf-detail", "turf-open", "turf-claim", "turf-member", "turf-why", "turf-season", "turf-empty",
                                          // tournament sets (tset_ui.inc)
                                          "hub-tset", "tset-coin", "tset-select", "tset-why", "tset-pick", "tset-pick-wait",
-                                         "tset-intro", "tset-waiting", "tset-over", "tset-grid",
+                                         "tset-intro", "tset-waiting", "tset-over", "tset-grid", "tset-watch", "tset-watch-late",
+                                         // build 129: TOURNAMENTS (tournament_ui.inc)
+                                         "hub-tourn", "hub-tourn-ready", "tourn-list", "tourn-list-banner", "tourn-list-empty",
+                                         "tourn-list-off", "tourn-open", "tourn-startgg", "tourn-checkin", "tourn-checkedin",
+                                         "tourn-4", "tourn-20", "tourn-20-banner", "tourn-20-mine", "tourn-20-far", "tourn-32",
+                                         "tourn-64", "tourn-single", "tourn-robin", "tourn-robin-table", "tourn-done",
+                                         "tourn-done-places", "tourn-games", "tourn-players", "tourn-rules", "tourn-stale",
                                          // build 64: the relay's restart countdown (it holds new fights)
                                          "maint-hub", "maint-room", "maint-vote",
                                          // build 79: MILESTONES (milestones_ui.inc; the sample profile RICO)
@@ -7322,6 +7332,7 @@ void gallery_step()
         if (milestones_gallery(p)) return;
         if (towers_gallery(p)) return;
         if (tset_gallery(p)) return;
+        if (tn_gallery(p)) return;
         if (turf_gallery(p)) return;
         if (rings_gallery(p)) return;      // F0 (the ring rooms' hill pages go on below with the board set)
         if (locker_gallery(p)) return;
@@ -8125,7 +8136,7 @@ LookId page_look(const NetRoom &room, enum NetplayState st)
     case SETTINGS: case CODE: return LOOK_LIST;
     case SERVERS: if (!room.in_room) return LOOK_LIST; break;
     case PLAYERS: if (!room.in_room) return LOOK_PLAYERS; break;
-    case STATS: case LOCKER: case RANKED_BOARD: case TURF: case COMPLEX: if (!room.in_room) return LOOK_STATS; break;
+    case STATS: case LOCKER: case RANKED_BOARD: case TURF: case COMPLEX: case TOURNAMENTS: case TOURNAMENT: if (!room.in_room) return LOOK_STATS; break;
     case RANKED: case RANKED_MODES: if (!room.in_room) return LOOK_SEARCH; break;
     case RANKED_RESULTS: return LOOK_SEARCH;
     case VOICE: case QUICK: case MUSIC: if (!(room.in_room && room.phase != 0)) return LOOK_VOICE; break;
@@ -8935,6 +8946,8 @@ const char *shot_label()
         }
         if (S.page == TURF && !r.in_room) return TW.picker ? "turf-claim" : TW.tab == 1 ? "turf-season" : "turf";    // stage 4
         if (S.page == COMPLEX && !r.in_room) return RU.tab == 1 ? "kotr" : "complex";      // F0
+        if (S.page == TOURNAMENTS && !r.in_room) return "tournaments";      // build 129
+        if (S.page == TOURNAMENT && !r.in_room) return TN.tab == TN_PLAYERS ? "tournament-players" : TN.tab == TN_RULES ? "tournament-rules" : "tournament";
         if (S.page == LOCKER && !r.in_room) return LK.sheet ? "towerframes" : "locker";     // build 104: the Towers rewards' captures
         if (!r.in_room && S.page == ROOMS) return "rooms";
         if (r.in_room && r.phase == 0 && !NETPLAY_IS_HILL(r.settings.mode)) return "room";
@@ -9007,6 +9020,11 @@ bool draw_unguarded(ImVec2 display)
         return keep;
     }
     if (!(net_state() == NETPLAY_CONNECTED && net_in_lobby())) chat_draw(dl, f, display);
+    if (!(net_state() == NETPLAY_CONNECTED && net_in_lobby())) {      // build 129: YOUR MATCH IS READY
+        NetRoom r;
+        lobby_room(&r);
+        tn_ready_banner(dl, f, r);
+    }
     if (gallery_on()) {     // build 118: the restart prompt's page
         const bool want = G.page && !strcmp(G.page, "hub-restart-online");
         if (want && !UP.online) {
@@ -9107,7 +9125,7 @@ bool draw_pages(ImVec2 display)
         return !g_closed_for_match;
     }
     backdrop(dl, f, display, S.page == FIGHTERS || S.page == NAME || S.page == STATS || S.page == RANKED_BOARD || S.page == TURF || S.page == PLAYERS ||
-             S.page == COMPLEX ||
+             S.page == COMPLEX || S.page == TOURNAMENTS || S.page == TOURNAMENT ||
              (S.page == HUB && hub_tiles_on()) ||   // build 98: the tiles use the whole menu, not beside the game's door
              room.in_room ||
              st == NETPLAY_CONNECTED ||
@@ -9132,6 +9150,7 @@ bool draw_pages(ImVec2 display)
             say(here >= 0 ? std::string("Opening the room on the ") + netservers_name(here) + " server..." : std::string("Opening the room..."));
         } else if (moved == 4) {
             say("Watching... if a match is on, you watch from its next fight.");
+        } else if (moved == 6 || TN.go == TNGO_MOVE) {      // build 129: a tournament match (tn_tick says how it went)
         } else if (moved == -4) {
             say("That server does not take watchers yet.", 6000);
         } else if (moved < 0) {
@@ -9141,11 +9160,17 @@ bool draw_pages(ImVec2 display)
         ranked_tick(room);
         rings_tick(room);       // F0: a ring JOIN's READY, the crown's refresh
         fw_match_tick(room);    // build 108: the faction match's room legs
+        tn_tick(room, moved);   // build 129: tournaments: what is due, the way into a match, the notice
     }
     {   // tests: RECOMP_TEST_OPEN_ONLINE=rts opens RUN THE STREETS itself (with access), connected or not
         static int once;
         const char *v = getenv("RECOMP_TEST_OPEN_ONLINE");
         if (!once && v && !strcmp(v, "rts") && !gallery_on() && rts_access()) { once = 1; open_rts(); }
+    }
+    {   // tests: RECOMP_TEST_OPEN_ONLINE=tournaments opens TOURNAMENTS once in the lobby
+        static int once;
+        const char *v = getenv("RECOMP_TEST_OPEN_ONLINE");
+        if (!once && v && !strcmp(v, "tournaments") && !gallery_on() && net_in_lobby() && TN.offers) { once = 1; open_tournaments(); }
     }
     {   // tests: RECOMP_TEST_OPEN_ONLINE=factions|faction-pick opens FACTION WAR or its picker once in the lobby
         static int once;
@@ -9441,6 +9466,10 @@ bool draw_pages(ImVec2 display)
         draw_faction_pick(dl, f, pad, display);
     } else if (S.page == FACTIONS && !room.in_room) {
         draw_factions(dl, f, pad, display);
+    } else if (S.page == TOURNAMENTS && !room.in_room) {
+        draw_tournaments(dl, f, pad);
+    } else if (S.page == TOURNAMENT && !room.in_room) {
+        draw_tournament(dl, f, pad, display);
     } else if (S.page == RANKED_RESULTS) {
         draw_ranked_results(dl, f, pad);
     } else if (S.page == VOICE && !(room.in_room && room.phase != 0)) {
@@ -9573,6 +9602,7 @@ extern "C" int online_test_state_json(char *out, int size)
                  std::to_string(r.players[i].fighter) + "," + std::to_string(r.players[i].voted) + "]";
         s += "]";
     }
+    tn_state(s);
     s += "}";
     return snprintf(out, (size_t)size, "%s", s.c_str());
 }

@@ -145,6 +145,10 @@ def cmd_scenario(a):
     elif a.kind == "tset":
         r = scenarios.tset(timeout=a.timeout, relay_port=a.relay_port, extra_env=env, out_dir=a.out, fast_ko=a.fast_ko,
                            rollback=a.rollback, rollback_modes=a.rollback_modes, **common)
+    elif a.kind == "bracket":
+        r = scenarios.bracket(players=a.entrants, watchers=a.watchers, timeout=a.timeout, relay_port=a.relay_port, extra_env=env,
+                              fast_ko=a.fast_ko, winner=a.side, best_of=a.best_of, watch_how=a.watch_how, cases=a.cases, region=a.region, rollback=a.rollback,
+                              rollback_modes=a.rollback_modes, **common)
     elif a.kind == "lobby97":
         r = scenarios.lobby97(case=a.case, timeout=a.timeout, relay_port=a.relay_port, extra_env=env, **common)
     elif a.kind == "overlayroom":
@@ -296,13 +300,23 @@ def main(argv=None):
 
     sc = sub.add_parser("scenario")
     sc.add_argument("kind", choices=["online", "offline", "boot", "gallery", "social", "roomchat",
-                                              "crewbattle", "turf", "tset", "socialonline", "mute", "lobby97", "towers",
+                                              "crewbattle", "turf", "tset", "bracket", "socialonline", "mute", "lobby97", "towers",
                                               "towerrewards", "towersteam", "towersteamai", "towerscreated", "factionwar", "towersweekly", "towersonline",
                                               "towersteam-online", "overlayroom", "modeoffer", "eightrooms"])
     sc.add_argument("--variant", default="climb", choices=["climb", "leave", "desync", "soak", "quit"],
                     help="towersonline: climb (public room, list join, resume, loss, new climb), leave (away and back, "
                          "then the 3-minute save), desync (a forced void), soak (10 floors, unequal loads), quit (the partner leaves "
                          "the room in floor 1's fight: the floor is lost, the climb ends)")
+    sc.add_argument("--entrants", type=int, default=4, help="bracket: how many copies play the double elimination")
+    sc.add_argument("--watchers", type=int, default=0, help="bracket: further copies that watch its live matches")
+    sc.add_argument("--watch-how", default="0", choices=["0", "late", "gone"], help="bracket: the watchers come as soon as a match "
+                    "is live, only while a game is being played, or once it is over (refused)")
+    sc.add_argument("--cases", action="store_true", help="bracket: a player leaves and comes back, one never comes, the host "
+                    "decides a match and opens another again")
+    sc.add_argument("--region", default="any", help="bracket: the tournament's server (any, eu, na)")
+    sc.add_argument("--side", type=int, default=1, choices=[0, 1], help="bracket: the side that wins every game (1: the grand "
+                    "final's reset is played too)")
+    sc.add_argument("--best-of", type=int, default=3, choices=[3, 5, 7], help="bracket: every set's length")
     sc.add_argument("--floors", type=int, default=0, help="towersonline: floors to climb (default 3; soak 10)")
     sc.add_argument("--start-floor", type=int, default=0, help="towersteam-online: the service starts each new climb on this "
                     "floor (-towers-test-team-floor; off the board): 30 runs the AI ramp, its hold cap and repeat counter")

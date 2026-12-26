@@ -151,6 +151,12 @@ void netservers_quick_on(int server, int mode, int max, const char *name);
 /* Watch room `code` on relay `server` (spectator mode): as netservers_join_on, the SPECTATE goes out once
  * the hub is in that relay's lobby (netservers_tick returns 4). */
 void netservers_spectate_on(int server, const char *code, const char *name);
+/* Build 129: enter tournament match `match` (TJOIN) on relay `server`, where the account service opened it: at once when
+ * the hub is there (returns 0), else the hub moves first (returns 1; netservers_tick returns 6 once the TJOIN went out,
+ * -1 when that relay's lobby did not come). The relay's refusal comes through netplay_lobby_tset_refusal. */
+int netservers_tset_on(int server, unsigned match, const char *name);
+/* Forget a pending move: nothing is sent once the hub arrives. */
+void netservers_move_cancel(void);
 /* Build 111, CREATE A ROOM's SERVER row (netservers_room_* in netplay_servers_rules.h): opens room `s` on the relay
  * `value` names (ROOMSERVER_AUTO or 1 + a relay). Automatic first runs a fresh short ping round to every relay (about
  * a second, at most 3 s) and takes the lowest ping (netservers_room_target), so a slow first answer at Online start no
@@ -162,6 +168,7 @@ int netservers_measuring(void);
 /* Carries out a pending join or quick match once the hub is in the right lobby (call it often: every
  * frame of the online screens, the test thread). Returns 0 nothing happened, 1 the JOIN went out,
  * 2 the QUICK went out (*mode: its match type), 3 the ranked set's queue, 4 the SPECTATE, 5 the new room's CREATE,
+ * 6 the tournament match's TJOIN,
  * -4 the relay takes no spectators, -1 the move failed (no lobby within 15 s). */
 int netservers_tick(int *mode);
 /* Ranked: the queue said MOVE (QUEUE 6): the hub moves to the host relay and queues there again with

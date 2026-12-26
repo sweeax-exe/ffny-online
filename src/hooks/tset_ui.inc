@@ -11,19 +11,17 @@
 // is locked), the stick or the mouse over the stages, B LEAVE (twice: the set's DQ timer runs meanwhile).
 //
 // Gallery pages (RECOMP_TEST_ONLINE_GALLERY with RECOMP_TEST_ONLINE_GALLERY_ONLY=tset or hub-tset):
-// hub-tset (TOURNAMENT MATCH on the hub), tset-coin (game 1, the other player selects first), tset-select
+// hub-tset (TOURNAMENTS on the hub), tset-coin (game 1, the other player selects first), tset-select
 // (game 2, this player's fighter locked), tset-why (a draw replayed), tset-pick (this player picks, Dave's
 // rule), tset-pick-wait (the other player picks), tset-intro (the venue before START), tset-waiting (the
 // other side is missing: the DQ clock), tset-over (the set's result), tset-grid (CHOOSE FIGHTER in a set of
 // stock fighters only: the created fighters left out).
 
 struct TSetUi {
-    bool gallery_entry = false;     // the gallery: TOURNAMENT MATCH on the sample hub
+    bool gallery_entry = false;     // the gallery: TOURNAMENTS on the sample hub
     bool sample_on = false;         // the gallery: the sample set below is this room's
     NetTSet sample = {};
     int pick_sel = 0;
-    bool asked = false;             // TOURNAMENT MATCH pressed: say the next refusal
-    unsigned refusal_seen = 0;
     unsigned long long leave_armed = 0;
     unsigned secs_key = 0;          // the countdown (TSET's secs as of its arrival)
     unsigned long long secs_at = 0;
@@ -32,89 +30,9 @@ struct TSetUi {
 
 const ImU32 TSET_GOLD = IM_COL32(255, 205, 60, 255), TSET_BLUE = IM_COL32(118, 170, 255, 255);
 
-// This account's open tournament match, from the account service (GET /api/me/tournament, build 66):
-// "match=<id>" and "state=ready|live|none" lines. Asked in the background while the hub is up.
-struct TSetMine {
-    std::mutex mu;
-    std::atomic<int> busy{0};
-    unsigned long long at = 0;      // last asked
-    int status = 0;                 // its HTTP status (0 not asked yet or unreachable)
-    long long match = 0;            // the open match (0 none)
-} TM;
-
-void tset_fetch_mine()
-{
-    if (gallery_on() || TM.busy.exchange(1)) return;
-    TM.at = GetTickCount64();
-    std::thread([]() {
-        char buf[256] = {};
-        int status = account_call("GET", "/api/me/tournament", nullptr, buf, (int)sizeof(buf), 0, nullptr);
-        long long match = 0;
-        if (status == 200) {
-            const char *m = strstr(buf, "match=");
-            if (m) match = atoll(m + 6);
-        }
-        int before;
-        {
-            std::lock_guard<std::mutex> lock(TM.mu);
-            before = TM.status;
-            if (status > 0) { TM.status = status; TM.match = status == 200 ? match : 0; }   // unreachable: keep the last answer
-        }
-        if (status != before || match)
-            fprintf(stderr, "[ONLINE] tournament match: %lld (HTTP %d)\n", match, status);
-        TM.busy = 0;
-    }).detach();
-}
-
-// TOURNAMENT MATCH shows on the hub while signed in on a relay that offers tournament sets, and only
-// when this player has a match ready or running (build 66: before, everyone saw it and 68 presses on
-// 2026-11-08 got "You have no tournament match ready."). The hub asks every 30 seconds (every five
-// minutes while the service does not answer). An account service older than build 66 (404) cannot say,
-// so the entry shows as before.
-bool tset_shown()
-{
-    if (gallery_on()) return TS.gallery_entry;
-    int caps = lobby_caps();
-    if (acc_state() != ACCOUNT_IN) {      // signed out: the next account asks afresh
-        std::lock_guard<std::mutex> lock(TM.mu);
-        TM.status = 0;
-        TM.match = 0;
-        TM.at = 0;
-        return false;
-    }
-    if (!(caps > 0 && (caps & NETPLAY_CAP_TSET))) return false;
-    int status;
-    long long match;
-    {
-        std::lock_guard<std::mutex> lock(TM.mu);
-        status = TM.status;
-        match = TM.match;
-    }
-    unsigned long long now = GetTickCount64(), every = status == 0 || status == 200 || status == 404 ? 30000ull : 300000ull;
-    if (!TM.at || now - TM.at > every) tset_fetch_mine();
-    return status == 404 || (status == 200 && match > 0);
-}
-
-// The hub's entry: TJOIN 0 ("my match that is ready"); the relay's refusal is said when it comes.
-void tset_join()
-{
-    TS.asked = true;
-    TS.refusal_seen = netplay_lobby_tset_refusal(nullptr, 0);
-    netplay_lobby_tset_join(0);
-    say("Looking for your tournament match...", 8000);
-}
-
-void tset_poll()
-{
-    if (gallery_on() || !TS.asked) return;
-    char why[80];
-    unsigned seq = netplay_lobby_tset_refusal(why, sizeof(why));
-    if (seq != TS.refusal_seen) {
-        TS.refusal_seen = seq;
-        TS.asked = false;
-        say(why[0] ? why : "No tournament match is ready for you.", 8000);
-    }
-}
+void tn_back();                     // tournament_ui.inc: out of the room, back on the tournament's page
+std::string tn_room_words(unsigned match);  // the host decided the match of this room or opened it again ("" no)
+bool tn_host_confirms(unsigned match);  // a match made by hand: its result waits for the host
 
 bool tset_room(const NetRoom &r, NetTSet *out)
 {
@@ -124,8 +42,7 @@ bool tset_room(const NetRoom &r, NetTSet *out)
         return true;
     }
     if (!r.in_room) return false;
-    if (netplay_lobby_tset(out)) { TS.asked = false; return true; }
-    return false;
+    return netplay_lobby_tset(out) != 0;
 }
 
 // Created fighters in this room: not in a set of stock fighters only (TSET's flags). The grid leaves them
@@ -351,7 +268,7 @@ void tset_leave(const Pad &pad, bool over)
     if (over || (TS.leave_armed && now - TS.leave_armed < 4000)) {
         TS.leave_armed = 0;
         netplay_lobby_leave();
-        S.page = HUB;
+        tn_back();
         say(over ? "You left the room." : "You left the set's room: come back before the DQ timer runs out.", 6000);
         return;
     }
@@ -374,7 +291,7 @@ void draw_tset(ImDrawList *dl, const Frame &f, const Pad &pad, const NetRoom &r,
     bool ready = me && me->ready;
     bool picking = t.state == NETTSET_PICK && t.picker == r.you && !watcher;
     page_title(dl, f, picking ? "PICK THE STAGE" : upper(r.settings.name).c_str());
-    tset_banner(dl, f, r, t, 50);
+    tset_banner(dl, f, r, t, 56);
     char code[32];
     snprintf(code, sizeof(code), "CODE  %s", r.code);
     text(dl, f, g_title, 14, 590, 58, ORANGE, code, RIGHT);
@@ -417,6 +334,11 @@ void draw_tset(ImDrawList *dl, const Frame &f, const Pad &pad, const NetRoom &r,
     case NETTSET_WAITING:
         line = "Waiting for " + oname + ": the side that does not come is DQ'd in " + tset_clock(tset_secs(t)) + ".";
         if (!opp) line = "Waiting for the other player: no show, DQ in " + tset_clock(tset_secs(t)) + ".";
+        if (watcher) {
+            const NetRoomPlayer *p0 = tset_player(r, 0), *p1 = tset_player(r, 1);
+            line = (p0 || p1 ? std::string((p0 ? p0 : p1)->name) + " is here. Waiting for the other player: " : std::string("Waiting for the players: ")) +
+                   "no show, DQ in " + tset_clock(tset_secs(t)) + ".";
+        }
         break;
     case NETTSET_PICK: {
         std::string who = t.picker < 2 ? tset_name(r, t.picker) : std::string("The loser");
@@ -426,17 +348,22 @@ void draw_tset(ImDrawList *dl, const Frame &f, const Pad &pad, const NetRoom &r,
     case NETTSET_PLAYING:
         line = "Game " + std::to_string(t.game) + (t.venue ? std::string(" at ") + online_venue_name(t.venue) : "") + " is on...";
         break;
-    case NETTSET_OVER:
+    case NETTSET_OVER: {
+        const char *next = tn_host_confirms(t.match) ? ". The host confirms the result." : ". The bracket has the result.";
         if (t.winner == NETTSET_LEVEL || t.winner == NETTSET_NONE)
-            line = "The set ended level: the tournament host decides.";
+            line = t.why[0] ? std::string(t.why) : "The set ended level: the tournament host decides.";
         else if (t.winner == r.you)
-            line = "You win the set " + std::to_string(t.wins[r.you]) + "-" + std::to_string(t.wins[other]) + ". The host confirms the result.";
+            line = "You win the set " + std::to_string(t.wins[r.you]) + "-" + std::to_string(t.wins[other]) + next;
         else
             line = tset_name(r, t.winner) + " wins the set " + std::to_string(t.wins[t.winner]) + "-" +
-                   std::to_string(t.wins[1 - t.winner]) + ". The host confirms the result.";
+                   std::to_string(t.wins[1 - t.winner]) + next;
         break;
+    }
     default:        // NETTSET_SELECT
-        if (t.order < 2 && t.order != r.you && opp && !opp->ready && !watcher) {
+        if (watcher) {
+            line = "Game " + std::to_string(t.game) + (t.venue ? std::string(" at ") + online_venue_name(t.venue) : "") +
+                   " starts when both are ready. It plays here.";
+        } else if (t.order < 2 && t.order != r.you && opp && !opp->ready && !watcher) {
             hold = true;
             line = oname + " selects first: their fighter shows here, then you choose.";
         } else if (t.order == r.you && !ready) {
@@ -452,7 +379,24 @@ void draw_tset(ImDrawList *dl, const Frame &f, const Pad &pad, const NetRoom &r,
             line = "Ready: the game starts when both are.";
         }
     }
-    if (t.state == NETTSET_OVER) {
+    std::string word = t.state != NETTSET_OVER ? tn_room_words(t.match) : std::string();
+    if (watcher) {
+        rect(dl, f, 50, 60, text_width(f, g_title, 11, "SPECTATING") + 14, 18, IM_COL32(20, 70, 150, 220), 5);
+        text(dl, f, g_title, 11, 57, 62, WHITE, "SPECTATING", LEFT, 0.8f);
+    }
+    if (r.watchers > 0) text(dl, f, g_title, 11, 590, 396, GREY, ("WATCHING: " + std::to_string(r.watchers)).c_str(), RIGHT, 0.6f);
+    if (!word.empty()) {
+        text(dl, f, g_stencil, 21, 320, 352, TSET_GOLD, "THE HOST STEPPED IN", CENTER, 1.4f);
+        text(dl, f, g_hand, fit_size(f, g_hand, 14, word.c_str(), 540), 320, 376, ORANGE, word.c_str(), CENTER, 0.8f);
+    } else if (watcher && r.phase == 2 && t.state != NETTSET_OVER) {       // a fight runs that this PC does not show
+        bool late = gallery_on() || netplay_watch_waits();
+        const char *big = late ? "FIGHT UNDER WAY - YOU ARE IN FROM THE NEXT ONE" : "THE NEXT GAME STARTS BY ITSELF";
+        text(dl, f, g_stencil, fit_size(f, g_stencil, 21, big, 540), 320, 352, TSET_GOLD, big, CENTER, 1.4f);
+        std::string s = tset_name(r, 0) + "  " + std::to_string(t.wins[0]) + "-" + std::to_string(t.wins[1]) + "  " + tset_name(r, 1);
+        if (late) s += "   -   game " + std::to_string(t.game) + (t.venue ? std::string(" at ") + online_venue_name(t.venue) : "");
+        if (late && std::max(t.wins[0], t.wins[1]) + 1 > t.best_of / 2) s += ", it can be the last";
+        text(dl, f, g_hand, fit_size(f, g_hand, 14, s.c_str(), 540), 320, 376, ORANGE, s.c_str(), CENTER, 0.8f);
+    } else if (t.state == NETTSET_OVER) {
         std::string big = t.winner == r.you ? "YOU WIN THE SET" : t.winner < 2 ? upper(tset_name(r, t.winner).c_str()) + " WINS THE SET"
                                                                                : "NO WINNER";
         float bs = fit_size(f, g_stencil, 22, big.c_str(), 540);
@@ -470,10 +414,10 @@ void draw_tset(ImDrawList *dl, const Frame &f, const Pad &pad, const NetRoom &r,
     float hx = 54, hy = 392;
     if (watcher) {
         hint(dl, f, hx, hy, "b", "LEAVE ROOM");
-        if (pad.b) { netplay_lobby_leave(); S.page = HUB; say("You stopped watching the set."); }
+        if (pad.b) { netplay_lobby_leave(); tn_back(); say("You stopped watching the set."); }
         return;
     }
-    bool can_ready = t.state == NETTSET_SELECT && !hold;
+    bool can_ready = t.state == NETTSET_SELECT && !hold && word.empty();
     if (t.state == NETTSET_OVER) {
         hint(dl, f, hx, hy, "b", "LEAVE ROOM");
         tset_leave(pad, true);
@@ -505,7 +449,7 @@ void draw_tset_intro(ImDrawList *dl, const Frame &f, const Pad &pad, const NetRo
     const NetRoomPlayer *me = watcher ? nullptr : tset_player(r, r.you);
     int venue = t.venue ? t.venue : r.candidate_count > 0 ? r.candidates[0] : 0;
     page_title(dl, f, ("GAME " + std::to_string(t.game)).c_str());
-    tset_banner(dl, f, r, t, 50);
+    tset_banner(dl, f, r, t, 56);
     glass(dl, f, 150, 84, 340, 246, 10);
     if (venue) venue_tile(dl, f, venue, 160, 94, 320, 226, 1.0f, true);
     for (int s = 0; s < 2; s++) {
@@ -526,7 +470,11 @@ void draw_tset_intro(ImDrawList *dl, const Frame &f, const Pad &pad, const NetRo
     text(dl, f, g_stencil, as, 320, 340, TSET_GOLD, at.c_str(), CENTER, 1.4f);
     bool voted = me && me->voted >= 0;
     text(dl, f, g_hand, 14, 320, 368, ORANGE, voted ? "Waiting for the other player..." : "The game starts in a moment.", CENTER, 0.8f);
-    if (watcher) return;
+    if (watcher) {
+        hint(dl, f, 54, 392, "b", "LEAVE ROOM");
+        if (pad.b) { netplay_lobby_leave(); tn_back(); say("You stopped watching the set."); }
+        return;
+    }
     float hx = 54;
     if (!voted) hx += hint(dl, f, hx, 392, "a", "START NOW");
     hint(dl, f, hx, 392, "rb", "VOICE");
@@ -613,6 +561,19 @@ bool tset_gallery(const std::string &p)
     } else if (p == "tset-grid") {          // CHOOSE FIGHTER in a stock-only set: no created fighter offered
         G.cp_slots = 1;
         S.page = FIGHTERS; S.fighter_sel = 0; S.fighter_top = 0;
+    } else if (p == "tset-watch" || p == "tset-watch-late") {       // a watcher between two games; one who came during a fight
+        game(10, 0, NETTSET_WIN);
+        t.locks[0] = fid(0);
+        t.venue = 4;
+        G.room.you = NETPLAY_SLOT_SPECTATOR;
+        G.room.watchers = 37;
+        if (p == "tset-watch-late") {
+            t.state = NETTSET_PLAYING;
+            G.room.phase = 2;
+            G.room.players[0].ready = G.room.players[1].ready = 1;
+            snprintf(G.room.players[0].name, sizeof(G.room.players[0].name), "The Real Money Making Mitch 99");     // the longest there are
+            snprintf(G.room.players[1].name, sizeof(G.room.players[1].name), "xX_WWWWWWWWWWWWWWWWWWWWWWWW_Xx");
+        }
     } else if (p == "tset-over") {
         game(10, 0, NETTSET_WIN);
         game(4, 1, NETTSET_WIN);

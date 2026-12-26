@@ -2718,7 +2718,7 @@ void draw_toasts(ImDrawList *dl, const Frame &f)
 // keyboard), menu=NAME (the player menu on a friend, crew mate or sender). Stage 4 (turf_ui.inc):
 // turfhub (the hub's TURF WAR picked, or why not; then pad=a opens it), turf (the page), turfsel=ID (a
 // venue by feID), turfpick=TAG (CLAIM's crew), turflog=ID (the venue and what this crew may do there);
-// leaveroom. Each step writes a [SOCIAL-UI] line.
+// leaveroom. hubtourn: the hub on TOURNAMENTS. Each step writes a [SOCIAL-UI] line.
 
 ImGuiKey test_key(const std::string &name)
 {
@@ -2798,6 +2798,10 @@ void chat_test_step()
         C.open = C.kb = C.menu = C.rp = false;
         S.page = HUB;
         S.hub_sel = HUB_CREW;
+    } else if (what == "hubtourn") {                // build 129: the hub on TOURNAMENTS (then pad=a)
+        C.open = C.kb = C.menu = C.rp = false;
+        S.page = HUB;
+        S.hub_sel = HUB_TSET;
     } else if (what == "mycrew") {                  // build 77: what A on MY CREW does (in a room: no hub)
         open_my_crew();
     } else if (what == "pad" || what == "key") {    // as the pad's or the keyboard's own press arrives

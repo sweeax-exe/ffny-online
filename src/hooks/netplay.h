@@ -209,6 +209,7 @@ typedef struct NetRoom {
     int player_count;
     NetRoomPlayer players[NETPLAY_ROOM_SLOTS];
     NetHill hill;                   /* King of the Hill and FFA rotation rooms only */
+    int watchers;                   /* how many watch (spectators names the first of them) */
     int spectator_count;            /* spectator mode: who watches (relays with NETPLAY_CAP_SPECTATE) */
     char spectators[NETPLAY_MAX_SPECTATORS][25];
     int watchers;                   /* how many watch in all, more than are named (relay viewers.go); 0: those named */
@@ -418,6 +419,8 @@ void netplay_lobby_spectate(const char *code);
 int netplay_fights_skipped(void);
 /* The spectator's ESC (any thread): stop watching the running match, as START on its controller does. */
 void netplay_spectate_stop(void);
+/* 1 while this PC came during a fight and waits, in the room, for the players' next one. */
+int netplay_watch_waits(void);
 int netplay_spectating(void);   /* 1 while this PC watches a room or one of its matches */
 /* 1 while this PC only listens to the room's voice chat: a spectator, or a watcher in an ordinary room.
  * A hill room's waiting players watch as members and still talk among themselves (build 70). */

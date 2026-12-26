@@ -534,7 +534,8 @@ static void rings_round(void);
 
 static struct {         /* a join or quick match waiting for the hub to reach its relay */
     int kind;           /* 0 none, 1 join, 2 quick, 3 ranked (a MOVE's reservation in code), 4 watch (spectate),
-                         * 5 build 111: CREATE A ROOM (settings) */
+                         * 5 build 111: CREATE A ROOM (settings), 6 build 129: a tournament match (TJOIN `match`) */
+    unsigned match;
     int server, mode, max;
     char code[7];
     ULONGLONG since;
@@ -1204,7 +1205,7 @@ int netservers_tick(int *mode)
     if (kind && GetTickCount64() - A.since > MOVE_WAIT) {
         fprintf(stderr, "[SERVERS] move: the move to %s did not reach its lobby; the %s is dropped\n",
                 netservers_name(A.server), kind == 1 ? "join" : kind == 4 ? "watch" : kind == 3 ? "ranked set" :
-                kind == 5 ? "new room" : "quick match");
+                kind == 6 ? "tournament match" : kind == 5 ? "new room" : "quick match");
         A.kind = 0;
         LeaveCriticalSection(&g_cs);
         return -1;
@@ -1237,6 +1238,9 @@ int netservers_tick(int *mode)
     } else if (kind == 5) {
         fprintf(stderr, "[SERVERS] room: opening the room on %s\n", netservers_name(A.server));
         netplay_lobby_create(&A.settings);
+    } else if (kind == 6) {
+        fprintf(stderr, "[SERVERS] move: tournament match %u on %s\n", A.match, P.s[A.server].name);
+        netplay_lobby_tset_join(A.match);   /* its refusal (no tournaments there, not ready) is the caller's to read */
     }
     if (mode) *mode = A.mode;
     return kind;
@@ -1257,7 +1261,7 @@ static void move_to(int kind, int server, const char *code, int mode, int max, c
     LeaveCriticalSection(&g_cs);
     if (netservers_connected() != server) {
         fprintf(stderr, "[SERVERS] move: moving the hub to %s for a %s\n", P.s[server].name,
-                kind == 1 ? "join" : kind == 3 ? "ranked set" : kind == 4 ? "watch" : "quick match");
+                kind == 1 ? "join" : kind == 3 ? "ranked set" : kind == 4 ? "watch" : kind == 6 ? "tournament match" : "quick match");
         netservers_use(server);
         netservers_reconnect(name);
     }
@@ -1274,6 +1278,22 @@ void netservers_spectate_on(int server, const char *code, const char *name)
 {
     if (server < 0 || server >= NETSERVER_COUNT) { netplay_lobby_spectate(code); return; }
     move_to(4, server, code, 0, 0, name);
+}
+
+int netservers_tset_on(int server, unsigned match, const char *name)
+{
+    if (server < 0 || server >= NETSERVER_COUNT || netservers_connected() == server) { netplay_lobby_tset_join(match); return 0; }
+    init();
+    A.match = match;
+    move_to(6, server, NULL, 0, 0, name);
+    return 1;
+}
+
+void netservers_move_cancel(void)
+{
+    EnterCriticalSection(&g_cs);
+    A.kind = 0;
+    LeaveCriticalSection(&g_cs);
 }
 
 void netservers_quick_on(int server, int mode, int max, const char *name)
@@ -1693,6 +1713,8 @@ int netservers_players(NetServerPlayer *out, int max, int *online) { (void)out; 
 int netservers_rooms(NetServerRoom *out, int max, unsigned *version) { (void)out; (void)max; if (version) *version = 0; return 0; }
 void netservers_join_on(int server, const char *code, int mode, const char *name) { (void)server; (void)code; (void)mode; (void)name; }
 void netservers_quick_on(int server, int mode, int max, const char *name) { (void)server; (void)mode; (void)max; (void)name; }
+int netservers_tset_on(int server, unsigned match, const char *name) { (void)server; (void)name; netplay_lobby_tset_join(match); return 0; }
+void netservers_move_cancel(void) {}
 int netservers_tick(int *mode) { (void)mode; return 0; }
 void netservers_create_on(int value, const NetRoomSettings *s, const char *name) { (void)value; (void)name; netplay_lobby_create(s); }
 int netservers_measuring(void) { return 0; }
