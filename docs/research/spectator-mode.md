@@ -191,18 +191,49 @@ already does).
 | 0x04 | `DATA` | server -> spectator | a player's `P_STEPS`, `P_HASH`, `P_RTT` only, during the match |
 | (payload) | `P_RTT` | game -> game | byte 13: the agreed input delay, 0 before the sync point |
 
-## 8. Version 2: watching a fight already running
+## 8. Watching a fight already running
 
-The relay records every fight (`record.go`, `FFNYREC1`: each player's new steps, deduplicated). A
-spectator that enters during a match could ask for it (`SPECTATE` gives the `WATCH` and then the
-recorded entries from step 1 in a burst, paced), and its game would run the fight from step 1
-without drawing until it reaches the live steps (a "fast forward": the game loop runs updates
-without presenting, which does not exist yet). The spectator store of v1 already keeps a whole
-fight, so v2 needs the relay's replay feed and the fast-forward, not a new input path.
+A spectator that enters during a fight sees that fight. Code: `relay/feed.go` in the server's repository,
+`src/hooks/netplay_late_watch.h` and `netplay_feed.h` here.
+
+**The relay's fight log.** The relay sees every player's entry of every step in the players' own packets, in lockstep, in
+rollback (final entries) and beside a direct connection (whose games keep sending through the relay). It keeps
+them for the running fight of every room that can be watched and the fight before it, in blocks of 16 steps, compressed
+(an entry against the one before): a few bytes a step. Bounds: 4 MB a fight, 128 MB a relay, gone two minutes after the
+fight's end; a log past a bound, or with a player whose entries stop, is given up.
+
+**Asking.** A spectator asks with `FEEDGET` (0x4B) for the steps from the first it lacks; the relay answers with up to 8
+`FEED` packets (0x4C) with the blocks, and the players' checksums of those steps. The game asks again for what did not
+come, so a lost packet costs one round trip. At most 100 packets a second for one client; no answer that was not asked
+for; the answers are made outside the relay's lock in a goroutine of their own. Nothing is sent to a player, and
+nothing in a player's game changes.
+
+**Catching up.** The watcher's game has the START (`WATCHLATE`), sees step 1 in its store and loads the fight; meanwhile
+the rest arrives. Then it runs updates without drawing and without sound, as a rollback's re-run does (the same loop and
+flags), at most 16 steps or 11 ms a frame, with "CATCHING UP: m:ss behind" on the screen, until it is 20 steps behind
+the players' newest entries; from there it is an ordinary spectator. Its checksum every 60 steps is compared with the
+players' all the way.
+
+**Giving up.** Slower than one step a second, or more than two minutes to go at the pace of the last five seconds: too
+slow. The players' fight over and still more than ten seconds of it to run: too late. Both leave the fight for the room
+as START does and watch the next fight, as every spectator did before.
+
+**A hole in the entries** of an ordinary spectator (lost packets) older than 0.3 s is fetched the same way.
+
+**Measured** (2026-12-26, one PC, two players and a watcher as three copies, `dj.py scenario online --spectators 1
+--spectate-delay N`; Ryzen 9 9950X3D): 4:01 of a fight (14,458 steps) caught up in 15.3 s in lockstep, all 520 checksums equal,
+37 KB fetched; 4:13 in 16.0 s with rollback (idle fighters), 620 equal; 1:02 with rollback, 25 ms lag and 19 rollbacks on each
+player's PC in 3.9 s, 210 equal; caught up 33 steps before the knockout and the next fight watched; loaded after the
+fight's end: given up, the next fight watched. A step costs 0.17 to 0.50 ms there. The players' steps took 16.7 ms on
+average while the watcher caught up, as before and after, and their input delay did not change.
+
+**Compatibility and the switch.** Extension bit 5 (32) in the `CAPS` extension word, both ways: a game or a relay without
+it does as before. The file `late-watch-off` in the relay's updates folder turns it off within a second, no
+restart: the bit is not answered to games that connect from then on, no log is kept, and a `FEEDGET` is answered "no log".
 
 ## 9. What v1 does not do
 
-- Join a fight already running (v2, section 8). (Rematches the players choose on their results are
+- (Join a fight already running: section 8. Rematches the players choose on their results are
   watched since build 47; a spectator that comes during a match watches its next fight since bit 11.)
 - King of the Hill: since build 70 its waiting players run the fight with this game side (CAPS bit 17,
   `docs/research/king-of-the-hill.md` 9.5); a hill room still takes no `SPECTATE`.

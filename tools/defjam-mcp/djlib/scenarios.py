@@ -2889,16 +2889,19 @@ def late_spectator_check(analyses, players, spectators, problems):
             if m.get("late"):
                 row["late"] = m["late"]
             tag = "late spectator copy %d, fight %s: " % (i, m.get("id"))
+            given_up = (m.get("late") or "").startswith("given up")     # too late or too slow: the next fight counts
             if p is None:
                 problems.append(tag + "no player fight has its id")
-            elif p.get("winners") != m.get("winners"):
+            elif p.get("winners") != m.get("winners") and not given_up:
                 problems.append(tag + "winners %s, the players' %s" % (m.get("winners"), p.get("winners")))
             if m.get("desync"):
                 problems.append(tag + "desync at step %d (%s)" % (m["desync"]["step"], (m.get("desync_detail") or "")[:110]))
-            if not m.get("checks"):
+            if not m.get("checks") and not given_up:
                 problems.append(tag + "no checksum compared")
             for g in m.get("gave_up", []):
                 problems.append(tag + g[:120])
+        if rows and (rows[-1].get("late") or "").startswith("given up"):
+            problems.append("late spectator copy %d gave a fight up and watched none after it" % i)
         if not rows:
             problems.append("late spectator copy %d watched no fight" % i)
         out[str(i)] = rows
