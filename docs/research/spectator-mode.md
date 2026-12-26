@@ -261,6 +261,20 @@ fight it catches up to that distance.
   `late-watch-off` sends them back to the lobby.
 - Extension bit 6 (64), both ways, besides bit 5.
 
+**Measured** (2026-12-26, relay and simulated clients on one PC over loopback, `viewers_load_test.go`, two fighters at 60
+steps a second and one live spectator; four runs of 45 s each without and with 100 viewers, in turn; the PC was not idle):
+
+| | 0 viewers | 100 viewers |
+|---|---|---|
+| the fighters' forward delay, p50 | 0.16 to 0.19 ms | 0.12 to 0.15 ms |
+| p99 | 0.37 to 0.76 ms | 0.33 to 0.66 ms |
+| the longest of 5,400 | 1.2 to 5.5 ms | 0.5 to 5.2 ms |
+| relay CPU, of one core | 0.6 to 1.7 % | 2.7 to 4.6 % |
+| relay working set | 14 to 15 MB (56 in the first run) | 16 to 17 MB |
+
+All 100 viewers together got 33 kB/s and 250 packets/s (payload, without UDP/IP headers) and asked 200 times a second; none
+missed a step. A real network, and rooms with more fighters, were not measured.
+
 ### Hill rooms
 
 King of the Hill and FFA rotation: a player who joins the line during a fight gets that fight's `WATCH` at once and
