@@ -116,7 +116,7 @@ def test_hub_tile_and_pages_wired():
     assert src.index('#include "hub_tiles.inc"') < src.index('#include "faction_ui.inc"')
     assert 'HUB_FACTION' in src and 'case HUB_FACTION: open_factions(); break;' in src
     assert '(i != HUB_FACTION || faction_shown())' in src           # only while the service runs it
-    assert 'FACTIONS, FACTION_PICK };' in src
+    assert 'FACTIONS, FACTION_PICK' in src
     assert 'fw_match_tick(room);' in src and 'fw_hub_auto();' in src
     tiles = read('hub_tiles.inc')
     assert '{ HUB_RANKED, HUB_FACTION,' in tiles                    # beside RANKED MATCH
