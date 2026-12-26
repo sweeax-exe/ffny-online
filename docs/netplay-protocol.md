@@ -457,7 +457,14 @@ Same header and version; a relay without it drops `SPECTATE` silently.
 - At the vote's end the spectators get `WATCH` and are the match's watchers: during the match every
   player `DATA` whose payload type is `P_STEPS` (4), `P_HASH` (5) or `P_RTT` (6) goes to them too, with
   the player's slot. A watcher's `VOTE` while the room plays re-sends its `WATCH`. A spectator who
-  enters during a match watches from the next one.
+  enters during a match watches from the next one, or that one with extension bit 5:
+- **Extension bit 5 (`32`, `EXT_FEED`)** in the CAPS extension word, both ways: the relay's log of the running fight.
+  `FEEDGET` (0x4B, client -> relay): `token` 8, `u32` match id (0: the newest), `u32` first step wanted, `u8` packets
+  (1..8). `FEED` (0x4C, relay -> client): `u32` the START's seed, `u32` match id, `u8` flags (1 the fight is over and the
+  log complete, 2 no log of it), `u32` the log's last step, `u8` n, n x `u8` room slot; `u8` h, h x {`u32` step, `u8` index
+  into the slots, `u32` that player's checksum}; then to the end blocks {`u32` first step, `u8` steps, `u16` bytes, the
+  entries: slot by slot, each entry against the one before, the first against zeros: `0x80|n` n equal ones, else a mask of
+  changed groups of 8 bytes and per group a mask of changed bytes and those bytes}. Only to a room's spectators.
 - A Rematch the players choose on their results runs on in the same relay match (no new `START`),
   so the watchers get its entries too. Since build 47 a client that sends `CAPS` bit 6 (`64`, client
   only, not answered) also gets, as a watcher, the players' `P_REMATCH` (8: `u32` START seed, `u32`
