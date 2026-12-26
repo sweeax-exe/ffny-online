@@ -130,6 +130,9 @@ The server runs the set by the tournament's rules; the game only shows them and 
   the room for the tournament's DQ time forfeits the set; the page counts it down. When the set is over
   the page shows the winner. In a bracket the result counts at once and the next match opens; a match the host made by
   hand waits for the host to confirm it.
+- When the host decides your match on the tournament's page (the other player never came), or opens it again to be
+  played once more, the room says so within about half a minute while no fight runs. Leave the room; if the match is to
+  be played again, choose PLAY MY MATCH once more.
 
 Older builds cannot enter a tournament room: the server asks them to update.
 
