@@ -1438,7 +1438,7 @@ def bracket(players=4, watchers=0, timeout=None, relay_port=27900, lock_timeout=
     (RECOMP_TEST_TOURNAMENT_AUTO), so one side of a match has to move to the other relay. Knockouts at a step, side
     `winner` (0 or 1) wins every game: with 1 the losers' side wins the grand final, so the reset is played too.
     watchers: further copies that open the bracket and watch as WATCH LIVE does (RECOMP_TEST_TOURNAMENT_WATCH=watch_how:
-    0 the first live match, late while a game is being played, gone the room of a match that is over). watch_log False:
+    0 the first live match, late (or late:SECS) while a game is being played (since then), gone the room of a match that is over). watch_log False:
     the relays keep no log of a running fight, so who comes during one waits for the next.
     Checked: the tournament finished with a winner, every match entered and counted, a move between the relays, no
     copy left behind on a refusal; with cases (4 players): copy 3 leaves match 1 after a game and comes back, copy 2 never
@@ -1517,7 +1517,7 @@ def bracket(players=4, watchers=0, timeout=None, relay_port=27900, lock_timeout=
                 "RECOMP_ACCOUNT_SERVER": "127.0.0.1:%d" % acc_port,
                 "RECOMP_ACCOUNT_TEST_TOKEN": tokens[name],
                 "RECOMP_TEST_OPEN_ONLINE": "1",
-                "RECOMP_OVERLAY_SHOT_DIR": shots[i], "RECOMP_OVERLAY_SHOT_MS": ("800" if watch_how == "late" else "2500") if watcher else "6000",
+                "RECOMP_OVERLAY_SHOT_DIR": shots[i], "RECOMP_OVERLAY_SHOT_MS": ("800" if watch_how.startswith("late") else "2500") if watcher else "6000",
             })
             env["RECOMP_TEST_TOURNAMENT_WATCH" if watcher else "RECOMP_TEST_TOURNAMENT_AUTO"] = watch_how if watcher else "1"
             if cases and i in (2, 3):
@@ -1600,7 +1600,7 @@ def bracket(players=4, watchers=0, timeout=None, relay_port=27900, lock_timeout=
             if watch_how == "gone":
                 checks["watcher%d_told" % i] = bool(lines(i, "[TOURNAMENT] watch match", "refused", "This match is over"))
                 continue
-            if watch_how == "late":
+            if watch_how.startswith("late"):
                 checks["watcher%d_late" % i] = bool(lines(i, "[TOURNAMENT] watch match", "in its room (phase 2)"))
                 caught = [l.split("late watching: ", 1)[1][:170] for l in lines(i, "[NETPLAY] late watching: caught up")]
                 result.setdefault("caught_up", {})[i] = caught + [l.split("late watching: ", 1)[1][:170] for l in lines(i, "late watching: given up")]

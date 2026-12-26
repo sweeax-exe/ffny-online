@@ -309,8 +309,8 @@ def main(argv=None):
                          "the room in floor 1's fight: the floor is lost, the climb ends)")
     sc.add_argument("--entrants", type=int, default=4, help="bracket: how many copies play the double elimination")
     sc.add_argument("--watchers", type=int, default=0, help="bracket: further copies that watch its live matches")
-    sc.add_argument("--watch-how", default="0", choices=["0", "late", "gone"], help="bracket: the watchers come as soon as a match "
-                    "is live, only while a game is being played, or once it is over (refused)")
+    sc.add_argument("--watch-how", default="0", help="bracket: 0, late, late:SECS or gone: the watchers come as soon as a match "
+                    "is live, only while a game is being played (SECS into it), or once it is over (refused)")
     sc.add_argument("--no-watch-log", action="store_true", help="bracket: the relays' late-watch-off switch file is there")
     sc.add_argument("--cases", action="store_true", help="bracket: a player leaves and comes back, one never comes, the host "
                     "decides a match and opens another again")

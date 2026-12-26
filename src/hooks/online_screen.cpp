@@ -6780,7 +6780,8 @@ void versus_page(ImDrawList *dl, ImVec2 display, const NetVersus &v)
     k = dl->VtxBuffer.Size;
     glass(dl, f, 36, 418, 568, 30, 8);
     static const char *const dots[] = { "", ".", "..", "..." };
-    std::string status = v.loaded ? std::string("WAITING FOR THE OTHER PLAYERS") : std::string("LOADING THE FIGHT");
+    std::string status = v.loaded && netplay_watch_waits() == 3 ? std::string("CATCHING UP WITH THE FIGHT")      // a late watcher
+                       : v.loaded ? std::string("WAITING FOR THE OTHER PLAYERS") : std::string("LOADING THE FIGHT");
     status += dots[(v.ms / 450) % 4];
     text(dl, f, g_title, 13, 50, 425, WHITE, status.c_str(), LEFT, 1.0f);
     const char *sub = !v.loaded && v.ms > 8000 ? "The first match after the game starts can take up to half a minute."
