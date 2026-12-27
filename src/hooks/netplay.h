@@ -456,6 +456,18 @@ typedef struct {
     int room_ms;                /* build 76: its results leave for the room screen in this many ms (-1: not) */
 } NetHillMenu;
 int netplay_hill_menu(NetHillMenu *out);
+/* Leaving a running fight for the room (netplay_leave_fight.h): what the screen shows of it, 1 while it shows. */
+typedef struct {
+    int up;
+    int asked;                  /* 0 nobody yet, 1 this player asked, 2 the other did */
+    int left_ms;                /* asked: until it is the loss */
+    int hold_ms, hold_total_ms; /* this player's hold (0: none) */
+    int final;                  /* asked by this player: cannot be called off any more */
+    int no_void;                /* only the loss: the other cannot make it "does not count" */
+    int ranked, tset;           /* a ranked set (the loss is the set's), a tournament set's game */
+    char other[25];
+} NetLeaveHud;
+int netplay_leave_hud(NetLeaveHud *out);
 /* Tests and pad scripts: 1 while the game runs a fight this PC only watches in a hill room; the front
  * end's calls then are not anchors for a pad script (a copy's presses count its own fights). */
 int netplay_hill_watch_quiet(void);

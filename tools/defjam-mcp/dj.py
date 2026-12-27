@@ -70,7 +70,7 @@ import subprocess
 import sys
 
 sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
-from djlib import eight_rooms, logparse, machine, roots, scenarios  # noqa: E402
+from djlib import eight_rooms, leave_fight, logparse, machine, roots, scenarios  # noqa: E402
 
 
 def say(msg):
@@ -155,6 +155,9 @@ def cmd_scenario(a):
         r = scenarios.overlay_room(timeout=a.timeout or 150, relay_port=a.relay_port, extra_env=env, **common)
     elif a.kind == "modeoffer":
         r = scenarios.mode_offer(timeout=a.timeout or 420, relay_port=a.relay_port, extra_env=env, **common)
+    elif a.kind == "leavefight":
+        r = leave_fight.run(case=a.case if a.case in leave_fight.PLANS else "set", rollback=a.rollback, timeout=a.timeout,
+                            relay_port=a.relay_port, extra_env=env, **common)
     elif a.kind == "eightrooms":
         r = eight_rooms.run(case=a.case if a.case in ("rooms", "old", "offline", "then", "again") else "quick", timeout=a.timeout or 900, relay_port=a.relay_port, extra_env=env, **common)
     elif a.kind == "socialonline":
@@ -302,7 +305,7 @@ def main(argv=None):
     sc.add_argument("kind", choices=["online", "offline", "boot", "gallery", "social", "roomchat",
                                               "crewbattle", "turf", "tset", "bracket", "socialonline", "mute", "lobby97", "towers",
                                               "towerrewards", "towersteam", "towersteamai", "towerscreated", "factionwar", "towersweekly", "towersonline",
-                                              "towersteam-online", "overlayroom", "modeoffer", "eightrooms"])
+                                              "towersteam-online", "overlayroom", "modeoffer", "eightrooms", "leavefight"])
     sc.add_argument("--variant", default="climb", choices=["climb", "leave", "desync", "soak", "quit"],
                     help="towersonline: climb (public room, list join, resume, loss, new climb), leave (away and back, "
                          "then the 3-minute save), desync (a forced void), soak (10 floors, unequal loads), quit (the partner leaves "
@@ -328,7 +331,8 @@ def main(argv=None):
                     "forced (-faction-crew-from): the restricted CHOOSE FIGHTER, a scored fight, a refused one")
     sc.add_argument("--crew-from", default="2026-11", help="factionwar --crew: the service's first crew-only season")
     sc.add_argument("--twists", help="towersweekly: the twists to climb (comma list; default all six)")
-    sc.add_argument("--case", default="kick", help="lobby97 (build 97): kick, quick, quickmax or afk; eightrooms: quick, rooms, old, offline, then or again")
+    sc.add_argument("--case", default="kick", help="lobby97 (build 97): kick, quick, quickmax or afk; eightrooms: quick, rooms, old, offline, then or again; "
+                    "leavefight: set, quick, private, ranked or old")
     sc.add_argument("--via", default="voice", choices=["voice", "chat"], help="mute: the VOICE CHAT page's call, or the chat window's MUTE IN ROOM")
     sc.add_argument("--off", action="store_true", help="social: the service's switch off, no RECOMP_SOCIAL (nothing may show)")
     sc.add_argument("--stress", action="store_true", help="social: more accounts with emoji, Arabic, combining-mark "

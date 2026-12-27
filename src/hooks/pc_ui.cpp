@@ -5028,6 +5028,8 @@ extern "C" void pc_ui_overlay(void *device, void *context, void *window_rtv, uns
     bool mschip = !g_open.load() && !versus && !decor && online_screen::milestones_wanted();
     // Build 76: the input delay line over an online fight (delay_hud_ui.inc), drawing only
     bool delayhud = !g_open.load() && !versus && !decor && !hillhud && online_screen::delay_hud_wanted();
+    // Leaving an online fight for the room (leave_fight_ui.inc), drawing only; in recording mode too: it needs an answer
+    bool leavehud = !g_open.load() && !versus && !decor && online_screen::leave_hud_wanted();
     // Run the Streets: chat bubbles and speaker icons over the fighters (rts_social_ui.inc), drawing only
     bool rtsworld = !g_open.load() && !versus && !decor && online_screen::rts_world_wanted();
     // Towers: the next floor's card over the load (towers_ui.inc), drawing only; over the main menu's decor too
@@ -5083,7 +5085,7 @@ extern "C" void pc_ui_overlay(void *device, void *context, void *window_rtv, uns
     char talk[160];
     bool talking = voice_overlay(talk, sizeof(talk)) != 0;               // voice chat: who talks
     if (rtsworld || rec) talking = false;      // Run the Streets: the speaker icons over the fighters say it (and the dock is there)
-    if (!g_open.load() && !decor && !versus && !toast && !talking && !g_note.open && !fightchat && !hillhud && !hillres && !fighthud && !delayhud && !mschip && !offer && !rtsworld && !towerscard) { ui_unlock(); return; }
+    if (!g_open.load() && !decor && !versus && !toast && !talking && !g_note.open && !fightchat && !hillhud && !hillres && !fighthud && !delayhud && !leavehud && !mschip && !offer && !rtsworld && !towerscard) { ui_unlock(); return; }
 
     ID3D11Device *dev = (ID3D11Device *)device;
     ID3D11DeviceContext *ctx = (ID3D11DeviceContext *)context;
@@ -5203,6 +5205,14 @@ extern "C" void pc_ui_overlay(void *device, void *context, void *window_rtv, uns
         } catch (...) {
             static int logged;
             if (logged++ < 20) fprintf(stderr, "[UI] caught: an exception (delay line)\n");
+        }
+    }
+    if (leavehud) {
+        try {
+            online_screen::draw_leave_hud(ImGui::GetForegroundDrawList(), io.DisplaySize);
+        } catch (...) {
+            static int logged;
+            if (logged++ < 20) fprintf(stderr, "[UI] caught: an exception (leaving a fight)\n");
         }
     }
     if (hillhud) {

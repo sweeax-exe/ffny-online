@@ -46,6 +46,7 @@
 #include "netplay_delay_rules.h"
 #include "netplay_feel_rules.h"
 #include "netplay_feed.h"
+#include "netplay_leave_rules.h"
 #include "netplay_lineup_rules.h"
 #include "fighter_modes.h"
 #include "recomp_settings.h"
@@ -213,6 +214,7 @@ int netplay_listen_only(void) { return 0; }
 int netplay_hill_watch(NetHillWatch *o) { memset(o, 0, sizeof(*o)); return 0; }
 int netplay_hill_menu(NetHillMenu *o) { memset(o, 0, sizeof(*o)); o->auto_ms = o->pick = -1; return 0; }
 int netplay_hill_watch_quiet(void) { return 0; }
+int netplay_leave_hud(NetLeaveHud *o) { memset(o, 0, sizeof(*o)); return 0; }
 int netplay_last_match_key(char *out, int size) { if (size > 0) out[0] = 0; return 0; }
 void netplay_lobby_settings(const NetRoomSettings *s) { (void)s; }
 void netplay_lobby_ready(int r, int f) { (void)r; (void)f; }
@@ -406,6 +408,8 @@ void netplay_crowd_update(void) { sub_00081170(); }
 #define WINNER_VOID   0xFEu
 #define T_FEEDGET     0x4B      /* late watching (netplay_late_watch.h; relay feed.go): a watcher asks for a running fight's steps */
 #define T_FEED        0x4C
+#define T_LEAVEFIGHT  0x4D      /* leaving a fight for the room (netplay_leave_fight.h; relay leavefight.go) */
+#define T_LEAVESTATE  0x4E
 #define TSET_RETRY_MS 2000      /* TJOIN again while no answer came (the relay asks the account service) */
 #define TSET_TRIES    15
 #define IDENT_OK      0
@@ -559,6 +563,7 @@ uint32_t netplay_client_caps(void)
 #define EXT_MODES     8u        /* build 115: COMMUNITY rooms and searches, both ways (relay fighter_modes.go) */
 #define EXT_8WAY      16u       /* 8-way rooms (5 to 8 fighters), both ways (relay eightway.go) */
 #define EXT_FEED      32u       /* late watching, both ways: the relay's log of a running fight (netplay_late_watch.h) */
+#define EXT_LEAVE     64u      /* leaving a fight for the room, both ways (netplay_leave_fight.h) */
 #define CAPS_EXT_TRIES 2
 #define WINNER_DRAW   0xFFu
 #define SET_MENU_MS   4000u     /* a ranked set's game: the results' Rematch menu goes back to the room by itself */
@@ -1819,6 +1824,13 @@ static const char *player_name(int pos)
 }
 
 static const char *g_quit_why;  /* build 110: why desync_quit leaves the fight (NULL: out of sync) */
+/* leaving a fight for the room (netplay_leave_fight.h) */
+static void on_leave_state(const uint8_t *b, int len);
+static void leave_send_tick(ULONGLONG now);
+static int leave_over(int watch);
+static int leave_decided(void);
+static void leave_watch_over(const char *why);
+static volatile LONG g_spec_room_over;  /* the watched START's match is over for the relay (its ROOM left the phase "playing") */
 
 /* ---- build 110: the fight resume (community/fight-resume-design.md; server relay/resume.go) ----------------
  * The owner's decisions of 2026-11-22: pause with a notice, hold 20 s per drop, 2 holds and 30 s per player per
@@ -4388,6 +4400,7 @@ static void on_room(const uint8_t *b, int len)
     /* the line comes in its own message (HILL, after every ROOM of such a room): keep the last */
     if (NETPLAY_IS_HILL(v.settings.mode) && N.roomv.in_room && !memcmp(N.roomv.code, v.code, 6))
         v.hill = N.roomv.hill;
+    if (N.watching && N.match_live && N.roomv.in_room && N.roomv.phase == 2 && v.phase != 2) InterlockedExchange(&g_spec_room_over, 1);
     N.roomv = v;
     N.slot = v.you;
     {   /* created fighters: a slot nobody holds any more has no record */
@@ -5320,6 +5333,7 @@ static void on_start_as(const uint8_t *b, int len, int watching)
     N.match_live = 1;
     N.match_seen = 0;
     N.over_pending = 0;
+    InterlockedExchange(&g_spec_room_over, 0);
     N.start_this_play = 1;
     N.start_tick = GetTickCount64();
     N.load_done = N.load_hinted = 0;
@@ -5706,6 +5720,8 @@ static void on_packet(const uint8_t *b, int len)
                             ext & EXT_MODES ? " (STANDARD and COMMUNITY)" : "", ext & EXT_8WAY ? " (8-way)" : "");
                 if ((ext ^ N.relay_ext) & EXT_FEED)
                     fprintf(stderr, "[NETPLAY] the relay %s running fights for late watchers\n", ext & EXT_FEED ? "logs" : "no longer logs");
+                if ((ext ^ N.relay_ext) & EXT_LEAVE)
+                    fprintf(stderr, "[NETPLAY] leaving a fight for the room: %s\n", ext & EXT_LEAVE ? "on" : "off");
                 N.relay_ext = ext;
             }
             if (had != N.relay_caps)
@@ -5788,6 +5804,9 @@ static void on_packet(const uint8_t *b, int len)
         break;
     case T_FEED:        /* late watching: the steps this PC missed */
         if (N.lobby) on_feed(b + 6, len - 6);
+        break;
+    case T_LEAVESTATE:  /* leaving a fight for the room (netplay_leave_fight.h) */
+        if (N.lobby) on_leave_state(b + 6, len - 6);
         break;
     case T_RESUME:      /* build 110: the fight resume (on_resume) */
         if (N.lobby) on_resume(b + 6, len - 6);
@@ -6204,7 +6223,8 @@ static DWORD WINAPI net_thread(LPVOID unused)
                                    (getenv("RECOMP_TEST_NO_IT_ENFORCE") ? 0u : EXT_IT_ENFORCE) |
                                    (getenv("RECOMP_TEST_NO_MODES") ? 0u : EXT_MODES) |
                                    (getenv("RECOMP_TEST_NO_8WAY") ? 0u : EXT_8WAY) |
-                                   (getenv("RECOMP_TEST_NO_FEED") ? 0u : EXT_FEED);
+                                   (getenv("RECOMP_TEST_NO_FEED") ? 0u : EXT_FEED) |
+                                   (getenv("RECOMP_TEST_NO_LEAVE") ? 0u : EXT_LEAVE);
                     if (ext) { put32(cb + n, ext); n += 4; }
                 }
                 send_raw(cb, n);
@@ -6351,6 +6371,7 @@ static DWORD WINAPI net_thread(LPVOID unused)
                 end_hub_match("a created fighter's record never came");
             }
         }
+        leave_send_tick(now);       /* leaving a fight for the room: this PC's request */
         /* King of the Hill: this PC's RESULT, repeated until a HILL shows the fight over */
         if (N.lobby && N.have_token && N.koth_winner >= 0 && now - N.koth_sent >= RETRY_MS) {
             if (N.koth_tries++ < RESULT_TRIES) {
@@ -10729,6 +10750,17 @@ static void spec_own_hash(uint32_t s)
     }
 }
 
+#define SPEC_OVER_MS 3000
+
+/* The watched fight is over and this PC has not seen its end: to the room, as START does. */
+static void leave_watch_over(const char *why)
+{
+    InterlockedExchange(&N.lockstep, 0);
+    N.spec_quit = 1;            /* spec_tick, between two updates */
+    fprintf(stderr, "[NETPLAY] watching: left the fight for the room: %s\n", why);
+    toast(8000, "The fight is over (%s): back to the room.", why);
+}
+
 static void spec_step(uint32_t s)
 {
     ULONGLONG since;
@@ -10804,6 +10836,18 @@ static void spec_step(uint32_t s)
             toast(8000, N.hill_watch ? "You stopped watching: back to the hill screen. The next fight shows again."
                                      : "You stopped watching: back to the room.");
             break;
+        }
+        if (!N.hill_watch && !(N.fighting_seen && MEM32(G_MATCH_PHASE) >= 2u)) {
+            /* the players stopped the fight, or it ended without a decision here (one of them left before its first
+             * step, or while this PC still loaded): its missing steps never come. Waiting START_LIMIT_MS for them
+             * froze the picture for 90 s. SPEC_OVER_MS is for entries still under way. */
+            int stopped = leave_over(1);
+            if (stopped || (now - since >= SPEC_OVER_MS && g_spec_room_over)) {
+                fprintf(stderr, "[NETPLAY] watching: the fight is over at step %u (%s)\n", s, stopped ? "the players stopped it" :
+                        "the room is back in its lobby");
+                leave_watch_over(stopped ? "the players stopped the game" : "the fight ended");
+                break;
+            }
         }
         {
             int decided = N.fighting_seen && MEM32(G_MATCH_PHASE) >= 2u;
@@ -11509,6 +11553,10 @@ static void step_run(void)
         }
         N.last_late = late;
         WaitForSingleObject(N.arrived, 4);
+        if (leave_over(0) && !leave_decided()) {    /* stopped by the players (netplay_leave_fight.h): no more steps come */
+            InterlockedExchange(&N.lockstep, 0);    /* leave_tick, at the next update */
+            continue;
+        }
         {
             ULONGLONG now = GetTickCount64();
             /* At the fight's start the other PC may still be loading the venue (a slower drive): the
@@ -12746,6 +12794,7 @@ static int spec_quit_fight(const char *who)
 }
 
 #include "netplay_late_watch.h"
+#include "netplay_leave_fight.h"
 
 /* The front end's memory-card save manager (sub_000D2ED0 pumps it every frame): MemCard.Save
  * (sub_00052B60) queues its entries (count 0x39FCFA, state 0x39FD00 nonzero while they are written),
@@ -13302,6 +13351,7 @@ void netplay_on_update(void)
         set_status("The games went out of sync; back to the room.");
         toast(10000, "The games went out of sync, so this match doesn't count. Back to the room.");
     }
+    if (!N.resim) leave_tick();         /* leaving a fight for the room */
     if (!N.resim) desync_quit_tick();
     if (!N.resim) netplay_rematch_tick();
     intro_update();

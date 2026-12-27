@@ -119,6 +119,9 @@ void draw_hill_hud(ImDrawList *dl, ImVec2 display);
  * room): hill_results_wanted() once a frame; draw_hill_results draws it (no input). */
 bool hill_results_wanted();
 void draw_hill_results(ImDrawList *dl, ImVec2 display);
+/* Leaving an online fight for the room (netplay_leave_hud, leave_fight_ui.inc): the hold's bar and the other's notice. */
+bool leave_hud_wanted();
+void draw_leave_hud(ImDrawList *dl, ImVec2 display);
 /* Build 76: the PERFECT banner (a round won without losing health, offline too) and, in an online fight,
  * the players' names on the HUD (fight_hud_ui.inc): fight_hud_wanted() once a frame; draw_fight_hud draws
  * them (no input). */

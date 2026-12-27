@@ -8832,6 +8832,7 @@ void draw_hill_results(ImDrawList *dl, ImVec2 display)
     hill_results_strip(dl, menu_frame(display), g_hill_menu_now, room);
 }
 
+#include "leave_fight_ui.inc"
 #include "fight_hud_ui.inc"
 
 // Room chat over a match (social_ui.inc): read once a frame, drawn by draw_fight_chat.
@@ -9658,6 +9659,8 @@ void draw_delay_hud(ImDrawList *, ImVec2) {}
 void draw_hill_hud(ImDrawList *, ImVec2) {}
 bool hill_results_wanted() { return false; }
 void draw_hill_results(ImDrawList *, ImVec2) {}
+bool leave_hud_wanted() { return false; }
+void draw_leave_hud(ImDrawList *, ImVec2) {}
 bool fight_hud_wanted() { return false; }
 void draw_fight_hud(ImDrawList *, ImVec2) {}
 bool take_towers_request() { return false; }
