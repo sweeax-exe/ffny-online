@@ -3204,7 +3204,7 @@ extern void sub_000897C0_8w(void);
 void sub_000897C0(void) { sub_000897C0_8w(); }
 extern void sub_000898E0_gen(void);
 extern void sub_000898E0_8w(void);
-void sub_000898E0(void) { sub_000898E0_8w(); }
+void sub_000898E0(void) { netplay_fighters_intro(sub_000898E0_8w); }   /* online: no skip in a scene's first update */
 extern void sub_00089BC0_gen(void);
 extern void sub_00089BC0_8w(void);
 void sub_00089BC0(void) { sub_00089BC0_8w(); }
