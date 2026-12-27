@@ -45,6 +45,7 @@
 #include "netplay.h"
 #include "netplay_delay_rules.h"
 #include "netplay_feel_rules.h"
+#include "netplay_intro_rules.h"
 #include "netplay_feed.h"
 #include "netplay_leave_rules.h"
 #include "netplay_lineup_rules.h"
@@ -281,6 +282,7 @@ int netplay_match_abandoned(void) { return 0; }
 void netplay_on_match_start(void) { start_countdown_match_start(); fight_hud_match_start(); }
 void netplay_on_pad_pass(void) {}
 void netplay_on_step(void) { start_countdown_step(0); fight_hud_step(); }
+void netplay_fighters_intro(void (*tick)(void)) { tick(); }
 void netplay_on_update(void) { towers_on_update(); }     /* Towers: the results' Rematch prompt (towers.c) */
 extern void sub_00137010(void);
 void netplay_sound_command(void) { sub_00137010(); }
@@ -2452,9 +2454,45 @@ void netplay_lobby_kick(int slot)
  *   RECOMP_NETPLAY_INTROS=play (tests only): intros as before, left to the players.
  *   RECOMP_TEST_INTRO_PRESS=<player index> (tests only): on that PC the first other player's port
  *   holds A during the fighters' intro, as a press of that player arriving there and not on the
- *   other PCs (with =play: the desync on demand). */
+ *   other PCs (with =play: the desync on demand).
+ *
+ * One thing did make a difference until build 130: a press in the first update of the first fighter's
+ * intro (about 1 fight in 100). netplay_fighters_intro below keeps presses out of that update. */
 #define G_LOGIC_STATE   0x00376F80u     /* CLogic (0x349760) + 0x2D820: 1 venue intro, 3 fighters' intros */
 static uint32_t g_intro_state = 0xFFFFFFFFu, g_intro_updates;     /* the pre-fight state, its updates */
+
+#define G_LOGIC         0x00349760u
+#define G_SCENE_CUR     (G_LOGIC + 0x2D83Cu)    /* the scene that plays, 0 or 1 */
+
+/* The title's two pre-fight scenes: the entry (0x24 bytes) and the scene itself (0x1AC). 0: none there. */
+static uint32_t scene_entry(uint32_t k)
+{
+    uint32_t at = MEM32(G_LOGIC + 0x2D834u);
+    return at && at < 0x07F00000u && k < 2u ? at + 0x24u * k : 0;
+}
+static uint32_t scene_data(uint32_t k)
+{
+    uint32_t at = MEM32(G_LOGIC + 0x2D830u);
+    return at && at < 0x07F00000u && k < 2u ? at + 0x1ACu * k : 0;
+}
+
+/* Both scenes at a change of the pre-fight state: a fight whose copies differ here parts a few seconds later. */
+static void intro_scenes_line(uint32_t st)
+{
+    char line[400];
+    int n = 0;
+    uint32_t k;
+    for (k = 0; k < 2u; k++) {
+        uint32_t e = scene_entry(k), c = scene_data(k);
+        if (!e || !c) return;
+        n += snprintf(line + n, sizeof(line) - (size_t)n, " | %u: fighter %d+%d kind %d phase %d, flags %X, file %d/%d, "
+                      "loaded %d, '%.31s'", k, (int)MEM32(e + 4u), (int)MEM32(e + 8u), (int)MEM32(e + 0xCu),
+                      (int)MEM32(e + 0x14u), MEM32(c), (int)MEM32(c + 0x5Cu), (int)MEM8(c + 0x60u), (int)MEM8(c + 0x81u),
+                      (const char *)XBOX_PTR(c + 0x61u));
+        if (n >= (int)sizeof(line)) break;
+    }
+    fprintf(stderr, "[NETPLAY] pre-fight scenes at state %d: scene %d plays%s\n", (int)st, (int)MEM32(G_SCENE_CUR), line);
+}
 
 static int intro_window(void)       /* from the match start to the first step of a lockstep match */
 {
@@ -2486,10 +2524,71 @@ static void intro_update(void)
     if (st != g_intro_state) {
         fprintf(stderr, "[NETPLAY] pre-fight state %d after %u updates of state %d\n", (int)st, g_intro_updates,
                 (int)g_intro_state);
+        intro_scenes_line(st);
         g_intro_state = st;
         g_intro_updates = 0;
     }
     else g_intro_updates++;
+}
+
+/* The history of controller port `port` in the title's pad manager: +0x84 the buttons down in this update, +0x88 in the
+ * last one (sub_000DCDD0). A port without a pad has a shared empty one (sub_000DCBA0). */
+static uint32_t pad_history(uint32_t port)
+{
+    uint32_t pads = MEM32(0x002FB148u + 4u * 0x19u);
+    if (!pads || pads >= 0x07F00000u) return 0;
+    return MEM32(pads + 0x64u + 4u * port) ? pads + 0x84u + 0xD4u * port : pads + 0x7F8u;
+}
+
+/* One update of the fighters' intros (sub_000898E0, `tick`). Until the scene has run once, this PC's own skip and
+ * anybody's press do not count (netplay_intro_rules.h): the skip check sub_00088B90 sees every button as held since the
+ * update before. The ports read as they were afterwards. The pads are polled on a timer, up to several updates ahead, so
+ * leaving the press out there (intro_pad) could not promise this. Every kind of lockstep match and its watchers come
+ * through here; offline play does not.
+ *   RECOMP_TEST_INTRO_FIRST_TICK=<player index> (tests only): on that PC a press lands exactly in the first update of
+ *   every fighter's intro.
+ *   RECOMP_TEST_INTRO_HOLD=0 (tests only): presses count there, as until build 129 (with the first: the desync on demand). */
+void netplay_fighters_intro(void (*tick)(void))
+{
+    static uint32_t held, scene, told, gave_up;
+    static int hold_on = -1, test = -2;
+    uint32_t cur, at, flags, k, was[4][2];
+    int hold, pressed = 0;
+    if (!intro_window() || MEM32(G_LOGIC_STATE) != 3u || !(at = scene_data(cur = MEM32(G_SCENE_CUR)))) { tick(); return; }
+    if (hold_on < 0) hold_on = !(getenv("RECOMP_TEST_INTRO_HOLD") && !atoi(getenv("RECOMP_TEST_INTRO_HOLD")));
+    if (test == -2) test = getenv("RECOMP_TEST_INTRO_FIRST_TICK") ? atoi(getenv("RECOMP_TEST_INTRO_FIRST_TICK")) : -1;
+    if (cur != scene || !g_intro_updates) { held = 0; scene = cur; }
+    flags = MEM32(at);
+    hold = intro_hold_press(&held, flags, MEM8(at + 0x81u) != 0) && hold_on;
+    if (!(flags & INTRO_SCENE_RAN) && held >= INTRO_HOLD_MAX && gave_up != N.match) {
+        gave_up = N.match;
+        fprintf(stderr, "[NETPLAY] fighters' intro: scene %u is loaded and does not run; the skip counts again\n", cur);
+    }
+    for (k = 0; k < 4u; k++) {
+        uint32_t h = pad_history(k);
+        was[k][0] = h ? MEM32(h + 0x84u) : 0;
+        was[k][1] = h ? MEM32(h + 0x88u) : 0;
+    }
+    for (k = 0; k < 4u; k++) {
+        uint32_t h = pad_history(k);
+        if (!h) continue;
+        if (test >= 0 && test == N.pos && !(flags & INTRO_SCENE_RAN) && k == (uint32_t)intro_port()) {
+            MEM32(h + 0x84u) |= 0xF0u;      /* the face buttons, not down in the update before */
+            MEM32(h + 0x88u) &= ~0xF0u;
+        }
+        if (MEM32(h + 0x84u) & ~MEM32(h + 0x88u) & 0xF0u) pressed = 1;
+        if (hold) MEM32(h + 0x88u) |= MEM32(h + 0x84u);
+    }
+    tick();
+    for (k = 0; k < 4u; k++) {
+        uint32_t h = pad_history(k);
+        if (h) { MEM32(h + 0x84u) = was[k][0]; MEM32(h + 0x88u) = was[k][1]; }
+    }
+    if (pressed && !(flags & INTRO_SCENE_RAN) && MEM8(at + 0x81u) && told != N.match) {
+        told = N.match;
+        fprintf(stderr, "[NETPLAY] fighters' intro: a press in the first update of scene %u %s (match %08X)\n", cur,
+                hold ? "did not count" : "counted", N.match);
+    }
 }
 
 /* Created fighters' intro and victory clips, the same on every PC. A stock fighter has one intro

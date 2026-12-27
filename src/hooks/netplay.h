@@ -680,6 +680,7 @@ void netplay_on_match_start(void);                  /* sub_001A4D90: a match is 
 void netplay_on_pad_pass(void);                     /* sub_001AD380: pad entries just read */
 void netplay_on_step(void);                         /* sub_00087700: one simulation step    */
 void netplay_on_update(void);                       /* sub_0002C530: a game update begins   */
+void netplay_fighters_intro(void (*tick)(void));    /* sub_000898E0: one update of the fighters' intros */
 void netplay_sound_command(void);   /* the sound engine's command call, silent while steps re-run */
 void *netplay_sound_handler(uint32_t va);   /* the audio subsystem's bus handlers, or NULL */
 int netplay_rematch_request(void);   /* Game.Rematch() online: 1 to hold it for the others */
