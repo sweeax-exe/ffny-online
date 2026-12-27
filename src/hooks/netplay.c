@@ -1821,6 +1821,7 @@ static const char *player_name(int pos)
 }
 
 static const char *g_quit_why;  /* build 110: why desync_quit leaves the fight (NULL: out of sync) */
+static volatile LONG g_spec_room_over;  /* the watched START's match is over for the relay (its ROOM left the phase "playing") */
 
 /* ---- build 110: the fight resume (community/fight-resume-design.md; server relay/resume.go) ----------------
  * The owner's decisions of 2026-11-22: pause with a notice, hold 20 s per drop, 2 holds and 30 s per player per
@@ -4487,6 +4488,7 @@ static void on_room(const uint8_t *b, int len)
     /* the line comes in its own message (HILL, after every ROOM of such a room): keep the last */
     if (NETPLAY_IS_HILL(v.settings.mode) && N.roomv.in_room && !memcmp(N.roomv.code, v.code, 6))
         v.hill = N.roomv.hill;
+    if (N.watching && N.match_live && N.roomv.in_room && N.roomv.phase == 2 && v.phase != 2) InterlockedExchange(&g_spec_room_over, 1);
     N.roomv = v;
     N.slot = v.you;
     {   /* created fighters: a slot nobody holds any more has no record */
@@ -5419,6 +5421,7 @@ static void on_start_as(const uint8_t *b, int len, int watching)
     N.match_live = 1;
     N.match_seen = 0;
     N.over_pending = 0;
+    InterlockedExchange(&g_spec_room_over, 0);
     N.start_this_play = 1;
     N.start_tick = GetTickCount64();
     N.load_done = N.load_hinted = 0;
@@ -10828,6 +10831,17 @@ static void spec_own_hash(uint32_t s)
     }
 }
 
+#define SPEC_OVER_MS 3000
+
+/* The watched fight is over and this PC has not seen its end: to the room, as START does. */
+static void leave_watch_over(const char *why)
+{
+    InterlockedExchange(&N.lockstep, 0);
+    N.spec_quit = 1;            /* spec_tick, between two updates */
+    fprintf(stderr, "[NETPLAY] watching: left the fight for the room: %s\n", why);
+    toast(8000, "The fight is over (%s): back to the room.", why);
+}
+
 static void spec_step(uint32_t s)
 {
     ULONGLONG since;
@@ -10902,6 +10916,15 @@ static void spec_step(uint32_t s)
             if (N.hill_watch) hill_stop_watching("START");
             toast(8000, N.hill_watch ? "You stopped watching: back to the hill screen. The next fight shows again."
                                      : "You stopped watching: back to the room.");
+            break;
+        }
+        if (!N.hill_watch && !(N.fighting_seen && MEM32(G_MATCH_PHASE) >= 2u) && now - since >= SPEC_OVER_MS &&
+            g_spec_room_over) {
+            /* the fight ended without a decision here (a player left before its first step, or while this PC still
+             * loaded): its missing steps never come. Waiting START_LIMIT_MS for them froze the picture for 90 s.
+             * SPEC_OVER_MS is for entries still under way. */
+            fprintf(stderr, "[NETPLAY] watching: the fight is over at step %u (the room is back in its lobby)\n", s);
+            leave_watch_over("the fight ended");
             break;
         }
         {
