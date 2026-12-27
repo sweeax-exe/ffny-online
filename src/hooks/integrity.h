@@ -40,6 +40,15 @@ static inline void integrity_trap_set(IntegrityTrap *t, const uint32_t rec[][INT
     t->armed = 1;
 }
 
+/* A fight is set up: the game's own code fills the records, also while the fight before still counts as running (8-Way
+ * clears its further slots before the phase goes back). What was kept or found until then says nothing about this fight. */
+static inline void integrity_trap_setup(IntegrityTrap *t)
+{
+    t->armed = 0;
+    t->writes = t->baits = 0;
+    t->fields = 0;
+}
+
 /* Before the next game code runs: 1 when a value is another one now. */
 static inline int integrity_trap_check(IntegrityTrap *t, const uint32_t rec[][INTEGRITY_FIELDS], int slots)
 {
@@ -97,6 +106,8 @@ static inline const char *integrity_known_program(const char *text)
 void integrity_match_begin(void);
 /* On the game thread (sub_000D75E0): the frame's steps are done / the next frame's first check. */
 void integrity_frame_done(void);
+/* The game sets a fight up (sub_001A4D90's entry), on the same thread. */
+void integrity_fight_setup(void);
 void integrity_frame_begin(void);
 /* The findings of the running fight, as further fields of the report's "ac" object (each starts with a comma). */
 int integrity_json(char *json, int size, int n);
