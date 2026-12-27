@@ -3645,6 +3645,7 @@ const int FIGHT_LINES = 3;
 bool spec_up();
 bool spec_hidden();
 bool spec_chat_place(ImVec2 display, float *dx, float *dy);
+const char *spec_chat_note();       // who reads a watcher's line; nullptr without the overlay
 
 struct FightChat {
     bool typing = false;
@@ -3810,9 +3811,10 @@ void fight_lines_draw(ImDrawList *dl, const Frame &f, const std::vector<const Ne
     }
 }
 
-// The text bar, as the design has it. A watcher's line goes to everyone in the room, the fighters included (the relay
-// sends it to them and their games show it over the fight): under the spectator overlay the bar says so.
-void fight_bar_draw(ImDrawList *dl, const Frame &f, const std::string &draft, int cursor, bool over)
+// The text bar, as the design has it. `note`: under the spectator overlay it says who reads the line (the relay
+// decides that: in a tournament set the two players do not get the watchers' lines until the set is decided, in every
+// other room the fighters get them and their games show them over the fight); nullptr without the overlay.
+void fight_bar_draw(ImDrawList *dl, const Frame &f, const std::string &draft, int cursor, const char *note)
 {
     float bx = 20, by = 430, bw = 280, bh = 27;
     rect(dl, f, bx, by, bw, bh, IM_COL32(0, 0, 0, 166), 6);
@@ -3829,7 +3831,7 @@ void fight_bar_draw(ImDrawList *dl, const Frame &f, const std::string &draft, in
     dl->PopClipRect();
     text(dl, f, g_body, 7.5f, bx + bw - 8, by + 10, IM_COL32(242, 230, 200, 153), keys, RIGHT, 0);
     text(dl, f, g_body, 8.5f, bx + bw + 10, by + 9, IM_COL32(242, 230, 200, 140),
-         over ? "The fighters see it too" : "While you type, the keyboard does not control the game", LEFT, 0);
+         note ? note : "While you type, the keyboard does not control the game", LEFT, 0);
 }
 
 // Draws the lines (and a spectator's bar); returns true while the bar takes the keyboard.
@@ -3903,7 +3905,7 @@ bool fight_chat_draw_impl(ImDrawList *dl, ImVec2 display)
         draw_keyboard(dl, f, display);
         if (!C.kb && FC.typing) { FC.typing = FC.pad = false; }     // B closed it without sending
     } else if (FC.typing) {    // the bar, as the design has it
-        fight_bar_draw(dl, g, FC.draft, FC.cursor, over);
+        fight_bar_draw(dl, g, FC.draft, FC.cursor, spec_chat_note());
     } else if (!over && !QW.open && (spectator || quick_ok) && room_chat_state() == 1) {
         // ENTER, or the pad's BACK (R3 when BACK is push-to-talk: the hint says so); the wheel's button
         auto chip = [&](float x, const std::string &keys, const char *what) {

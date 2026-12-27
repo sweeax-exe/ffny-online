@@ -145,7 +145,9 @@ without one), the games won, how many watch. Outside tournaments it shows the ro
 last lines and the buttons. X (H on the keyboard) hides everything the port draws over the fight until it is pressed again or
 the game closes. Three or four fighters get their names in one line; an 8-way fight has no bar (its panels stand at the
 picture's top) and King of the Hill keeps its own strip. The score shown is the one the fight started with, so a watcher who
-is a few seconds behind does not see the result early. A watcher's chat goes to the whole room, the fighters included.
+is a few seconds behind does not see the result early. In a tournament set the relay
+keeps the watchers' chat from the two players, from the first START until the set is decided; in every other room it goes to
+everyone, the fighters included. The chat's bar says which.
 TSET carries neither the tournament's name nor account ids: both come from the tournament's page
 (`/api/game/tournaments`). Tests: `RECOMP_TEST_SPECTATE_KEYS="8:hide,12:hide,20:leave"`, gallery pages `spectate*`.
 

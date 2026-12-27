@@ -115,6 +115,11 @@ int spectate_joined(int late, unsigned match, int game, unsigned prev_match, int
     return 1;
 }
 
+const char *spectate_chat_note(unsigned match, int over)
+{
+    return match && !over ? "The two players do not see this" : "The fighters see it too";
+}
+
 int spectate_keys(SpecKeys *k, int hide, int leave, int busy, uint64_t now)
 {
     if (!k) return 0;

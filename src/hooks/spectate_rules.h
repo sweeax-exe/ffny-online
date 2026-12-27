@@ -72,6 +72,11 @@ int spectate_headline(const char *round, int best_of, int game, char *out, int s
  * and `prev_game`: the set and game watched before this one (0: none). */
 int spectate_joined(int late, unsigned match, int game, unsigned prev_match, int prev_game, char *out, int size);
 
+/* What the chat's bar says about who reads a watcher's line written during a fight. In a tournament set the relay keeps
+ * it from the two players until the set is decided (`match`, `over`: as TSET has them now, not as this PC shows the
+ * fight, which may be behind); in every other room everyone gets it. */
+const char *spectate_chat_note(unsigned match, int over);
+
 #define SPEC_NOTE_MS   2500u        /* the note after hiding */
 #define SPEC_LEAVE_MS  3000u        /* the second press of LEAVE counts this long */
 

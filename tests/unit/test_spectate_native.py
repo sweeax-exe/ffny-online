@@ -94,6 +94,7 @@ int main(void)
     spectate_headline("Winners round 1", 3, 2, head, sizeof(head));   printf("H|%s\n", head);
     spectate_headline("", 0, 0, head, sizeof(head));                  printf("H|%s\n", head);
     printf("T|%d|%s\n", spectate_headline("Winners round 1", 3, 2, tiny, sizeof(tiny)), tiny);
+    printf("C|%s|%s|%s\n", spectate_chat_note(41, 0), spectate_chat_note(41, 1), spectate_chat_note(0, 0));
     printf("N|%d|%d|%d|%d\n", spectate_needed(0), spectate_needed(1), spectate_needed(3), spectate_needed(5));
     {
         SpecKeys k;
@@ -211,6 +212,12 @@ def test_the_headline(rows):
     assert [r[0] for r in of(rows, 'H')] == ['WINNERS ROUND 1  -  BEST OF 3  -  GAME 2', 'TOURNAMENT']
     assert of(rows, 'T') == [['11', 'WINNERS ROU']]
     assert of(rows, 'N') == [['0', '1', '2', '3']]
+
+
+def test_who_reads_a_watchers_line(rows):
+    hidden, seen = 'The two players do not see this', 'The fighters see it too'
+    assert of(rows, 'C') == [[hidden, seen, seen]]      # a set, a decided set, any other room
+    assert 'FC.cursor, spec_chat_note());' in read('src/hooks/social_ui.inc')
 
 
 def test_the_keys(rows):

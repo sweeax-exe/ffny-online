@@ -7112,7 +7112,7 @@ void gallery_step()
                                          "tset-intro", "tset-waiting", "tset-over", "tset-grid", "tset-watch", "tset-watch-late", "tset-watch-get",
                                          // the spectator overlay (spectate_ui.inc)
                                          "spectate", "spectate-late", "spectate-room", "spectate-long", "spectate-team",
-                                         "spectate-typing", "spectate-leave", "spectate-hidden",
+                                         "spectate-typing", "spectate-typing-room", "spectate-leave", "spectate-hidden",
                                          // build 129: TOURNAMENTS (tournament_ui.inc)
                                          "hub-tourn", "hub-tourn-ready", "tourn-list", "tourn-list-banner", "tourn-list-empty",
                                          "tourn-list-off", "tourn-open", "tourn-startgg", "tourn-checkin", "tourn-checkedin",

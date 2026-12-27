@@ -20,8 +20,8 @@
 // versus screen has loaded already. The rules (places, which game of the set this fight is, the keys): spectate_rules.h.
 //
 // Tests: RECOMP_TEST_SPECTATE_KEYS="8:hide,12:hide,20:leave" presses the keys so many seconds into the watched fight.
-// Gallery pages: spectate, spectate-late, spectate-room, spectate-long, spectate-team, spectate-typing, spectate-leave,
-// spectate-hidden, over a stand-in with the fight HUD's boxes at their places.
+// Gallery pages: spectate, spectate-late, spectate-room, spectate-long, spectate-team, spectate-typing (a set's),
+// spectate-typing-room, spectate-leave, spectate-hidden, over a stand-in with the fight HUD's boxes at their places.
 
 struct SpecTournament {
     unsigned match = 0;             // TSET's match id
@@ -110,6 +110,14 @@ bool spec_chat_place(ImVec2 display, float *dx, float *dy)
     *dx = p.chat_dx;
     *dy = p.chat_dy;
     return true;
+}
+
+const char *spec_chat_note()
+{
+    if (!SP.up) return nullptr;
+    NetTSet t;
+    bool set = netplay_lobby_tset(&t) != 0;
+    return spectate_chat_note(set ? t.match : 0, t.state == NETTSET_OVER);
 }
 
 // ---- the tournament's name and the players' accounts: TSET has neither ----
@@ -561,7 +569,7 @@ bool spec_gallery(const std::string &p)
     auto fid = [&](int i) { return list.empty() ? 0 : list[(size_t)(i * 7 + 3) % list.size()].id; };
     S.page = HUB;
     SP.sample = true;
-    SP.sample_typing = p == "spectate-typing";
+    SP.sample_typing = p == "spectate-typing" || p == "spectate-typing-room";
     SP.sample_hidden = p == "spectate-hidden";
     if (!SP.face[0].srv)        // two made-up pictures, the size of the service's
         for (int k = 0; k < 2; k++) {
@@ -602,7 +610,7 @@ bool spec_gallery(const std::string &p)
         s.head = head;
         s.note = "You joined at game 3";
         s.note_a = 1;
-    } else if (p == "spectate-room") {
+    } else if (p == "spectate-room" || p == "spectate-typing-room") {
         s.set = false;
         s.best_of = 0;
         s.tournament.clear();
@@ -675,6 +683,6 @@ bool spec_gallery_draw(ImDrawList *dl, ImVec2 display)
     Frame g = f;
     g.o = f.p(s.plan.chat_dx, s.plan.chat_dy);
     fight_lines_draw(dl, g, show, SP.sample_typing, true);
-    if (SP.sample_typing) fight_bar_draw(dl, g, "nice counter", 12, true);
+    if (SP.sample_typing) fight_bar_draw(dl, g, "nice counter", 12, spectate_chat_note(s.set ? 7 : 0, 0));
     return true;
 }
