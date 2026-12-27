@@ -5014,6 +5014,8 @@ extern "C" void pc_ui_overlay(void *device, void *context, void *window_rtv, uns
     // input), and the ONLINE entry's art on the main menu.
     bool versus = !g_open.load() && online_screen::versus_wanted();
     bool decor = !g_open.load() && !versus && online_screen::decor_wanted();
+    // The spectator overlay (spectate_ui.inc) first: the chat and the name tags ask it for their places
+    bool spechud = !g_open.load() && !versus && !decor && online_screen::spectate_wanted();
     // Room chat over a room's match (the online screens closed): its lines, and a spectator's text bar.
     // While the bar is open the game gets no input on this PC, as with the overlay; only a spectator's
     // PC ever opens it, so a fighter's keys always stay the fight's (online_screen.h).
@@ -5038,6 +5040,11 @@ extern "C" void pc_ui_overlay(void *device, void *context, void *window_rtv, uns
     // Build 99: recording mode (recording_mode.h) leaves out everything drawn over the fight, this PC only
     bool rec = recording_mode_on() != 0;
     if (rec) fightchat = hillhud = hillres = fighthud = delayhud = rtsworld = false;
+    if (rec) spechud = false;
+    // A watcher who hid the overlay sees only the game's picture; the delay line's place is the overlay's hints'
+    bool spechide = spechud && online_screen::spectate_hidden();
+    if (spechide) fighthud = leavehud = false;
+    if (spechud) delayhud = false;
     static bool fc_held;
     auto fight_chat_hold = [&](bool typing) {
         if (typing && !fc_held) {
@@ -5061,7 +5068,7 @@ extern "C" void pc_ui_overlay(void *device, void *context, void *window_rtv, uns
     // Recording mode: only F9's notice and its own note ("Recording mode on: F10", 2 s) while the overlay is shut.
     bool toast = bug_report_toast(notice, sizeof(notice)) ||
                  recording_mode_toast(notice, (int)sizeof(notice), (unsigned long long)ui_ticks()) != 0;
-    if (!toast && !(rec && !g_open.load())) toast =
+    if (!toast && !(rec && !g_open.load()) && !spechide) toast =
                  (!g_open.load() && netplay_toast(notice, sizeof(notice))) ||  // online: a wait, a desync
                  next_song_toast(notice, (int)sizeof(notice), (unsigned long long)ui_ticks()) ||  // "Now playing: ..."
                  (!g_open.load() && online_screen::milestone_toast(notice, sizeof(notice))) ||  // a milestone reached
@@ -5084,8 +5091,8 @@ extern "C" void pc_ui_overlay(void *device, void *context, void *window_rtv, uns
     if (g_note.open) toast = false;     // F9's "taking a picture" would sit over the box
     char talk[160];
     bool talking = voice_overlay(talk, sizeof(talk)) != 0;               // voice chat: who talks
-    if (rtsworld || rec) talking = false;      // Run the Streets: the speaker icons over the fighters say it (and the dock is there)
-    if (!g_open.load() && !decor && !versus && !toast && !talking && !g_note.open && !fightchat && !hillhud && !hillres && !fighthud && !delayhud && !leavehud && !mschip && !offer && !rtsworld && !towerscard) { ui_unlock(); return; }
+    if (rtsworld || rec || spechide) talking = false;      // Run the Streets: the speaker icons over the fighters say it (and the dock is there)
+    if (!g_open.load() && !decor && !versus && !toast && !talking && !g_note.open && !fightchat && !hillhud && !hillres && !fighthud && !spechud && !delayhud && !leavehud && !mschip && !offer && !rtsworld && !towerscard) { ui_unlock(); return; }
 
     ID3D11Device *dev = (ID3D11Device *)device;
     ID3D11DeviceContext *ctx = (ID3D11DeviceContext *)context;
@@ -5213,6 +5220,14 @@ extern "C" void pc_ui_overlay(void *device, void *context, void *window_rtv, uns
         } catch (...) {
             static int logged;
             if (logged++ < 20) fprintf(stderr, "[UI] caught: an exception (leaving a fight)\n");
+        }
+    }
+    if (spechud) {
+        try {
+            online_screen::draw_spectate(ImGui::GetForegroundDrawList(), io.DisplaySize, toast);
+        } catch (...) {
+            static int logged;
+            if (logged++ < 20) fprintf(stderr, "[SPECTATE] caught: an exception (spectator overlay)\n");
         }
     }
     if (hillhud) {

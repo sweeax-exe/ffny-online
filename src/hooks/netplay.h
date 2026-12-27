@@ -439,6 +439,22 @@ typedef struct {
     int leaving;                                /* the watched fight is being left for the hill screen */
 } NetHillWatch;
 int netplay_hill_watch(NetHillWatch *out);
+/* The spectator overlay (spectate_ui.inc): the room's match this PC watches as a spectator (not a hill fight:
+ * netplay_hill_watch). 1 from its START on, the load included; `up` while the fight itself is on screen. Every array is
+ * by fighter slot (slot 0 is the HUD's left side). */
+typedef struct {
+    int up;
+    int catching, late;                         /* it came to this fight while it was under way: catching up now; at all */
+    int eight;                                  /* an 8-way fight */
+    unsigned fight;                             /* the fight's number, the same on every PC; 0 until it is set up */
+    int count;
+    int slot[NETPLAY_MAX_PLAYERS];              /* room slots, -1 a CPU */
+    int fighter[NETPLAY_MAX_PLAYERS];           /* fighter.xml IDs */
+    int side[NETPLAY_MAX_PLAYERS];              /* a team fight's side, else -1 */
+    char name[NETPLAY_MAX_PLAYERS][25];
+    char room_key[40];                          /* hud_stats.h */
+} NetWatchInfo;
+int netplay_watch_info(NetWatchInfo *out);
 /* Build 73: the room menu between hill fights (King of the Hill and FFA rotation, not crew battles). On this
  * PC's own fight's results START goes to the room screen and START held leaves the room; START from a watched
  * fight goes to the room screen too (held: leaves). netplay_hill_menu fills what the screens show of it and

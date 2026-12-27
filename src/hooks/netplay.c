@@ -213,6 +213,7 @@ int netplay_spectating(void) { return 0; }
 int netplay_watch_waits(void) { return 0; }
 int netplay_listen_only(void) { return 0; }
 int netplay_hill_watch(NetHillWatch *o) { memset(o, 0, sizeof(*o)); return 0; }
+int netplay_watch_info(NetWatchInfo *o) { memset(o, 0, sizeof(*o)); return 0; }
 int netplay_hill_menu(NetHillMenu *o) { memset(o, 0, sizeof(*o)); o->auto_ms = o->pick = -1; return 0; }
 int netplay_hill_watch_quiet(void) { return 0; }
 int netplay_leave_hud(NetLeaveHud *o) { memset(o, 0, sizeof(*o)); return 0; }
@@ -1711,8 +1712,10 @@ int netplay_toast(char *out, int size)
     EnterCriticalSection(&g_cs);
     on = N.toast[0] && GetTickCount64() < N.toast_until;
     if (on) snprintf(out, size, "%s", N.toast);
-    else if (N.watching && !N.hill_watch && N.match_seen && N.lockstep && !N.spec_results && size > 0) {
-        /* spectator mode: who fights, over the whole watched fight */
+    else if (N.watching && !N.hill_watch && N.match_seen && N.lockstep && !N.spec_results && size > 0 &&
+             (N.eight || N.players > 4)) {
+        /* an 8-way fight watched: who fights, over the whole fight (its panels leave the overlay's bar no room; every
+         * other watched fight has the bar, netplay_watch_info) */
         int i, n = snprintf(out, (size_t)size, "SPECTATING:");
         for (i = 0; i < N.players && i < MAXP && n > 0 && n < size; i++)
             n += snprintf(out + n, (size_t)(size - n), "%s%s", i ? " vs " : " ", N.report_names[i][0] ? N.report_names[i] : "?");
@@ -7350,6 +7353,34 @@ int netplay_hill_watch(NetHillWatch *out)
     }
     LeaveCriticalSection(&g_cs);
     return on;
+}
+
+/* The spectator overlay (netplay.h). Reads only. */
+int netplay_watch_info(NetWatchInfo *out)
+{
+    int here, i;
+    InitOnceExecuteOnce(&g_once, init_once, NULL, NULL);
+    memset(out, 0, sizeof(*out));
+    EnterCriticalSection(&g_cs);
+    here = N.lobby && N.watching && !N.hill_watch && N.match_live && !N.spec_late && N.state == NETPLAY_CONNECTED;
+    if (here) {
+        out->up = N.match_seen && N.lockstep && !N.spec_results;
+        out->fight = N.match_seen ? N.match : 0;
+        out->catching = N.spec_catch != 0;
+        out->late = N.spec_from_late != 0;
+        out->eight = N.eight != 0;
+        out->count = N.report_m.count < 2 ? 2 : N.report_m.count > MAXP ? MAXP : N.report_m.count;
+        for (i = 0; i < out->count; i++) {
+            int cpu = cpu_slot(i) || N.report_m.pad[i] < 0;
+            out->fighter[i] = N.report_m.fighter[i];
+            out->side[i] = side_of_slot(i);
+            out->slot[i] = cpu ? -1 : N.start_slots[fpos(i)];
+            snprintf(out->name[i], sizeof(out->name[i]), "%s", cpu ? "CPU" : N.report_names[fpos(i)][0] ? N.report_names[fpos(i)] : "?");
+        }
+        room_streak_key(out->room_key, (int)sizeof(out->room_key));
+    }
+    LeaveCriticalSection(&g_cs);
+    return here;
 }
 
 int netplay_hill_menu(NetHillMenu *out)

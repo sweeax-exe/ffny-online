@@ -262,22 +262,27 @@ std::string initials(const std::string &name)
     return out.empty() ? "?" : out;
 }
 
+// An account's picture, asked for when it is not here yet; its `tex` is empty until it is (or when there is none).
+AvatarTex *avatar_ask(long long id)
+{
+    if (id <= 0 || !social_enabled()) return nullptr;       // the social features off: initials only, nothing is asked
+    unsigned long long now = GetTickCount64();
+    AvatarTex *a = &g_avatars[id];
+    a->used = now;
+    // none: ask again after ten minutes (a player may turn theirs on)
+    if (!a->tex.srv && (!a->asked || (a->none && now - a->asked > 600000))) {
+        a->asked = now;
+        a->none = false;
+        social::avatar_want(id);
+    }
+    return a;
+}
+
 // A round picture of radius r (menu units) centred at cx, cy; id 0 (a name only): initials.
 void draw_avatar(ImDrawList *dl, const Frame &f, float cx, float cy, float r, long long id, const std::string &name,
                  float alpha = 1.0f)
 {
-    unsigned long long now = GetTickCount64();
-    AvatarTex *a = nullptr;
-    if (id > 0 && social_enabled()) {      // the social features off: initials only, nothing is asked
-        a = &g_avatars[id];
-        a->used = now;
-        // none: ask again after ten minutes (a player may turn theirs on)
-        if (!a->tex.srv && (!a->asked || (a->none && now - a->asked > 600000))) {
-            a->asked = now;
-            a->none = false;
-            social::avatar_want(id);
-        }
-    }
+    AvatarTex *a = avatar_ask(id);
     ImVec2 c = f.p(cx, cy);
     float rs = r * f.s();
     if (a && a->tex.srv) {
@@ -3635,6 +3640,12 @@ const char *chat_shot_label()
 const unsigned long long FIGHT_LINE_MS = 8000;     // a line stays this long
 const int FIGHT_LINES = 3;
 
+// spectate_ui.inc: this PC watches a fight with the spectator overlay (`hidden`: switched off by the watcher), and how
+// far the chat goes from the menu's corner then (false: no overlay)
+bool spec_up();
+bool spec_hidden();
+bool spec_chat_place(ImVec2 display, float *dx, float *dy);
+
 struct FightChat {
     bool typing = false;
     bool pad = false;               // opened with the pad: the on-screen keyboard is up
@@ -3715,7 +3726,7 @@ bool fight_chat_wanted_impl()
     // (read before the frame's NewFrame: each press is seen once)
     if (!fight_spectator(r) && netplay_in_fight() && ImGui::IsKeyPressed(quick_button(), false))
         fprintf(stderr, "[SOCIAL-UI] quick chat: not in a fighter's own fight (the wheel stays shut)\n");
-    if (fight_spectator(r) && room_chat_state() == 1) return true;     // its ENTER opens the bar
+    if (fight_spectator(r) && (room_chat_state() == 1 || spec_up())) return true;     // its ENTER opens the bar
     if (fight_quick_allowed(r)) return true;                            // a fighter on the results: the wheel's button
     static NetChatLine buf[NETPLAY_CHAT_LINES];
     int n = netplay_room_chat(buf, NETPLAY_CHAT_LINES, nullptr);
@@ -3774,11 +3785,63 @@ void fight_chat_test(const NetRoom &r)
     }
 }
 
+// The lines, the newest first and at the bottom, each fading as it goes. `over`: under the spectator overlay.
+void fight_lines_draw(ImDrawList *dl, const Frame &f, const std::vector<const NetChatLine *> &show, bool typing, bool over)
+{
+    unsigned long long now = GetTickCount64();
+    float y = typing ? 418 : 440;
+    for (size_t i = 0; i < show.size(); i++) {
+        const NetChatLine &l = *show[i];
+        float age = (float)(now - l.at);
+        float a = i == 0 ? 1.0f : i == 1 ? 0.75f : over ? (i == 2 ? 0.6f : 0.45f) : 0.45f;
+        if (!typing && age > FIGHT_LINE_MS - 1500) a *= std::max(0.0f, (FIGHT_LINE_MS - age) / 1500.0f);
+        if (a <= 0.01f) continue;
+        const char *name = l.system ? "" : l.name;
+        float nw = l.system ? 0 : text_width(f, g_hand, 11, name) + 5;
+        float tw = std::min(250.0f, text_width(f, g_body, 12, l.text));
+        float th = std::max(14.0f, text_height(f, g_body, 12, l.text, 250));
+        float h = th + 7, w = nw + tw + 14;
+        y -= h;
+        rect(dl, f, 20, y, w, h, IM_COL32(0, 0, 0, (int)(107 * a)), 5);
+        ImU32 ncol = l.mine ? GOLD_TEXT : l.slot >= 0 && l.slot < 32 ? BLUE_NAME : IM_COL32(242, 230, 200, 217);
+        if (!l.system) text(dl, f, g_hand, 11, 27, y + 2, with_alpha(ncol, a), name, LEFT, 0);
+        text(dl, f, g_body, 12, 27 + nw, y + 2.5f, with_alpha(l.system ? ORANGE : CREAM, a), l.text, LEFT, 0, 250);
+        y -= 4;
+    }
+}
+
+// The text bar, as the design has it. A watcher's line goes to everyone in the room, the fighters included (the relay
+// sends it to them and their games show it over the fight): under the spectator overlay the bar says so.
+void fight_bar_draw(ImDrawList *dl, const Frame &f, const std::string &draft, int cursor, bool over)
+{
+    float bx = 20, by = 430, bw = 280, bh = 27;
+    rect(dl, f, bx, by, bw, bh, IM_COL32(0, 0, 0, 166), 6);
+    dl->AddRect(f.p(bx, by), f.p(bx + bw, by + bh), with_alpha(RED, 0.85f), 6 * f.s(), 0, 1.0f * f.s());
+    text(dl, f, g_title, 9, bx + 8, by + 8, GOLD_TEXT, "ROOM", LEFT, 0);
+    float lx = bx + 12 + text_width(f, g_title, 9, "ROOM");
+    const char *keys = "ENTER SENDS - ESC CANCELS";
+    float kw = text_width(f, g_body, 7.5f, keys);
+    dl->PushClipRect(f.p(lx, by), f.p(bx + bw - kw - 14, by + bh), true);
+    std::string before = draft.substr(0, (size_t)std::max(0, std::min(cursor, (int)draft.size())));
+    float cw = text_width(f, g_body, 11, before.c_str()), shift = std::max(0.0f, cw - (bw - kw - 40 - (lx - bx)));
+    text(dl, f, g_body, 11, lx - shift, by + 6.5f, CREAM, draft.c_str(), LEFT, 0);
+    if ((GetTickCount64() / 500) % 2 == 0) rect(dl, f, lx - shift + cw + 1, by + 6, 1.5f, 14, GOLD_TEXT);
+    dl->PopClipRect();
+    text(dl, f, g_body, 7.5f, bx + bw - 8, by + 10, IM_COL32(242, 230, 200, 153), keys, RIGHT, 0);
+    text(dl, f, g_body, 8.5f, bx + bw + 10, by + 9, IM_COL32(242, 230, 200, 140),
+         over ? "The fighters see it too" : "While you type, the keyboard does not control the game", LEFT, 0);
+}
+
 // Draws the lines (and a spectator's bar); returns true while the bar takes the keyboard.
 bool fight_chat_draw_impl(ImDrawList *dl, ImVec2 display)
 {
     if (rts_dock_live()) return rts_dock_draw(dl, display);
-    Frame f = menu_frame(display);
+    Frame f = menu_frame(display), g = f;
+    // the spectator overlay (spectate_ui.inc): the lines and the bar at the HUD's own edge, its hints instead of the
+    // chips here; hidden, nothing but the bar while it is open
+    float chat_dx = 0, chat_dy = 0;
+    bool over = spec_chat_place(display, &chat_dx, &chat_dy), hidden = spec_hidden();
+    g.o = f.p(chat_dx, chat_dy);
     NetRoom r;
     lobby_room(&r);
     bool spectator = fight_spectator(r);
@@ -3830,51 +3893,18 @@ bool fight_chat_draw_impl(ImDrawList *dl, ImVec2 display)
     int n = netplay_room_chat(buf, NETPLAY_CHAT_LINES, nullptr);
     unsigned long long now = GetTickCount64();
     std::vector<const NetChatLine *> show;
-    for (int i = n - 1; i >= 0 && (int)show.size() < (FC.typing ? 5 : FIGHT_LINES); i--) {
+    for (int i = n - 1; i >= 0 && (int)show.size() < (FC.typing ? 5 : over ? FIGHT_LINES + 1 : FIGHT_LINES); i--) {
         if (room_muted(buf[i])) continue;
         if (!FC.typing && now - buf[i].at >= FIGHT_LINE_MS) break;
         show.push_back(&buf[i]);
     }
-    float y = FC.typing ? 418 : 440;
-    for (size_t i = 0; i < show.size(); i++) {
-        const NetChatLine &l = *show[i];
-        float age = (float)(now - l.at);
-        float a = i == 0 ? 1.0f : i == 1 ? 0.75f : 0.45f;
-        if (!FC.typing && age > FIGHT_LINE_MS - 1500) a *= std::max(0.0f, (FIGHT_LINE_MS - age) / 1500.0f);
-        if (a <= 0.01f) continue;
-        const char *name = l.system ? "" : l.name;
-        float nw = l.system ? 0 : text_width(f, g_hand, 11, name) + 5;
-        float tw = std::min(250.0f, text_width(f, g_body, 12, l.text));
-        float th = std::max(14.0f, text_height(f, g_body, 12, l.text, 250));
-        float h = th + 7, w = nw + tw + 14;
-        y -= h;
-        rect(dl, f, 20, y, w, h, IM_COL32(0, 0, 0, (int)(107 * a)), 5);
-        ImU32 ncol = l.mine ? GOLD_TEXT : l.slot >= 0 && l.slot < 32 ? BLUE_NAME : IM_COL32(242, 230, 200, 217);
-        if (!l.system) text(dl, f, g_hand, 11, 27, y + 2, with_alpha(ncol, a), name, LEFT, 0);
-        text(dl, f, g_body, 12, 27 + nw, y + 2.5f, with_alpha(l.system ? ORANGE : CREAM, a), l.text, LEFT, 0, 250);
-        y -= 4;
-    }
+    if (!hidden || FC.typing) fight_lines_draw(dl, g, show, FC.typing, over);
     if (FC.typing && FC.pad && C.kb && C.kb_kind == KB_FIGHT) {
         draw_keyboard(dl, f, display);
         if (!C.kb && FC.typing) { FC.typing = FC.pad = false; }     // B closed it without sending
     } else if (FC.typing) {    // the bar, as the design has it
-        float bx = 20, by = 430, bw = 280, bh = 27;
-        rect(dl, f, bx, by, bw, bh, IM_COL32(0, 0, 0, 166), 6);
-        dl->AddRect(f.p(bx, by), f.p(bx + bw, by + bh), with_alpha(RED, 0.85f), 6 * f.s(), 0, 1.0f * f.s());
-        text(dl, f, g_title, 9, bx + 8, by + 8, GOLD_TEXT, "ROOM", LEFT, 0);
-        float lx = bx + 12 + text_width(f, g_title, 9, "ROOM");
-        const char *keys = "ENTER SENDS - ESC CANCELS";
-        float kw = text_width(f, g_body, 7.5f, keys);
-        dl->PushClipRect(f.p(lx, by), f.p(bx + bw - kw - 14, by + bh), true);
-        std::string before = FC.draft.substr(0, (size_t)std::max(0, std::min(FC.cursor, (int)FC.draft.size())));
-        float cw = text_width(f, g_body, 11, before.c_str()), shift = std::max(0.0f, cw - (bw - kw - 40 - (lx - bx)));
-        text(dl, f, g_body, 11, lx - shift, by + 6.5f, CREAM, FC.draft.c_str(), LEFT, 0);
-        if ((GetTickCount64() / 500) % 2 == 0) rect(dl, f, lx - shift + cw + 1, by + 6, 1.5f, 14, GOLD_TEXT);
-        dl->PopClipRect();
-        text(dl, f, g_body, 7.5f, bx + bw - 8, by + 10, IM_COL32(242, 230, 200, 153), keys, RIGHT, 0);
-        text(dl, f, g_body, 8.5f, bx + bw + 10, by + 9, IM_COL32(242, 230, 200, 140),
-             "While you type, the keyboard does not control the game", LEFT, 0);
-    } else if (!QW.open && (spectator || quick_ok) && room_chat_state() == 1) {
+        fight_bar_draw(dl, g, FC.draft, FC.cursor, over);
+    } else if (!over && !QW.open && (spectator || quick_ok) && room_chat_state() == 1) {
         // ENTER, or the pad's BACK (R3 when BACK is push-to-talk: the hint says so); the wheel's button
         auto chip = [&](float x, const std::string &keys, const char *what) {
             float yy = 452, pw = text_width(f, g_body, 8, keys.c_str()) + 6, w = pw + text_width(f, g_title, 8, what) + 12;
@@ -3897,5 +3927,6 @@ bool fight_chat_draw_impl(ImDrawList *dl, ImVec2 display)
 
 const char *fight_chat_shot_label()
 {
-    return QW.open && QW.where == QW_FIGHT ? "fightchat-quickchat" : FC.typing ? "fightchat-typing" : "fightchat";
+    return QW.open && QW.where == QW_FIGHT ? "fightchat-quickchat" : FC.typing ? "fightchat-typing"
+           : spec_hidden() ? "fightchat-spectate-hidden" : spec_up() ? "fightchat-spectate" : "fightchat";
 }
