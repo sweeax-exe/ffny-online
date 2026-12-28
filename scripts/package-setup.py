@@ -9,6 +9,7 @@ import argparse
 import hashlib
 import importlib.util
 import json
+import os
 from pathlib import Path, PurePosixPath
 import re
 import shutil
@@ -31,6 +32,13 @@ MOD_SOURCES = ('setup/mods.py', 'setup/mod_catalogue.py', 'config/mods/catalogue
 HD_SOURCES = ('scripts/build-hd-pack.py', 'scripts/hd_assets.py',
               'scripts/hd_corpus.py', 'scripts/hd_corpus.html',
               'config/hd-runtime-aliases.json')
+
+
+def is_test_build(env):
+    """Built by CI from something else than main, a release branch or a tag. Such a branch can hold a build's code before
+    the commit that raises config/remaster-version.txt, so its setup names its commit beside the number."""
+    return env.get('GITHUB_ACTIONS') == 'true' and env.get('GITHUB_REF_TYPE') != 'tag' and \
+        not re.match(r'(main|release/.+)$', env.get('GITHUB_REF_NAME', ''))
 
 
 def git(root, *args):
@@ -280,7 +288,7 @@ def main(argv=None):
         inventory = {p.relative_to(staging).as_posix(): digest(p) for p in sorted(staging.rglob('*')) if p.is_file()}
         manifest = {'schema': 1, 'platform': args.platform, 'version': version,
                     'source_commit': commit, 'toolkit_commit': pin,
-                    'development': args.development, 'updater': {'protocol': 1, 'data_schema': 1}, 'files': inventory}
+                    'development': args.development, 'test_build': args.development or is_test_build(os.environ), 'updater': {'protocol': 1, 'data_schema': 1}, 'files': inventory}
         (staging / 'manifest.json').write_text(json.dumps(manifest, indent=2) + '\n', encoding='utf-8')
         with zipfile.ZipFile(args.output, 'w', zipfile.ZIP_DEFLATED) as package:
             for p in sorted(staging.rglob('*')):

@@ -1,0 +1,18 @@
+# tests/crossplatform/arith_print.py: what x86-64 prints
+float b65fce331dfad489
+double 61239be4263f147e
+multiply-add 45a48759f55a76ad
+x87-precision 2721ee1dd5cc9578
+convert 24ae8c8e24784b08
+to-integer b1b99e2fe5fe83b1
+compare cc43812f4f9b3b2a
+denormal 9035ba09903235b7
+x87-other ea325f86b04a586b
+trig 976765706e248e5e
+sse f4fe3dc55ddac658
+mmx 5976ac21f39fe7fa
+integer 0d2bac8985cbb198
+char 480e5285de31acd5
+detmath-nan 9ed29d1b9643e3b5
+nan-made 149ba65ae06854e0
+nan-kept 3089245d92223d35

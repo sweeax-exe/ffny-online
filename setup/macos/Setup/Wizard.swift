@@ -97,6 +97,7 @@ final class Wizard: NSObject, NSApplicationDelegate, NSWindowDelegate {
     var foundIndex = 0
     var folder = "", installDir = "", dataDir = ""
     var existing = false, planOK = false
+    var startFolder: String?            // the installation the game asked to update
     var planProblem: (text: String, fix: String)?
     var planSpace: String?
     var hd = false, shortcut = true
@@ -187,7 +188,7 @@ final class Wizard: NSObject, NSApplicationDelegate, NSWindowDelegate {
             self.view.time += 1 / 20
             self.view.needsDisplay = true
         }
-        plan(nil)
+        plan(startFolder)
         if showToolsAnyway {
             screen = .tools
             toolsStep = "missing"

@@ -7,6 +7,7 @@ import os
 from pathlib import Path, PurePosixPath
 import re
 import shlex
+import shutil
 import subprocess
 
 import pytest
@@ -373,3 +374,44 @@ def test_the_space_asked_for_fits_a_small_computer(tmp_path):
     program, everything = engine.space_needed(dump, False, True)
     assert everything < 6 * 1024**3 and program == engine.LINUX_BUILD_SPACE
     assert engine.space_needed(0, False, True)[1] < 2 * 1024**3             # an update
+
+
+# ---- from the first public Linux version, which had no online play, to the one that has it. That version's launcher
+# hears of no update: its player opens the new AppImage once.
+
+def cached_option(tree):
+    line = next(x for x in (tree / 'CMakeCache.txt').read_text(encoding='utf-8').splitlines() if x.startswith('DEFJAM_ONLINE_POSIX:'))
+    return line.split('=')[1]
+
+
+@linux_only
+@pytest.mark.skipif(not shutil.which('cmake'), reason='needs cmake')
+@pytest.mark.parametrize('bundled', [True, False])
+def test_the_update_over_the_offline_version_switches_online_play_on(tmp_path, monkeypatch, bundled):
+    setup = installer(tmp_path)
+    monkeypatch.setattr(setup, 'imgui_override', lambda build_dir=None: '-DIMGUI=x')
+    monkeypatch.setattr(setup, 'bundled_overrides', lambda: ['-DTOOLS=x'])
+    option = next(x for x in (ROOT / 'CMakeLists.txt').read_text(encoding='utf-8').splitlines() if 'option(DEFJAM_ONLINE_POSIX' in x)
+    project, tree = tmp_path / 'project', tmp_path / 'build-cache'
+    project.mkdir()
+    (project / 'CMakeLists.txt').write_text('cmake_minimum_required(VERSION 3.20)\nproject(x NONE)\n' + option + '\n', encoding='utf-8')
+
+    def configure(*overrides):
+        subprocess.run(['cmake', '-S', project, '-B', tree, *overrides], check=True, capture_output=True)
+        return cached_option(tree)
+    assert configure('-DDEFJAM_ONLINE_POSIX=OFF') == 'OFF'      # the offline version's build
+    assert configure() == 'OFF'                                 # the default alone would keep it: hence the explicit ON
+    assert configure(*setup.linux_overrides(tree if bundled else None)) == 'ON'
+
+
+def test_the_new_setup_offers_update_over_the_offline_version_even_with_its_number():
+    """src/app_linux/setup.cpp knows that version by the line its engine had, and never by the engine of this one."""
+    line = "overrides.append('-DDEFJAM_ONLINE_POSIX=OFF')"
+    window = (ROOT / 'src/app_linux/setup.cpp').read_text(encoding='utf-8')
+    assert 'find("' + line + '")' in window and '"setup/engine.py"' in window
+    assert line not in (ROOT / 'setup/engine.py').read_text(encoding='utf-8')
+    assert 'build() > where.build || (build() == where.build && where.offline)' in window
+    main = (ROOT / 'src/app_linux/main.cpp').read_text(encoding='utf-8')
+    assert 'bool newer = setup::newer_than(st.install);' in main
+    package = engine.load_module('package_setup_for_offline', ROOT / 'scripts/package-setup.py')
+    assert package.source_allowed('setup/engine.py', False)     # an installed version keeps its own

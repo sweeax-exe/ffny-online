@@ -392,7 +392,7 @@ int ac_json(char *json, int size, int n)
     return n < size ? n : size - 1;
 }
 
-#elif defined(__linux__) && DEFJAM_ONLINE_POSIX
+#elif DEFJAM_ONLINE_POSIX
 
 /* The Linux game: the PC's fingerprint, so that the service's and the relay's rules per PC (one session, new accounts,
  * bans) hold here as they do on Windows, and the standstills. No process list, no hardware values, no memory checks. */
@@ -408,6 +408,32 @@ static uint32_t g_froze_ms, g_freezes, g_longest_ms;
 static uint8_t g_id[16];
 static int g_has_id;
 
+#if defined(__APPLE__)
+#include <time.h>
+#include <unistd.h>
+/* The Mac's own ID (gethostuuid; the hardware's, so it stays with the Mac), and only a hash of it with a text of ours
+ * leaves this function. Called with g_lock held. */
+static void look_at_pc(void)
+{
+    struct timespec wait = { 2, 0 };
+    unsigned char id[16] = { 0 }, any = 0, text[13 + 16];
+    uint8_t digest[32];
+    int i;
+    if (g_looked) return;
+    g_looked = 1;
+    if (gethostuuid(id, &wait) != 0) return;
+    for (i = 0; i < 16; i++) any |= id[i];
+    memcpy(text, "ffny-mac-pc:", 12);
+    text[12] = 0;
+    memcpy(text + 13, id, 16);
+    if (any && online_posix_sha256(text, sizeof text, digest)) {
+        memcpy(g_id, digest, sizeof g_id);
+        g_has_id = 1;
+    }
+    memset(id, 0, sizeof id);
+    memset(text, 0, sizeof text);
+}
+#else
 /* systemd's machine-id, new with every installation as MachineGuid is on Windows. Its manual asks programs to pass on
  * only a hash made with a text of their own. Called with g_lock held. */
 static void look_at_pc(void)
@@ -438,6 +464,7 @@ static void look_at_pc(void)
     memset(id, 0, sizeof id);
     memset(text, 0, sizeof text);
 }
+#endif
 
 int ac_pc_id(uint8_t out[16])
 {

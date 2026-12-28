@@ -448,6 +448,12 @@ int rollback_restart_hint(void)
     return recomp_settings_get("online", "rollback", 0) != 0 && recomp_settings_get("online", "rollback_server", 0) != 0;
 }
 
+int rollback_in_build(void)
+{
+    const char *v = getenv("RECOMP_TEST_NO_ROLLBACK_BUILD");
+    return !(v && *v == '1' && !rollback_enabled());
+}
+
 /* The rollback setting is on (tests: RECOMP_ROLLBACK=on), but this session runs without rollback
  * (started before the server allowed it, or the setting was turned on since): a restart would use it.
  * Also (build 52) when the server made rollback mandatory since this session started. */
@@ -3090,6 +3096,7 @@ void (*rollback_crash_cb)(void);
 void rollback_keep_sound_globals_once(void) {}
 void rollback_check_emitters(const char *where) { (void)where; }
 int rollback_enabled(void) { return 0; }
+int rollback_in_build(void) { return 0; }
 int rollback_opted_in(void) { return 0; }
 void rollback_server_allows(int allowed) { (void)allowed; }
 void rollback_server_modes(unsigned modes) { (void)modes; }

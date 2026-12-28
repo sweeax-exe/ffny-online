@@ -23,7 +23,7 @@ def load(path, match):
     with open(path, encoding='ascii') as f:
         for line in f:
             parts = line.split()
-            if len(parts) != 4:
+            if line.startswith('#') or len(parts) != 4:
                 continue
             m, step = int(parts[0]), int(parts[1])
             seen.add(m)
@@ -31,6 +31,24 @@ def load(path, match):
                 continue
             rows.setdefault(m, {})[step] = (parts[2], parts[3])
     return rows, sorted(seen)
+
+
+def head(path):
+    """What a test fight's file (src/hooks/fight_check.c) says about itself: its '#' lines."""
+    found = {'arithmetic': {}}
+    with open(path, encoding='ascii') as f:
+        for line in f:
+            if not line.startswith('#'):
+                continue
+            name, _, value = line[1:].strip().partition(': ')
+            if name == 'arithmetic':
+                kind, _, digest = value.partition(' ')
+                found['arithmetic'][kind] = digest
+            elif value:
+                found[name] = value
+            elif name.startswith('FFNY test fight'):
+                found['fight'] = name
+    return found
 
 
 def compare(a_path, b_path, match=None, steps=None):
@@ -73,6 +91,12 @@ def main(argv=None):
     p.add_argument('--json', action='store_true')
     args = p.parse_args(argv)
     r = compare(args.a, args.b, args.match, args.steps)
+    a, b = head(args.a), head(args.b)
+    if a.get('fight') != b.get('fight'):
+        r = dict(ok=False, detail='two different test fights: %s, %s' % (a.get('fight'), b.get('fight')))
+    for side, h in (('a', a), ('b', b)):
+        r.update({'%s_%s' % (side, k.replace(' ', '_')): v for k, v in h.items() if k in ('system', 'invalid operations', 'end')})
+    r['arithmetic_diff'] = sorted(k for k in set(a['arithmetic']) & set(b['arithmetic']) if a['arithmetic'][k] != b['arithmetic'][k])
     if args.json:
         print(json.dumps(r, indent=1))
     elif 'steps' not in r:
@@ -84,6 +108,12 @@ def main(argv=None):
             'identical' if r['first_wide_diff'] is None else 'first differs at step %d' % r['first_wide_diff']))
         print('net sha256 A %s' % r['net_sha256_a'])
         print('net sha256 B %s' % r['net_sha256_b'])
+        for side in 'ab':
+            for k in ('system', 'end', 'invalid_operations'):
+                if '%s_%s' % (side, k) in r:
+                    print('%s %s: %s' % (side.upper(), k.replace('_', ' '), r['%s_%s' % (side, k)]))
+        if r['arithmetic_diff']:
+            print('arithmetic that differs: %s' % ', '.join(r['arithmetic_diff']))
     return 0 if r['ok'] else 1
 
 

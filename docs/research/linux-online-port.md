@@ -158,6 +158,9 @@ checked before that.
 
 - User-Agent `FFNY-Online-Launcher/1 (Linux; build N)`. It keeps the official prefix, so the sign-in gate passes; the
   server's match log names the platform once `feat/linux-client` (server repository) is deployed.
+- **Changed the same evening (branch `feat/crossplay`, [crossplay.md](../crossplay.md)):** the game names its system in HELLO,
+  the relay's switch files decide whom it meets, and each system has its own published build. The `POSX` salt and
+  `RECOMP_TEST_CROSSPLAY` are gone. The rest of this section is what was before.
 - The relay's HELLO is a PC's: no platform byte. Platforms from 2 on are reserved and refused.
 - A build older than the published one is refused, as on Windows. A Linux player is locked out until the Linux setup of
   that number is out, so both must be published together (section 12).
@@ -187,9 +190,9 @@ The manifest format is in `docs/updates.md` ("The Linux setup"); the game reads 
 1. **CI builds it already**: every run on `main` has the artifact `linux-setup-assets` beside `windows-setup-assets`, from the
    same commit. It holds source and tools, never a built game.
 2. **`publish-update.ps1`** downloads both from the same run and checks the Linux one like the Windows one (commit, toolkit pin,
-   `platform` `linux-x64`, not a development payload, SHA-256). It adds the three `linux_*` keys, signs, uploads both setups to
-   every server, and only then the manifest. A switch `-NoLinux` leaves the keys out if the Linux setup is broken: Linux
-   players then read that their version is not ready and cannot play online until it is.
+   `platform` `linux-x64`, not a development payload, SHA-256). It adds the `linux_*` keys, signs, uploads both setups to
+   every server, and only then the manifest. Only with `-Linux`; without it Linux players stay on the build they have
+   (docs/updates.md).
 3. **The release test** gets one Linux run: install over the previous build, one online match.
 4. **Installing by itself** (`updater_install` on Linux): download to `~/.cache`, check the SHA-256, unpack into a new folder,
    then the payload's `engine.py --silent` with the paths of `installed.json` and `--status-file`. The progress window is the

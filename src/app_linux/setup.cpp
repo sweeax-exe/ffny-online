@@ -211,6 +211,17 @@ std::string start(int argc, char **argv)
 
 int build() { return build_in(g_payload / "source"); }
 
+bool newer_than(const Install &where) { return build() > where.build || (build() == where.build && where.offline); }
+
+std::string build_name()
+{
+    std::string name = std::to_string(build()), head = file_text(g_payload / "manifest.json", 1024);     // its files come last
+    const std::string key = "\"source_commit\": \"";
+    size_t at = head.find(key);
+    if (at == std::string::npos || head.find("\"test_build\": true") == std::string::npos) return name;
+    return name + " (test " + head.substr(at + key.size(), 7) + ")";
+}
+
 bool steam_deck()
 {
     static int known = -1;
@@ -248,6 +259,9 @@ Install installed()
         out.base = app.parent_path();
         out.data = receipt["data"].text;
         out.build = build_in(receipt["source"].text);
+        // The first public Linux version was built without online play; its engine says so in this one line.
+        out.offline = file_text(fs::path(receipt["source"].text) / "setup/engine.py").find("overrides.append('-DDEFJAM_ONLINE_POSIX=OFF')") !=
+                      std::string::npos;
         break;
     }
     return out;
@@ -365,7 +379,7 @@ int background_update()
 {
     Install where = installed();
     // Never an older version, and never the same one again, whoever asks.
-    if (!where.found || build() <= where.build) {
+    if (!where.found || !newer_than(where)) {
         write_file(g_status_file, "Setup stopped: There is nothing newer to install\n");
         return 2;
     }

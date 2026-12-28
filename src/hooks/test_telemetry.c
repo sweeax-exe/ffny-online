@@ -43,6 +43,7 @@
 #include "towers_online.h"
 #include "input_latency.h"
 #include "input_consumption.h"
+#include "fight_check.h"
 
 #define ACTORS        eightway_actors()
 #define STRIDE        0x12E8u
@@ -704,13 +705,25 @@ void defjam_test_window_apply(void)
  * determinism check (tests/crossplatform/compare_step_hashes.py). `net` is the state the lockstep compares
  * (netplay.c fighter_hash: action, position, facing and health of every fighter, the CPU fighters' four
  * generators, the shared generator, the step scale and the match generator); `wide` adds every byte of the
- * four fighter records. Both are FNV-1a 32 over the raw words, so a one-ulp difference shows. Tests only. */
+ * four fighter records, addresses in the heap aside. Both are FNV-1a 32 over the raw words, so a one-ulp difference shows. Tests only. */
 static FILE *s_hash_file;
+void (*fight_check_watch)(long long step, unsigned phase, int hashed);      /* fight_check.h */
 static int s_hash_on = -1;
 static uint32_t fnv_words(uint32_t h, uint32_t base, uint32_t bytes)
 {
     uint32_t a;
     for (a = 0; a < bytes; a += 4) h = (h ^ MEM32(base + a)) * 16777619u;
+    return h;
+}
+/* A fighter record holds a few addresses in the game's heap (+0x488, +0xAC0), and the heap is laid out by the size of the
+ * host's pages and the order its threads load in: that there is one counts, which one does not. */
+static uint32_t fnv_record(uint32_t h, uint32_t base)
+{
+    uint32_t a, v;
+    for (a = 0; a < STRIDE; a += 4) {
+        v = MEM32(base + a);
+        h = (h ^ (v >= 0x80003000u && v < 0x84000000u ? 0x80003000u : v)) * 16777619u;
+    }
     return h;
 }
 static void step_hash(void)
@@ -720,14 +733,14 @@ static void step_hash(void)
     int slot, i;
     if (s_hash_on < 0) {
         const char *path = getenv("RECOMP_TEST_STEP_HASH");
-        s_hash_file = path && *path ? fopen(path, "w") : NULL;
+        s_hash_file = path && *path ? fopen(path, fight_check_watch ? "a" : "w") : NULL;     /* its file has a head already */
         s_hash_on = s_hash_file != NULL;
     }
     if (!s_hash_on) return;
     for (slot = 0; slot < SLOTS; slot++) {
         if (!active(slot)) continue;
         for (i = 0; i < 6; i++) net = (net ^ MEM32(record(slot) + fields[i])) * 16777619u;
-        wide = fnv_words(wide, record(slot), STRIDE);
+        wide = fnv_record(wide, record(slot));
     }
     net = fnv_words(net, 0x003BFC70u, 4u * 0x88u);      /* AI_GENS */
     net = fnv_words(net, 0x0039C0E0u, 0x88u);           /* SHARED_GEN */
@@ -735,7 +748,8 @@ static void step_hash(void)
     net = fnv_words(net, 0x003C1400u, 0x88u);           /* MATCH_GEN */
     wide = (wide ^ net) * 16777619u;
     fprintf(s_hash_file, "%ld %lld %08x %08x\n", (long)s_match, (long long)s_step, net, wide);
-    if ((s_step & 63) == 0) fflush(s_hash_file);
+    if ((s_step & 63) == 0 || fight_check_watch) fflush(s_hash_file);
+    if (fight_check_watch) fight_check_watch((long long)s_step, MEM32(G_PHASE), 1);
 }
 
 void defjam_test_step(void)
@@ -745,6 +759,7 @@ void defjam_test_step(void)
     if (!defjam_test_observations_enabled() || !s_in_match) return;
     snapshot_point();
     s_step++;
+    if (fight_check_watch) fight_check_watch((long long)s_step, MEM32(G_PHASE), 0);
     step_hash();
     {
         extern void defjam_camera_watch(long long step);

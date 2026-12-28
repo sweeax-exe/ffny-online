@@ -39,7 +39,9 @@ def link_standins(src):
     names = set(LINK_NAMES)
     for path in sorted(Path(src).rglob('*')):
         if path.suffix in ('.c', '.cpp', '.h', '.inc') and 'gen' not in path.relative_to(src).parts:
-            names.update(re.findall(r'\bsub_[0-9A-F]{8}(?:_[0-9a-z]+)?\b', path.read_text(encoding='utf-8', errors='replace')))
+            text = path.read_text(encoding='utf-8', errors='replace')
+            names.update(re.findall(r'\bsub_[0-9A-F]{8}(?:_[0-9a-z]+)?\b', text))
+            names.update('sub_' + a for a in re.findall(r'\bX\(([0-9A-F]{8})\)', text))     # a list for a sub_##a macro
     return ('/* Stand-ins for scripts/compile-game-sources.py --link: no game code. */\n' +
             ''.join('__attribute__((weak)) void %s(void) {}\n' % n for n in sorted(names)))
 

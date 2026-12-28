@@ -8,7 +8,7 @@
 // <data>/online-art/ranks/em<N>-256.png and em<N>-64.png at setup. The division chevrons (one for III, two
 // for II, three for I) and the Legend plate (the rating, or "#3 NY" for the Top 10) are drawn here, over the
 // texture, in the 256 box the design uses: the art in y 8..218, the chevrons in y 224..254. Without the
-// textures (no browser at setup) a simple disc in the tier's colour stands in.
+// textures (setup could not draw them) a simple disc in the tier's colour stands in.
 
 // The tiers' colours (the design's: Street Rookie green .. Def Jam Legend neon red).
 const ImU32 k_tier_col[8] = { IM_COL32(95, 219, 143, 255), IM_COL32(141, 184, 232, 255), IM_COL32(240, 88, 74, 255),

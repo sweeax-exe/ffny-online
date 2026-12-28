@@ -4,11 +4,14 @@
     python scripts/rank-emblems.py [--data <DEFJAM_DATA>] [--out DIR] [--check]
 
 Writes <data>/online-art/ranks/em<N>-256.png and em<N>-64.png (N = 1..8, Street Rookie .. Def Jam
-Legend) and ranks.json. The repository holds no image: the SVG is drawn here, on the player's computer,
-by a Chromium browser in headless mode (Microsoft Edge, which every Windows 10/11 has, else Chrome or
-Chromium), offline, from a page written to a temporary folder. Pillow cuts the one screenshot into the
-sixteen textures. scripts/online-art.py calls this at setup; without a browser the game draws a simple
-emblem of its own (ranked_ui.inc), so a failure is reported, not fatal.
+Legend) and ranks.json. The repository holds no image: the SVG is drawn here, on the player's computer.
+
+On Windows a Chromium browser draws it in headless mode (Microsoft Edge, which every Windows 10/11 has, else
+Chrome or Chromium), offline, from a page written to a temporary folder. Pillow cuts the one screenshot into the
+sixteen textures. On Linux and macOS, where a computer need not have one (a Steam Deck has none), and on a Windows
+PC whose browser does not do it, scripts/svg_draw.py draws the same art with Pillow and numpy.
+RECOMP_EMBLEM_BROWSER names a browser to use anywhere. scripts/online-art.py calls this at setup; should both fail,
+the game draws a simple emblem of its own (rank_art.inc), so a failure is reported, not fatal.
 
 The division chevrons and the Legend plate are not in the textures: the game draws them on top.
 """
@@ -34,27 +37,22 @@ def default_data():
 
 
 def find_browser():
-    """A Chromium-based browser that can take a headless screenshot, or None."""
+    """A Chromium-based browser that can take a headless screenshot, or None. Off Windows only a named one."""
     env = os.environ.get("RECOMP_EMBLEM_BROWSER")
     if env and Path(env).is_file():
         return env
+    if os.name != "nt":
+        return None
     candidates = []
     for base in (os.environ.get("ProgramFiles(x86)"), os.environ.get("ProgramFiles"), os.environ.get("LOCALAPPDATA")):
         if base:
             candidates += [Path(base) / "Microsoft/Edge/Application/msedge.exe",
                            Path(base) / "Google/Chrome/Application/chrome.exe",
                            Path(base) / "Chromium/Application/chrome.exe"]
-    candidates += [Path("/Applications/Microsoft Edge.app/Contents/MacOS/Microsoft Edge"),
-                   Path("/Applications/Google Chrome.app/Contents/MacOS/Google Chrome"),
-                   Path("/Applications/Chromium.app/Contents/MacOS/Chromium")]
     for c in candidates:
         if c.is_file():
             return str(c)
-    for name in ("microsoft-edge", "google-chrome", "google-chrome-stable", "chromium", "chromium-browser"):
-        found = shutil.which(name)
-        if found:
-            return found
-    return None
+    return shutil.which("chromium")
 
 
 def sheet_html(font_file=None):
@@ -85,13 +83,33 @@ def sheet_size():
 
 
 def render(out, font_file=None, browser=None):
-    """Writes the textures to `out`; returns the browser used. Raises RuntimeError when it cannot."""
-    from PIL import Image
-    browser = browser or find_browser()
-    if not browser:
-        raise RuntimeError("no Edge, Chrome or Chromium for the emblems")
+    """Writes the textures to `out`; returns what drew them: the browser, or "svg_draw"."""
     out = Path(out)
     out.mkdir(parents=True, exist_ok=True)
+    browser = browser or find_browser()
+    used = "svg_draw"
+    if browser:
+        try:
+            render_browser(out, font_file, browser)
+            used = browser
+        except (RuntimeError, OSError, subprocess.SubprocessError) as error:
+            print("rank emblems: %s did not draw them (%s)" % (Path(browser).name, error))
+    if used == "svg_draw":
+        render_own(out, font_file)
+    (out / "ranks.json").write_text(json.dumps({"version": VERSION, "tiers": 8, "sizes": [BIG, SMALL]}), encoding="utf-8")
+    return used
+
+
+def render_own(out, font_file=None):
+    import svg_draw
+    art_of = svg_draw.Drawing(art.defs_svg(), font_file)
+    for i in range(1, 9):
+        art_of.draw(["em-%d" % i], (0, 0, BIG, BIG)).save(Path(out) / ("em%d-256.png" % i))
+        art_of.draw(["sm-%d" % i], (0, 0, SMALL, SMALL)).save(Path(out) / ("em%d-64.png" % i))
+
+
+def render_browser(out, font_file, browser):
+    from PIL import Image
     w, h = sheet_size()
     with tempfile.TemporaryDirectory(prefix="ffny-emblems-") as tmp:
         page = Path(tmp) / "sheet.html"
@@ -113,8 +131,6 @@ def render(out, font_file=None, browser=None):
             sheet.crop((x, PAD, x + BIG, PAD + BIG)).save(out / ("em%d-256.png" % i))
             sx = (i - 1) * (SMALL + 2 * PAD) + PAD
             sheet.crop((sx, cell + PAD, sx + SMALL, cell + PAD + SMALL)).save(out / ("em%d-64.png" % i))
-    (out / "ranks.json").write_text(json.dumps({"version": VERSION, "tiers": 8, "sizes": [BIG, SMALL]}), encoding="utf-8")
-    return browser
 
 
 def current(out):
@@ -140,7 +156,7 @@ def main():
     font = Path(args.data) / "online-art" / "fonts" / "TradeCon.ttf"
     try:
         used = render(out, font if font.is_file() else None)
-    except (RuntimeError, OSError, subprocess.SubprocessError) as error:
+    except (ImportError, ValueError, OSError) as error:
         print("rank emblems: not made (%s); the game draws its own" % error)
         return 1
     print("rank emblems: 8 x 256 px and 8 x 64 px -> %s (%s)" % (out, Path(used).name))

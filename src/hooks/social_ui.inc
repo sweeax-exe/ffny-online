@@ -3385,11 +3385,11 @@ bool chat_begin()
 // MY CREW in the hub (build 77, online_screen.cpp draw_hub). Signed in it shows while the CREW tab would
 // (the service's social features on, its crews switch on: tab_shown), once the first snapshot is in;
 // signed out it shows too and A asks for the sign-in (the crew is the account's). RECOMP_SOCIAL=off and
-// the builds without the social service (Windows only for now): never.
+// the builds without the social service (those without online play): never.
 bool my_crew_shown()
 {
     if (gallery_on()) return G.my_crew;
-#if defined(_WIN32)
+#if defined(_WIN32) || DEFJAM_ONLINE_POSIX
     static const bool off = [] {
         const char *e = getenv("RECOMP_SOCIAL");
         return e && (!_stricmp(e, "off") || !strcmp(e, "0"));
@@ -3438,7 +3438,8 @@ void chat_chip(ImDrawList *dl, const Frame &f)
 {
     // top centre: the corners carry the page title, the room's code and the vote's clock
     int n = C.v.unread + C.v.requests + room_unread();
-    const char *key = "ENTER";
+    // where nobody has an Enter key (a Steam Deck in Gaming Mode) the pad's button
+    const char *key = voice_no_keyboard() && !back_is_ptt() ? back_button_name() : "ENTER";
     float w = text_width(f, g_title, 10, "CHAT") + text_width(f, g_body, 9, key) + 26 + (n ? 16 : 0);
     float x = 320 - w / 2, y = 5;
     glass(dl, f, x, y, w, 17, 8, IM_COL32(10, 10, 13, 255), 0.62f);

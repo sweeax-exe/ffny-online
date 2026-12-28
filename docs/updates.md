@@ -37,24 +37,34 @@ that does not write it, still shows the line and the bar.
    (`-NoUpload` to stop before uploading).
 3. Launchers offer the build at their next start (Install now / Later), and on the General page.
 
-### The Linux setup
+### Linux, Mac and Xbox
 
-The same signed manifest names the Linux setup in three more keys: `linux_setup` (a plain file name), `linux_sha256` and
-`linux_size`. The Linux game reads only these; the Windows launcher, old ones too, looks for `"setup"` with its quotes and never
-sees them (`tests/unit/test_updater_linux_manifest.py`). There is one build number for both systems.
+The same signed manifest names each other system's newest build under keys of its own: `linux_build`, `linux_version`, `linux_setup` (a
+plain file name), `linux_sha256`, `linux_size`, and the same with `mac_` or `xbox_`; `linux_notes` is optional. The game there reads only
+these; the Windows launcher, old ones too, looks for `"setup"` with its quotes and never sees them
+(`tests/unit/test_updater_linux_manifest.py`, `test_updater_beta_native.py`).
 
-- Upload both setups before the manifest. The server refuses a build older than the published one online, so a manifest without
-  the `linux_*` keys locks Linux players out until they come; their game says that the Linux version is not ready.
-- Like the Windows setup it holds source and tools. Never publish a built game.
-- `publish-update.ps1` takes both setups from the same CI run (`windows-setup-assets`, `linux-setup-assets`), checks the Linux
-  one like the Windows one, writes the three keys and uploads both before the manifest. `-NoLinux` leaves the Linux setup out;
-  Linux players then cannot play online until it follows. Betas and `-LocalBuild` carry no Linux setup.
+- **Each system has its own newest build.** A build that is only out for Windows is no update for Linux: no window, no button, and
+  the relays do not call the Linux build too old. The GAME card then says "Ready to play" and "Build 131 is not on Linux yet".
+- The signature check is the same one, over the whole file.
+- A plain release is the Windows one. `publish-update.ps1 -Linux` takes both setups from the same CI run (`windows-setup-assets`,
+  `linux-setup-assets`), checks the Linux one like the Windows one, writes the keys and uploads both before the manifest. Betas
+  and `-LocalBuild` carry no Linux setup.
+- A release without `-Linux` keeps the live manifest's keys of the other systems, so leave their setups on the servers.
+  `-DropSystems` takes them out. `-NoUpload` does not read the live manifest and so has none of them.
+- Players on different build numbers do not meet, whatever the switches say ([crossplay.md](crossplay.md)). For crossplay
+  publish both systems together.
+- Like the Windows setup these hold source and tools. Never publish a built game.
 
 **On the player's computer** (`src/hooks/updater.c`, `src/app_linux/setup.cpp`, `setup/linux/launcher.sh`): "Install now" in the
 launcher downloads the AppImage to `<install>/update/`, checks its size and SHA-256, and runs it without a window
 (`--background-update`). It builds the new version beside the old one, from the installed game files, and refuses a build that is
 not newer. The launcher shows the progress; "Restart" starts the new version. If a new version ends within seconds of its first
 start with an error, `launcher.sh` goes back to the version before, which is kept until the new one has run.
+
+On a Mac "Install now" downloads the dmg, checks its size and SHA-256, copies the setup app out of it into `<install>/update/` and
+opens it with this installation chosen (`-FFNYUpdateFolder <install>`). The player goes on in its window. `publish-update.ps1` has no
+switch for the Mac yet.
 
 ## Beta updates
 

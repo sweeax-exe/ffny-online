@@ -149,7 +149,7 @@ Download `DefJamSetup-<version>-macos-arm64.dmg` from the
 and open `FFNY Online Setup`. It has the same steps as the Windows wizard and needs no
 Terminal or Homebrew. Apple's free build tools (the Command Line Tools) are needed once;
 if they are missing, setup opens Apple's installer for them and waits. The Mac plays
-offline; online play on Mac is coming later.
+offline and online; online a Mac meets other Macs for now.
 The setup is unsigned, so macOS blocks it the first time: choose **Done**, then
 open System Settings, Privacy & Security, scroll to Security and choose **Open
 Anyway**. See [macOS setup](docs/setup-installer.md#macos-setup-apple-silicon) for

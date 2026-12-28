@@ -26,7 +26,7 @@
 #include <bcrypt.h>
 #include <io.h>
 #else
-/* Linux and macOS: the log is found through /proc/self/fd/2, the home folder is $HOME; the rest is the
+/* Linux and macOS: the log is the file stderr goes to, the home folder is $HOME; the rest is the
  * runtime's Win32 file calls (win32_compat.h) and online_posix.h. */
 #include "host.h"
 #include "online_posix.h"
@@ -265,13 +265,7 @@ static int read_picture(const char *path, Buf *out)
 static int own_log(char *out, int size)
 {
 #if !defined(_WIN32)
-    char path[MAX_PATH + 8];
-    ssize_t n = readlink("/proc/self/fd/2", path, sizeof(path) - 1);
-    if (n <= 0 || path[0] != '/') return 0;      /* a terminal or pipe is not a file to send */
-    path[n] = 0;
-    if (!strncmp(path, "/dev/", 5)) return 0;
-    snprintf(out, size, "%s", path);
-    return 1;
+    return online_posix_stderr_file(out, size);     /* a terminal or pipe is not a file to send */
 #else
     HANDLE h = (HANDLE)_get_osfhandle(_fileno(stderr));
     char path[MAX_PATH + 8];

@@ -20,10 +20,10 @@
  * RECOMP_VOICE_TEST_TONE=1 (tests) sends a tone in place of the microphone, all the time.
  */
 #include "voice.h"
+#include "recomp_settings.h"
 
 #if defined(_WIN32) || DEFJAM_ONLINE_POSIX
 #include "netplay.h"
-#include "recomp_settings.h"
 #include "social.h"
 #include "rts_social.h"
 #include "rts_social_rules.h"
@@ -40,6 +40,7 @@
 #include "winmm_sdl.h"
 #include <SDL3/SDL.h>
 int host_posix_key_held(int vk);
+int host_macos_microphone(void);    /* src/host_macos.m */
 #ifndef VK_LSHIFT              /* the Win32 codes the push-to-talk key names use (host_posix_keys.c gives these) */
 #define VK_LSHIFT   0xA0
 #define VK_RSHIFT   0xA1
@@ -143,7 +144,7 @@ static volatile LONG s_sending;                 /* this PC sends right now */
  * mute follows the player, not the slot: into the next room, after a rejoin, onto another relay. Kept for the audio
  * thread; refreshed on every block for the slots that are talking. */
 static int s_slot_pct[SLOTS] = { 100, 100, 100, 100, 100, 100, 100, 100, 100, 100 };
-static int s_mic_failed, s_out_failed;
+static int s_mic_failed, s_mic_blocked, s_out_failed;
 static INIT_ONCE s_once = INIT_ONCE_STATIC_INIT;
 static const WAVEFORMATEX k_format = { WAVE_FORMAT_PCM, 1, RATE, RATE * 2, 2, 16, 0 };
 /* Run the Streets (rts_social.h): the speakers are fed in stereo, each talker at the gain and pan of the distance and
@@ -201,7 +202,7 @@ static int pad_held(void)
 {
     static const int sources[] = { INPUT_SRC_NONE, INPUT_SRC_BACK, INPUT_SRC_LEFT_STICK_CLICK,
                                    INPUT_SRC_RIGHT_STICK_CLICK, INPUT_SRC_DPAD_UP, INPUT_SRC_DPAD_DOWN };
-    int which = recomp_settings_get("online", "voice_pad", 0), slot;
+    int which = voice_pad_button(), slot;
     if (which <= 0 || which >= (int)(sizeof(sources) / sizeof(sources[0]))) return 0;
     for (slot = 0; slot < 4; slot++) {
         InputRaw raw;
@@ -371,6 +372,17 @@ static int open_mic(void)
     MMRESULT r;
     if (s_in) return 1;
     if (s_mic_failed) return 0;
+#if defined(__APPLE__)
+    {   /* macOS asks the player the first time a program wants the microphone, so here: at the first use of voice chat */
+        int allowed = host_macos_microphone();
+        if (!allowed) return 0;             /* its question is on the screen: look again at the next press */
+        if (allowed < 0) {
+            s_mic_failed = s_mic_blocked = 1;
+            fprintf(stderr, "[VOICE] macOS does not let the game use the microphone\n");
+            return 0;
+        }
+    }
+#endif
     r = waveInOpen(&s_in, WAVE_MAPPER, &k_format, 0, 0, CALLBACK_NULL);
     if (r != MMSYSERR_NOERROR) {
         s_in = NULL;
@@ -641,6 +653,14 @@ static BOOL CALLBACK start_once(PINIT_ONCE once, PVOID param, PVOID *ctx)
     return TRUE;
 }
 
+int voice_mic_blocked(char *out, int size)
+{
+    if (!s_mic_blocked) return 0;
+    snprintf(out, (size_t)size, "macOS blocks the microphone. Allow FFNY Online in System Settings > Privacy & Security > "
+                                "Microphone, then start the game again.");
+    return 1;
+}
+
 int voice_talking(int slot)
 {
     if (slot < 0 || slot >= SLOTS || !s_open || !s_heard[slot] || !s_slot_pct[slot]) return 0;
@@ -675,7 +695,26 @@ float voice_mic_meter(void) { return -1.0f; }
 int voice_player_volume(int slot) { (void)slot; return 100; }
 int voice_player_social_muted(int slot) { (void)slot; return 0; }
 void voice_set_player_volume(int slot, int percent) { (void)slot; (void)percent; }
+int voice_mic_blocked(char *out, int size) { (void)out; (void)size; return 0; }
 int voice_talking(int slot) { (void)slot; return 0; }
 int voice_sending(void) { return 0; }
 
 #endif
+
+int voice_no_keyboard(void)
+{
+#if defined(_WIN32) || !DEFJAM_ONLINE_POSIX
+    return 0;
+#else
+    /* a Deck names keyboards of its own (its buttons, Steam's controller), so Gaming Mode is asked first */
+    const char *desktop = getenv("XDG_CURRENT_DESKTOP");
+    return getenv("GAMESCOPE_WAYLAND_DISPLAY") != NULL || (desktop && strstr(desktop, "gamescope")) || !SDL_HasKeyboard();
+#endif
+}
+
+int voice_pad_button(void)
+{
+    int which = recomp_settings_get("online", "voice_pad", VOICE_PAD_AUTO);
+    if (which != VOICE_PAD_AUTO) return which;
+    return voice_no_keyboard() ? VOICE_PAD_RIGHT_STICK : VOICE_PAD_OFF;
+}

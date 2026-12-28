@@ -170,6 +170,9 @@ extern "C" void online_menu_on_funccall(const char *text)
 #include <sys/stat.h>
 #include <langinfo.h>
 #include <locale.h>
+#if defined(__APPLE__)
+#include <xlocale.h>            // newlocale, nl_langinfo_l
+#endif
 // A texture the screens hold: Release() asks the overlay to destroy it and frees it once that is done.
 struct ID3D11ShaderResourceView {
     ImTextureData *td;
@@ -219,10 +222,8 @@ static FILE *_wfopen(const wchar_t *w, const wchar_t *mode) { return fopen(os_na
 static DWORD GetModuleFileNameW(void *module, wchar_t *out, DWORD size)
 {
     char path[MAX_PATH * 2];
-    ssize_t n = readlink("/proc/self/exe", path, sizeof(path) - 1);
     (void)module;
-    if (n <= 0) return 0;
-    path[n] = 0;
+    if (!online_posix_program(path, (int)sizeof(path))) return 0;
     for (char *c = path; *c; c++) if (*c == '/') *c = '\\';
     return online_posix_to_wide(path, out, (int)size) ? (DWORD)wcslen(out) : 0;
 }
@@ -619,6 +620,25 @@ void ps_symbol(ImDrawList *dl, const Frame &f, float x, float y, char button)
 
 // A button glyph and its word, as in the game's header ("A SELECT"); PlayStation's symbol instead
 // of the letter with ui.button_icons (A cross, B circle, X square, Y triangle, LB L1, RB R1).
+std::string upper(const char *s);
+std::string setting_text(const char *key, const char *fallback);
+
+// What to hold to talk, as the player reads it: the controller's button when one is set (voice_pad), else the key.
+std::string talk_button()
+{
+    static const char *const names[] = { "", "BACK", "THE LEFT STICK IN", "THE RIGHT STICK IN", "D-PAD UP", "D-PAD DOWN" };
+    int b = voice_pad_button();
+    if (b <= 0 || b >= (int)(sizeof(names) / sizeof(names[0]))) return upper(setting_text("voice_key", "T").c_str());
+    return b == VOICE_PAD_BACK && ps_icons() ? "SHARE" : names[b];
+}
+
+// A room's line on how to talk: only with push-to-talk (an open microphone needs no button).
+void talk_hint(ImDrawList *dl, const Frame &f, float x, float y, Align align)
+{
+    if (recomp_settings_get("online", "voice", 1) != 1) return;
+    text(dl, f, g_title, 11, x, y, GREY, ("HOLD " + talk_button() + " TO TALK").c_str(), align, 0.8f);
+}
+
 float hint(ImDrawList *dl, const Frame &f, float x, float y, const char *button, const char *word)
 {
     bool ps = ps_icons();
@@ -1740,6 +1760,15 @@ int room_rb(int slot)
 {
     if (gallery_on()) return slot >= 0 && slot < NETPLAY_ROOM_SLOTS ? G.room_rb[slot] : -1;
     return netplay_room_rollback(slot);
+}
+// A player's system has no rollback (a Mac): this room's matches play in lockstep, and no restart changes it.
+bool room_rb_not_built(const NetRoom &r)
+{
+    for (int i = 0; i < r.player_count; i++) {
+        int v = room_rb(r.players[i].slot);
+        if (v >= 0 && (v & NETPLAY_RB_NOT_BUILT)) return true;
+    }
+    return false;
 }
 // The relay still has the room playing while this PC is back from the match (netplay_room_results_wait).
 bool results_wait(unsigned *slots)
@@ -5756,7 +5785,8 @@ void draw_hill(ImDrawList *dl, const Frame &f, const Pad &pad, const NetRoom &r)
     hx = 54, hy = 414;
     if (fight_on) hx += hint(dl, f, hx, hy, "y", "WATCH");
     else if (settings_ok) hx += hint(dl, f, hx, hy, "y", "ROOM SETTINGS");
-    hint(dl, f, hx, hy, "rb", "VOICE");
+    hx += hint(dl, f, hx, hy, "rb", "VOICE");
+    talk_hint(dl, f, hx, hy + 3, LEFT);
 
     if (pad.a && v.my_state == NETLINE_AWAY && !ready_for_room(r, fighter)) return;
     if (pad.x) choose_fighter(fighter);
@@ -5992,19 +6022,27 @@ void draw_room(ImDrawList *dl, const Frame &f, const Pad &pad, const NetRoom &r)
     bool rb_must = room_rb_must();
     bool rb_room = false, rb_any_on = false;
     std::string rb_off;
-    int rb_off_count = 0, rb_restart = 0;
+    int rb_off_count = 0, rb_restart = 0, rb_none = 0;
+    const bool rb_lockstep = room_rb_not_built(r);
     if (rb_must) {      // on the server's line, left of its name
-        const char *tag = "ROLLBACK";
+        const char *tag = rb_lockstep ? "LOCKSTEP" : "ROLLBACK";
         float tw = text_width(f, g_title, 9, tag);
         float right = 590 - (cur >= 0 ? text_width(f, g_title, 10, (upper(sv[cur].name) + " SERVER").c_str()) + 8 : 0);
         rect(dl, f, right - tw - 10, line_y - 1, tw + 10, 13, IM_COL32(0, 0, 0, 170), 4);
-        text(dl, f, g_title, 9, right - 5, line_y, GREEN, tag, RIGHT, 1.0f);
+        text(dl, f, g_title, 9, right - 5, line_y, rb_lockstep ? GREY : GREEN, tag, RIGHT, 1.0f);
+        bool rolls = false;         // two Macs: the tag says it; the line is for a player who is used to rollback
+        for (int i = 0; i < r.player_count; i++) {
+            int v = room_rb(r.players[i].slot);
+            if (v >= 0 && (v & 1)) rolls = true;
+        }
         if (r.phase == 0)
             for (int i = 0; i < r.player_count; i++) {
                 int v = room_rb(r.players[i].slot);
-                if (v < 0 || !(v & 2)) continue;
+                // while a system without rollback is in the room, a restart by another player changes nothing
+                if (v < 0 || !(rb_lockstep ? rolls && (v & NETPLAY_RB_NOT_BUILT) : v & 2)) continue;
                 rb_off += std::string(rb_off_count++ ? ", " : "") + (r.players[i].slot == r.you ? "you" : r.players[i].name);
-                rb_restart++;
+                if (rb_lockstep) rb_none++;
+                else rb_restart++;
             }
         if (rb_off_count) rb_room = rb_any_on = true;   // the restart line below
     } else if (lobby_caps() > 0 && (lobby_caps() & NETPLAY_CAP_ROLLBACK) && r.phase == 0) {
@@ -6017,14 +6055,17 @@ void draw_room(ImDrawList *dl, const Frame &f, const Pad &pad, const NetRoom &r)
             int v = room_rb(r.players[i].slot);
             if (v < 0 || (v & 1)) continue;
             rb_off += std::string(rb_off_count++ ? ", " : "") + (r.players[i].slot == r.you ? "you" : r.players[i].name);
-            if (v & 2) rb_restart++;
+            if (v & NETPLAY_RB_NOT_BUILT) rb_none++;
+            else if (v & 2) rb_restart++;
         }
     }
     if (rb_room && rb_any_on && rb_off_count && (!ranked || rb_must) && !(eight && worst > 150)) {
         char line[160];
         bool you_only = rb_off_count == 1 && rb_off == "you";
         if (eight && rb_off_count > 2) rb_off = std::to_string(rb_off_count) + " players";     // the cards say who
-        if (rb_restart == rb_off_count)
+        if (rb_none)        // whoever else has it off: this alone decides, and nobody can change it
+            snprintf(line, sizeof(line), "NO ROLLBACK ON A MAC YET: THIS MATCH PLAYS IN LOCKSTEP");
+        else if (rb_restart == rb_off_count)
             snprintf(line, sizeof(line), "%s MUST RESTART THE GAME FOR ROLLBACK: THIS MATCH PLAYS IN LOCKSTEP",
                      upper(rb_off.c_str()).c_str());
         else
@@ -6169,8 +6210,8 @@ void draw_room(ImDrawList *dl, const Frame &f, const Pad &pad, const NetRoom &r)
         }
         if (rb_room) {      // rollback (build 46): this player's next match, as its PC reports it
             int v = room_rb(p.slot);
-            if (v >= 0 && (!rb_must || (v & 2))) {  // build 52, mandatory: only a game that must restart
-                const char *tag = (v & 1) ? "ROLLBACK" : rb_must ? "RESTART" : "LOCKSTEP";
+            if (v >= 0 && (!rb_must || (v & (rb_lockstep ? NETPLAY_RB_NOT_BUILT : 2)))) {  // build 52, mandatory: only a game that must restart
+                const char *tag = (v & 1) ? "ROLLBACK" : rb_must && !rb_lockstep ? "RESTART" : "LOCKSTEP";
                 float tw = text_width(f, g_title, 9, tag);
                 float ty = ranked ? y + 148 : y + 22;
                 rect(dl, f, x + w - tw - 14, ty, tw + 10, 14, IM_COL32(0, 0, 0, 160), 4);
@@ -6340,7 +6381,7 @@ void draw_room(ImDrawList *dl, const Frame &f, const Pad &pad, const NetRoom &r)
     } else if (r.player_count < 2) text(dl, f, g_hand, 15, 320, my, ORANGE, "Waiting for another player...", CENTER, 0.8f);
     else if (red_ping && !ready && !ranked)
         text(dl, f, g_hand, 15, 320, my, IM_COL32(235, 70, 60, 255),
-             eight && !rb_room ? "High ping: the fight may stutter." : "High ping: the fight may stutter. Rollback helps: Settings > Online",
+             (eight && !rb_room) || rb_lockstep ? "High ping: the fight may stutter." : "High ping: the fight may stutter. Rollback helps: Settings > Online",
              CENTER, 0.8f, 540);
     else if (ranked) {
         char why[96];
@@ -6409,6 +6450,7 @@ void draw_room(ImDrawList *dl, const Frame &f, const Pad &pad, const NetRoom &r)
     if (host && !ready) hx += hint(dl, f, hx, hy, "y", "ROOM SETTINGS");
     hx += hint(dl, f, hx, hy, "rb", "VOICE");
     hint(dl, f, hx, hy, "b", ranked ? ranked_leave_hint(ri) : "LEAVE ROOM");
+    talk_hint(dl, f, 586, 409, RIGHT);
     if (!ready) delay_room_line(dl, f);      // build 76: the input delay this room would play with
 
     if (pad.a && !ready && fighter >= 0 && fighter_blocked(r, fighter)) {
@@ -6450,7 +6492,7 @@ void draw_voice(ImDrawList *dl, const Frame &f, const Pad &pad, const NetRoom &r
     if (r.in_room)
         for (int i = 0; i < r.player_count && n_others < NETPLAY_ROOM_SLOTS; i++)
             if (r.players[i].slot != r.you) others[n_others++] = i;
-    static const char *const pads[] = { "OFF", "BACK", "LEFT STICK CLICK", "RIGHT STICK CLICK", "D-PAD UP", "D-PAD DOWN" };
+    static const char *const pads[] = { "OFF", "BACK", "LEFT STICK CLICK", "RIGHT STICK CLICK", "D-PAD UP", "D-PAD DOWN", "AUTOMATIC" };
     // the settings, QUICK CHAT LINES, DIRECT CONNECTION (P2P, build 90), the players, BACK
     const int fixed = 7, rows = fixed + n_others + 1;
     int p2p = recomp_settings_get("online", "p2p_direct", 0);
@@ -6479,14 +6521,14 @@ void draw_voice(ImDrawList *dl, const Frame &f, const Pad &pad, const NetRoom &r
     int step = pad.right ? 1 : pad.left ? -1 : 0;
     int mode = recomp_settings_get("online", "voice", 1), vol = recomp_settings_get("online", "voice_volume", 100);
     int mic = recomp_settings_get("online", "voice_mic_volume", 100), agc = recomp_settings_get("online", "voice_auto_level", 1);
-    int vpad = recomp_settings_get("online", "voice_pad", 0);
+    int vpad = recomp_settings_get("online", "voice_pad", VOICE_PAD_AUTO);
     if (step) {
         switch (S.voice_sel) {
         case 0: recomp_settings_set("online", "voice", (mode + step + 3) % 3); break;
         case 1: recomp_settings_set("online", "voice_volume", std::max(0, std::min(200, vol + step * 10))); break;
         case 2: recomp_settings_set("online", "voice_mic_volume", std::max(0, std::min(400, mic + step * 10))); break;
         case 3: recomp_settings_set("online", "voice_auto_level", agc ? 0 : 1); break;
-        case 4: recomp_settings_set("online", "voice_pad", (vpad + step + 6) % 6); break;
+        case 4: recomp_settings_set("online", "voice_pad", (vpad + step + 7) % 7); break;
         case 5: break;      // QUICK CHAT LINES: A opens its page
         case 6:             // DIRECT CONNECTION: on asks first (the IP notice), off at once
             if (p2p) recomp_settings_set("online", "p2p_direct", 0);
@@ -6502,12 +6544,12 @@ void draw_voice(ImDrawList *dl, const Frame &f, const Pad &pad, const NetRoom &r
         vol = recomp_settings_get("online", "voice_volume", 100);
         mic = recomp_settings_get("online", "voice_mic_volume", 100);
         agc = recomp_settings_get("online", "voice_auto_level", 1);
-        vpad = recomp_settings_get("online", "voice_pad", 0);
+        vpad = recomp_settings_get("online", "voice_pad", VOICE_PAD_AUTO);
         p2p = recomp_settings_get("online", "p2p_direct", 0);
     }
 
     page_title(dl, f, "VOICE CHAT");
-    std::string key = setting_text("voice_key", "T");
+    std::string key = talk_button();
     // a room's players add rows (a full King of the Hill room nine): from eight rows on they get closer
     // together, so the rows and the microphone's meter end above the hints
     float row_step = rows > 7 ? 300.0f / rows : 39, row_h = row_step - 5;
@@ -6537,7 +6579,8 @@ void draw_voice(ImDrawList *dl, const Frame &f, const Pad &pad, const NetRoom &r
             snprintf(value, sizeof(value), agc ? "ON  (quiet microphones louder)" : "OFF");
         } else if (i == 4) {
             snprintf(label, sizeof(label), "TALK BUTTON ON THE CONTROLLER");
-            snprintf(value, sizeof(value), "%s", pads[vpad >= 0 && vpad < 6 ? vpad : 0]);
+            snprintf(value, sizeof(value), vpad == VOICE_PAD_AUTO ? "%s  (%s)" : "%s", pads[vpad >= 0 && vpad < 7 ? vpad : 0],
+                     pads[voice_pad_button()]);
         } else if (i == 5) {
             snprintf(label, sizeof(label), "QUICK CHAT");
             snprintf(value, sizeof(value), "THE EIGHT LINES");
@@ -6569,7 +6612,11 @@ void draw_voice(ImDrawList *dl, const Frame &f, const Pad &pad, const NetRoom &r
               "and it holds in any room until you close the game.");
     // the microphone's level, under the rows
     float meter = voice_mic_meter(), my = 80 + rows * row_step + 6;
-    if (meter >= 0.0f) {
+    char blocked[160];
+    if (!gallery_on() && voice_mic_blocked(blocked, sizeof(blocked))) {
+        text(dl, f, g_title, 10, 52, my, RED, "macOS blocks the microphone. Allow it in System Settings,");
+        text(dl, f, g_title, 10, 52, my + 13, RED, "Privacy & Security, Microphone. Then start the game again.");
+    } else if (meter >= 0.0f) {
         text(dl, f, g_title, 10, 52, my, GREY, meter > 0.95f ? "YOUR MICROPHONE: TOO LOUD" : "YOUR MICROPHONE");
         rect(dl, f, 52, my + 14, 266, 9, IM_COL32(255, 255, 255, 30), 4);
         rect(dl, f, 52, my + 14, 266 * meter, 9, meter > 0.95f ? RED : GREEN, 4);
@@ -7220,6 +7267,8 @@ void gallery_step()
                                          "room-rollback", "room-rollback-restart", "room-rollback-all",
                                          // build 52: rollback everywhere (the server's ROLLBACK tag, a restart)
                                          "room-rollback-mandatory", "room-rollback-mandatory-restart", "hub-rollback-mandatory",
+                                         // build 131: a player on a Mac, which has no rollback yet
+                                         "room-rollback-mac", "room-rollback-mac-mandatory",
                                          // build 46: the server allows rollback again (the notice)
                                          "hub-rollback-restart",
                                          // the Social Update: the quick-chat wheel in a room, its lines' page
@@ -7966,6 +8015,16 @@ void gallery_step()
         G.rollback = G.rb_must = true;
         G.room_rb[0] = G.room_rb[2] = 1;
         G.room_rb[1] = p == "room-rollback-mandatory-restart" ? 2 : 1;
+        for (int i = 0; i < 3; i++) G.room_pings[i] = 30 + 12 * i;
+    }
+    else if (p == "room-rollback-mac" || p == "room-rollback-mac-mandatory") {
+        // build 131: Ben plays on a Mac, whose build has no rollback: the match plays in lockstep, no restart asked
+        S.page = HUB;
+        G.room = sample_room(3, 4, 3);
+        G.rollback = true;
+        G.rb_must = p == "room-rollback-mac-mandatory";
+        G.room_rb[0] = G.room_rb[2] = 1;
+        G.room_rb[1] = NETPLAY_RB_NOT_BUILT;
         for (int i = 0; i < 3; i++) G.room_pings[i] = 30 + 12 * i;
     }
     else if (p == "hub-rollback-mandatory") { S.page = HUB; S.hub_sel = 0; S.quick_mode = 0; }   // build 52: its notice

@@ -1203,3 +1203,12 @@ def test_a_repair_puts_back_a_damaged_or_missing_copy_of_the_game(tmp_path):
     assert setup.placed_copy_is_wrong()
     setup.place_executable()
     assert copy.read_bytes() == b'the game' and not setup.placed_copy_is_wrong()
+
+
+def test_a_setup_from_a_branch_that_is_no_release_says_so():
+    """A tester's setup called itself build 129 with build 130's code: the branch came before the commit that raises the number."""
+    ci = {'GITHUB_ACTIONS': 'true', 'GITHUB_REF_TYPE': 'branch'}
+    for name, test in (('main', False), ('release/platforms', False), ('ci/linux', True), ('28/merge', True), ('mainly', True)):
+        assert package.is_test_build(dict(ci, GITHUB_REF_NAME=name)) is test, name
+    assert not package.is_test_build(dict(ci, GITHUB_REF_TYPE='tag', GITHUB_REF_NAME='v1.1.0'))
+    assert not package.is_test_build({})        # a release packed by hand from a clean checkout, as on Windows today

@@ -139,6 +139,11 @@ endif()
 set(XBOXRECOMP_CONTIG_MB 192 CACHE STRING "Contiguous window (MB)" FORCE)
 set(XBOXRECOMP_RAM_REPORT_MB 128 CACHE STRING "RAM the game is told it has (MB)" FORCE)
 # Builds all runtime libraries and provides the 'xboxrecomp' umbrella target.
+# Compilers for arm64 join a multiplication and an addition into one rounding unless told not to; x86-64 does not, so the
+# toolkit's libraries are told too (the game target has it below).
+if(NOT MSVC)
+    add_compile_options(-ffp-contract=off)
+endif()
 add_subdirectory(${XBOXRECOMP_DIR} ${CMAKE_BINARY_DIR}/xboxrecomp)
 
 # Whether the toolkit's texture loader takes wide slabs, which the Mods page reports (pc_mods.cpp).
@@ -198,6 +203,7 @@ if(DEFJAM_BUILD_GAME)
         src/recomp_manual.c
         src/detmath/detmath.c
         src/detmath/detmath_select.c
+        src/detmath/arith_print.c
         ${HOST_SOURCES}
         ${HOOK_SOURCES}
         ${PATCH_SOURCES}
@@ -231,9 +237,25 @@ if(DEFJAM_BUILD_GAME)
             -fno-strict-aliasing -fwrapv -ffp-contract=off -g)
         # FFNY Online's online play (relay, hub, accounts, updater, bug reports) on Linux and macOS:
         # the Windows code through net_compat.h / host_posix_files.h, libcurl and OpenSSL. OFF builds
-        # the old stubs (no online play) for a system where it does not work yet.
+        # the old stubs (no online play). macOS brings all of it: its own libcurl, and CommonCrypto and
+        # the Security framework where Linux uses OpenSSL, so the setup downloads nothing for it.
         option(DEFJAM_ONLINE_POSIX "Online play on Linux/macOS" ON)
-        if(DEFJAM_ONLINE_POSIX)
+        if(DEFJAM_ONLINE_POSIX AND APPLE)
+            # By name: the SDK's libcurl, never a package manager's, whatever the find paths are.
+            target_compile_definitions(${PROJECT_NAME} PRIVATE DEFJAM_ONLINE_POSIX=1)
+            target_link_libraries(${PROJECT_NAME} PRIVATE curl "-framework Security" "-framework CoreFoundation"
+                                  "-framework AVFoundation")
+            # Voice chat's microphone: macOS takes the reason it shows the player from the program's own Info.plist.
+            # The game is a bare program, so the plist is a section of it, and the signature must be made again to
+            # cover it (the linker's own leaves it out). No codesign: the game works, only without a microphone.
+            set(DEFJAM_GAME_PLIST "${CMAKE_BINARY_DIR}/macos-game-Info.plist")
+            configure_file(cmake/macos-game-Info.plist.in "${DEFJAM_GAME_PLIST}" @ONLY)
+            target_link_options(${PROJECT_NAME} PRIVATE "LINKER:-sectcreate,__TEXT,__info_plist,${DEFJAM_GAME_PLIST}")
+            set_property(TARGET ${PROJECT_NAME} APPEND PROPERTY LINK_DEPENDS "${DEFJAM_GAME_PLIST}")
+            add_custom_command(TARGET ${PROJECT_NAME} POST_BUILD
+                COMMAND /usr/bin/codesign --force --sign - --identifier online.defjam.ffny.game
+                        "$<TARGET_FILE:${PROJECT_NAME}>" || ${CMAKE_COMMAND} -E true VERBATIM)
+        elseif(DEFJAM_ONLINE_POSIX)
             find_package(CURL REQUIRED)
             find_package(OpenSSL REQUIRED COMPONENTS Crypto)
             target_compile_definitions(${PROJECT_NAME} PRIVATE DEFJAM_ONLINE_POSIX=1)

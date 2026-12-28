@@ -31,6 +31,7 @@
 #include "d3d8_vk.h"
 #endif
 #include "pc_settings.h"
+#include "voice.h"
 #include "pc_input.h"
 #include "graphics_mod.h"
 #include "custom_music.h"
@@ -62,7 +63,7 @@ static const char *const k_voice[] = { "off", "push_to_talk", "open", NULL };
 static const char *const k_graphics_preset[] = { "performance", "quality", NULL };
 static const char *const k_music_mode[] = { "auto", "mine", "mix", "original", NULL };
 static const char *const k_music_sort[] = { "custom", "name", "artist", "added", NULL };   /* musiclib::Sort */
-static const char *const k_voice_pad[] = { "off", "back", "left_stick", "right_stick", "dpad_up", "dpad_down", NULL };
+static const char *const k_voice_pad[] = { "off", "back", "left_stick", "right_stick", "dpad_up", "dpad_down", "auto", NULL };
 static const char *const k_ws_hud[] = { "auto", "edges", "centered", NULL };
 static const char *const k_ws_cutscenes[] = { "authored", "fill", NULL };
 static const char *const k_ws_fill[] = { "blur", "black", NULL };
@@ -142,9 +143,10 @@ static RecompSetting g_display_settings[] = {
       "key below) or open (sends while you speak; use a headset)." },
     { "online", "voice_key", RECOMP_SETTING_STRING, 0, 0, 0, NULL, NULL, 0,
       "The push-to-talk key: a letter or digit, F1-F12, Tab, CapsLock, LAlt, Mouse4 or Mouse5.", "T" },
-    { "online", "voice_pad", RECOMP_SETTING_ENUM, 0, 0, 0, k_voice_pad, NULL, 0,
-      "Push to talk on the controller as well: off, back, left_stick or right_stick (a click), dpad_up or "
-      "dpad_down. The game sees the press too." },
+    { "online", "voice_pad", RECOMP_SETTING_ENUM, VOICE_PAD_AUTO, 0, 0, k_voice_pad, NULL, 0,
+      "Push to talk on the controller as well: off, back, left_stick or right_stick (a click), dpad_up, dpad_down or "
+      "auto (right_stick on a Steam Deck in Gaming Mode and where no keyboard is connected, else off). The game sees the "
+      "press too; it does nothing with the right stick's click." },
     { "online", "voice_volume", RECOMP_SETTING_INT, 100, 0, 200, NULL, NULL, 0,
       "Volume of the other players' voices in percent; 0 mutes them." },
     { "online", "voice_mic_volume", RECOMP_SETTING_INT, 100, 0, 400, NULL, NULL, 0,
@@ -809,6 +811,17 @@ static int has_arg(const char *flag)
 }
 #endif
 
+/* The test fight (fight_check.h): its switch, read before anything else reads the environment. */
+int pc_settings_fight_check_asked(void)
+{
+#if defined(_WIN32)
+    const char *cmd = GetCommandLineA();
+    return cmd && strstr(cmd, "--fight-check") != NULL;
+#else
+    return has_arg("--fight-check");
+#endif
+}
+
 #if defined(_WIN32)
 /* One FFNY Online at a time in a Windows session (owner, 2026-11-02): a second start -- the
  * launcher again, the desktop shortcut, the exe itself, another install -- shows the running one
@@ -1315,6 +1328,8 @@ int pc_settings_init(void)
                     wine.release);
 #if defined(__linux__)
         fprintf(stderr, "[SYSTEM] the Linux build\n");
+#elif defined(__APPLE__)
+        fprintf(stderr, "[SYSTEM] the Mac build\n");
 #endif
     }
     check_started_outside_launcher(have_root);

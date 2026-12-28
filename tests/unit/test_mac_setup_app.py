@@ -159,7 +159,8 @@ def test_the_words_are_plain_and_true():
     for text in [*WORDS, *split_swift(LAUNCHER)[1], README]:
         assert '\u2014' not in text and 'Def Jam Recompiled' not in text and 'Def Jam Setup' not in text, text
         assert not re.search(r'\bWindows\b|\bPC\b|OneDrive|\bdump\b', re.sub(r'--dump|https://\S+', '', text)), text
-    assert any('Online play on Mac is coming later' in w for w in WORDS) and 'Online play on Mac is coming later' in README
+    assert not any('coming later' in w for w in WORDS) and 'coming later' not in README
+    assert any('other Mac players for now' in w for w in WORDS) and 'other Mac players for now' in README
     for step in ('Open Anyway', 'Privacy & Security'):
         assert any(step in w for w in WORDS) and step in README
     # Apple's tools are explained in the app and in the note; the Terminal is only the last resort in the app.
@@ -168,19 +169,17 @@ def test_the_words_are_plain_and_true():
     assert platforms['macos-arm64']['artifact'] == '.dmg'
 
 
-def test_the_first_public_linux_version_is_offline_and_says_so():
-    linux = ENGINE.split("overrides = [self.imgui_override(build_dir), *self.bundled_overrides()]", 1)[1].split('elif IS_WINDOWS:', 1)[0]
-    assert "overrides.append('-DDEFJAM_ONLINE_POSIX=OFF')" in linux
-    assert 'Online play on Linux is coming later.' in (ROOT / 'src/hooks/pc_ui.cpp').read_text(encoding='utf-8')
+def test_linux_is_built_with_online_play_and_says_how():
+    assert "'-DDEFJAM_ONLINE_POSIX=ON'" in ENGINE.split('def linux_overrides', 1)[1].split('def build_shared', 1)[0]
     window = (ROOT / 'src/app_linux/main.cpp').read_text(encoding='utf-8')
-    assert 'Online play on Linux is coming later.' in window and 'Sign in with Discord' not in window
+    assert 'Sign in with Discord' in window and 'coming later' not in window
 
 
 def test_the_launcher_shows_nothing_online_without_online_play():
     ui = (ROOT / 'src/hooks/pc_ui.cpp').read_text(encoding='utf-8')
     saves = (ROOT / 'src/hooks/pc_launcher_saves.inc').read_text(encoding='utf-8')
     assert 'static constexpr bool k_online_built = FFNY_ONLINE_BUILT;' in ui
-    assert 'Online play on Mac is coming later.' in ui and "'-DDEFJAM_ONLINE_POSIX=OFF'" in ENGINE
+    assert 'This copy was built without online play.' in ui and "'-DDEFJAM_ONLINE_POSIX=ON'" in ENGINE
     launcher = ui.split('static UiResult draw_launcher(', 1)[1].split('\nUiResult ui_draw(', 1)[0]
     # Each of these is on a line, or in a block, that asks first.
     guarded, inside, depth = [], False, 0

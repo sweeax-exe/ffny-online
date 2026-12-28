@@ -588,7 +588,9 @@ int netplay_room_results_wait(unsigned *slots);
 int netplay_maintenance(char *text, int size);
 /* A room member's rollback (relay slot), as its PC reports it every two seconds in a room (build 46 on):
  * -1 not known; else bit 0 it rolls back in the next match, bit 1 its setting is on but its session runs
- * without rollback (a restart would use it). A match rolls back only when every player's bit 0 is set. */
+ * without rollback (a restart would use it), bit 2 its system has no rollback (a Mac). A match rolls back only when
+ * every player's bit 0 is set. */
+#define NETPLAY_RB_NOT_BUILT 4
 int netplay_room_rollback(int slot);
 
 /* From automatch: the agreed match is about to be set up (every PC reaches this point at the

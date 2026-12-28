@@ -625,6 +625,7 @@ int host_posix_run(int (*game_main)(void))
         return game_main();
     }
     s_have_video = 1;
+    SDL_SetHint(SDL_HINT_ENABLE_SCREEN_KEYBOARD, "0");      /* the overlay takes text all the time; chat has its own keys */
     s_call_event = SDL_RegisterEvents(5);
     s_game_main = game_main;
 

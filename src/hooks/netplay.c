@@ -52,6 +52,7 @@
 #include "recomp_settings.h"
 #include "pc_settings.h"
 #include "updater.h"
+#include "online_platform.h"
 #include "automatch.h"
 #include "online_data.h"
 #include "account.h"
@@ -2271,12 +2272,16 @@ static void send_hello(void)
     memcpy(b + n, N.name, (size_t)len); n += len;
     {   /* since build 26: the build number, so the relay can turn away builds older than the published one */
         int build = updater_local_build();
-        if (build > 0) {
+        if (build > 0 || ONLINE_PLATFORM) {
             uint32_t content = N.content;   /* build 94: the print the build field holds, not a second reading */
             put32(b + n, (uint32_t)build); n += 4;
             /* build 72: the content print after the build number, only with content packs (relays
              * before it refuse the longer HELLO; a PC without such packs sends what it sent before) */
-            if (content) { put32(b + n, content); n += 4; }
+            if (content || ONLINE_PLATFORM) { put32(b + n, content); n += 4; }
+#if ONLINE_PLATFORM
+            /* every system but Windows says which it is; the relay's switches decide whom it meets (docs/crossplay.md) */
+            b[n++] = ONLINE_PLATFORM;
+#endif
         }
     }
     send_raw(b, n);
@@ -6021,6 +6026,10 @@ static void on_packet(const uint8_t *b, int len)
                 snprintf(ping_why, sizeof(ping_why), "Your ping (%d ms) is over this room's MAX PING: try a closer server or another room.", N.rtt_ms);
                 text = ping_why;
             }
+#if ONLINE_PLATFORM
+            if (code == 14)     /* this system is closed on the relay, or the relay does not know it yet */
+                text = "FFNY Online isn't open for " ONLINE_PLATFORM_NAME " right now. News: discord.gg/zCZKVDnKaP";
+#endif
             if (code == 8 && N.pend_len && N.pend[5] == T_TPICK) text = "That stage can't be picked now.";
             {   /* build 86: a relay's own sentence for a refusal (Run the Streets: closed test, sign in, the check),
                  * after the code; "not allowed" alone keeps the client's own text */
@@ -6678,12 +6687,7 @@ static void build_fingerprint_of(uint8_t out[8], uint32_t content)
      * meets only copies like it. RECOMP_TEST_DETMATH_SAME_FP=1 (tests) lets it meet the others on
      * purpose, to measure the desync the libm difference causes. */
     if (recomp_detmath_mode() == 0 && !getenv("RECOMP_TEST_DETMATH_SAME_FP")) h2 = mix32(h2 ^ 0x444D3000u);
-#if !defined(_WIN32)
-    /* Linux and macOS meet only each other until cross-play with Windows is switched on (the owner's call,
-     * after the cross-platform replay check, tests/crossplatform): the same build number on another
-     * system is another fingerprint. RECOMP_TEST_CROSSPLAY=1 (tests) lets such a copy meet Windows copies. */
-    if (!getenv("RECOMP_TEST_CROSSPLAY")) h2 = mix32(h2 ^ 0x504F5358u);    /* "POSX" */
-#endif
+    /* The same on every system: which of them meet is the relay's switch (docs/crossplay.md), by HELLO's platform. */
     /* FFNY Online's community content (pc_content.c): a PC with `content` packs (new fighters,
      * clothing, venues) only meets PCs with the same set. None: the fingerprint builds before
      * 72 had. Replacements and language packs never count. */
@@ -6928,11 +6932,13 @@ int netplay_room_ping(int slot)
 
 /* This PC's rollback byte for P_PINGINFO: bit 0 when it rolls back in the next match as far as it
  * decides (the setting on for this session and the relay allowing it, as START sets peer_rb), bit 1 when
- * the setting is on but this session runs without it (a restart would use it). */
+ * the setting is on but this session runs without it (a restart would use it), bit 2 when its build cannot roll back
+ * at all (a Mac: no restart helps; builds before 131 show nothing for it, or "rollback off"). */
 static int room_rollback_flags(void)
 {
     int allowed = N.relay_caps > 0 && (N.relay_caps & CAPS_ROLLBACK);
     if (!allowed) return 0;
+    if (!rollback_in_build()) return NETPLAY_RB_NOT_BUILT;
     if (rb_server_decides())    /* build 52: the server decides by the room's mode */
         return this_pc_rolls_back() ? 1 : rb_mandatory_here() && !rollback_wanted() ? 2 : 0;
     return this_pc_rolls_back() ? 1 : rollback_setting_idle() ? 2 : 0;
@@ -8413,6 +8419,8 @@ static void rb_off_reasons(void)
             snprintf(who, sizeof(who), "player %d", i + 1);
         if (N.peer_rb_off[i])       /* build 110 */
             snprintf(why, sizeof(why), "set Rollback: Off");
+        else if (i == N.pos ? !rollback_in_build() : rb > 0 && (rb & NETPLAY_RB_NOT_BUILT))
+            snprintf(why, sizeof(why), "plays on a system without rollback");
         else if (i == N.pos && N.peer_rb_must[i] && !rollback_wanted())
             snprintf(why, sizeof(why), "started without rollback (a restart turns it on)");
         else if (i == N.pos && rb_server_decides() && !N.peer_rb_must[i])

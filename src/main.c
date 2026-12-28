@@ -73,6 +73,7 @@ __declspec(dllexport) int AmdPowerXpressRequestHighPerformance = 1;
 #include "hooks/hang_watch.h"
 #include "hooks/recorder.h"
 #include "hooks/run_end.h"
+#include "hooks/fight_check.h"
 #include "hooks/pc_language.h"
 
 /*
@@ -788,6 +789,7 @@ static int host_main(void)
      * behind two writers doing single-character system calls. */
     setvbuf(stdout, NULL, _IOFBF, 1 << 16);
     setvbuf(stderr, NULL, _IOFBF, 1 << 16);
+    { extern int pc_settings_fight_check_asked(void); fight_check_begin(pc_settings_fight_check_asked()); }
     { extern void input_latency_start(void); input_latency_start(); }
     { extern void input_consumption_start(void); input_consumption_start(); }
 

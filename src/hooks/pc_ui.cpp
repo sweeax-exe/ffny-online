@@ -72,6 +72,8 @@ extern "C" {
 #include "pc_ui_internal.h"
 #include "netplay.h"
 #include "netplay_servers.h"
+#include "rollback.h"
+#include "fight_check.h"
 #include "account.h"
 #include "sign_in_qr.h"
 #include "account_pw.h"
@@ -104,7 +106,7 @@ extern "C" int texture_pack_active(void);      // xboxrecomp/src/nv2a/texture_pa
 #endif
 static constexpr bool k_online_built = FFNY_ONLINE_BUILT;
 #if defined(__APPLE__)
-#define OFFLINE_LINE "Online play on Mac is coming later."
+#define OFFLINE_LINE "This copy was built without online play."
 #elif defined(__linux__)
 #define OFFLINE_LINE "Online play on Linux is coming later."
 #else
@@ -956,6 +958,10 @@ static void offline_countdown_setting()
 // side: that fight plays with input delay; both games decide it from the same START data (P_RTT).
 static void rollback_choice_setting()
 {
+    if (!rollback_in_build()) {     // a Mac: nothing to choose
+        ImGui::TextDisabled("Fights on a Mac use input delay. Rollback is not there on Mac yet.");
+        return;
+    }
     settings_group("online", { "rollback_choice" });
     ImGui::TextDisabled("Off: always use input delay: steadier, a bit slower to respond.");
 }
@@ -1992,7 +1998,12 @@ static void voice_settings()
     settings_group("online", { "voice", "voice_key", "voice_pad", "voice_volume", "voice_mic_volume", "voice_auto_level" });
     {
         float meter = voice_mic_meter();
-        if (meter >= 0.0f) {
+        char blocked[160];
+        if (voice_mic_blocked(blocked, sizeof(blocked))) {
+            ImGui::PushTextWrapPos(0.0f);
+            ImGui::TextColored(k_gold, "%s", blocked);
+            ImGui::PopTextWrapPos();
+        } else if (meter >= 0.0f) {
             ImGui::ProgressBar(meter, ImVec2(ImGui::GetFontSize() * 16, 0), "your microphone");
             ImGui::SameLine();
             ImGui::TextDisabled(meter > 0.95f ? "too loud: lower your microphone volume" : "");
@@ -2317,6 +2328,17 @@ static void page_maintenance(UiMode mode)
 
 static void page_debug(UiMode mode)
 {
+#ifndef DEFJAM_APP
+    if (mode == UI_LAUNCHER) {
+        static bool failed;
+        ImGui::SeparatorText("Test fight");
+        if (ImGui::Button("Record the test fight")) failed = !fight_check_start();
+        ImGui::TextWrapped("Plays one fixed fight by itself, about two minutes with the start, then opens the folder with one "
+                           "file: send us that file. It shows whether this computer calculates a fight exactly as others do. "
+                           "Your saves and settings are not touched. Please leave the game alone until it closes.");
+        if (failed) ImGui::TextColored(k_gold, "The test fight could not be started.");
+    }
+#endif
     ImGui::SeparatorText("Developer tools");
     settings_group("debug", {"unlock_all"});
     ImGui::TextWrapped("For testing: unlocks fighters and venues and can save the change to your profile. "
@@ -2952,6 +2974,8 @@ static void game_card(ImVec2 a, ImVec2 b, float s, UiResult &result)
 
 #if defined(_WIN32)
 #define UPDATE_SIZE "55"
+#elif defined(__APPLE__)
+#define UPDATE_SIZE "80"
 #else
 #define UPDATE_SIZE "160"
 #endif
@@ -3137,7 +3161,7 @@ static void page_basics_online()
     settings_group("online", { "hill_watch", "name_tags", "perfect_banner", "delay_display" });
     // build 52: while the server makes rollback mandatory (its last answer, kept) there is no choice to offer
     // (build 120: also before the first answer, as rollback.c's server_mandates)
-    if (!recomp_settings_get("online", "rollback_known", 0) ||
+    if (!rollback_in_build() || !recomp_settings_get("online", "rollback_known", 0) ||
         (recomp_settings_get("online", "rollback_server", 0) && recomp_settings_get("online", "rollback_modes", 0))) {
         rollback_choice_setting();      // build 110: the player's own On / Off
     } else {

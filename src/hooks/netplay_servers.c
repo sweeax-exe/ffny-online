@@ -11,6 +11,7 @@
 
 #include "netplay.h"
 #include "netplay_servers.h"
+#include "online_platform.h"
 #include "fighter_modes.h"
 #include "recomp_settings.h"
 #include "pc_settings.h"
@@ -182,6 +183,7 @@ static void run_round(void)
                 b[0] = 'D'; b[1] = 'J'; b[2] = 'N'; b[3] = 'P'; b[4] = 1; b[5] = STATUS_TYPE;
                 b[6] = (uint8_t)nonce; b[7] = (uint8_t)(nonce >> 8); b[8] = (uint8_t)(nonce >> 16); b[9] = (uint8_t)(nonce >> 24);
                 memcpy(b + 10, print, 8);   /* waiting and idle count this build's players */
+                b[18] = ONLINE_PLATFORM;    /* ... whom this system meets; 0 on Windows (docs/crossplay.md) */
                 sent[i][k] = last_send = now_ms();
                 sendto(s, (const char *)b, STATUS_LEN, 0, (const struct sockaddr *)&addr[i], sizeof(addr[i]));
             }
@@ -599,6 +601,7 @@ static void list_round(void)
                                          * bit 28 (build 91): to the relays beyond the first three too */
         if (rts_access()) req[22] |= 1; /* caps bit 24 (build 91): Run the Streets rooms too, for a player who has the
                                          * mode; the relay it is joined on checks the access itself */
+        req[23] = ONLINE_PLATFORM;      /* rooms this system may enter only; 0 on Windows */
         sendto(s, (const char *)req, (int)sizeof(req), 0, (const struct sockaddr *)&addr[i], sizeof(addr[i]));
         open++;
     }
@@ -746,6 +749,7 @@ static void players_round(void)
         /* build 96: the flags word after the build (not CAPS bits; an older relay took zeros only there):
          * the listed players' rooms, and Run the Streets rooms named too for a player who has the mode */
         req[18] = (uint8_t)(NETPLAY_PLAYERLIST_ROOMS | (rts_access() ? NETPLAY_PLAYERLIST_RTS : 0u));
+        req[19] = ONLINE_PLATFORM;      /* the word's bits 8 to 15: the players this system meets; 0 on Windows */
         sendto(s, (const char *)req, (int)sizeof(req), 0, (const struct sockaddr *)&addr[i], sizeof(addr[i]));
         open++;
     }
@@ -1556,6 +1560,7 @@ static void rings_round(void)
         }
         nonce[i] = ((uint32_t)GetTickCount() * 2654435789u) ^ ((uint32_t)GetCurrentProcessId() << 6) ^ (uint32_t)(i + 11);
         len = rings_build_request(req, (int)sizeof(req), nonce[i], print, caps);
+        if (len > 22) req[22] = ONLINE_PLATFORM;        /* after the caps; 0 on Windows (docs/crossplay.md) */
         sendto(s, (const char *)req, len, 0, (const struct sockaddr *)&addr[i], sizeof(addr[i]));
         open++;
     }

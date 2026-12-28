@@ -31,12 +31,15 @@ struct Install
     bool found = false;
     fs::path base, app, data;
     int build = 0;                  // what is installed: the first line of its config/remaster-version.txt
+    bool offline = false;           // the first public Linux version, which has no online play
 };
 
 // Command line, environment and payload. "" or why this program cannot work.
 std::string start(int argc, char **argv);
 extern std::string mode;            // "", "--background-update" or "--manage"
 int build();                        // the build this program carries
+bool newer_than(const Install &where);      // UPDATE is offered: a higher build, or the same one with online play
+std::string build_name();           // for the screen: "130", or "130 (test 1a2b3c4)" from a branch that is no release
 bool steam_deck();                  // SteamOS: it has a Gaming Mode to go back to
 fs::path logs();
 std::string friendly(const fs::path &path);         // ~/Games/... for the screen

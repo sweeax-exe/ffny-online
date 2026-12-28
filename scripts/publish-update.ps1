@@ -7,7 +7,7 @@
      of HEAD on that branch to finish green, downloads its windows-setup-assets artifact and checks
      it (provenance source_commit = HEAD, toolkit = the gitlink, not a development build, SHA-256
      of the setup = its .sha256 file = the provenance). Only -LocalBuild builds it here instead.
-     The Linux setup (the AppImage, linux-setup-assets) comes from the same run with the same checks.
+     With -Linux the Linux setup (the AppImage, linux-setup-assets) comes from the same run with the same checks.
   3. Code signing (unless -NoCodeSign): scripts/codesign-setup.py Authenticode-signs the launcher
      inside the payload and then the setup with the Certum certificate (SimplySign Desktop), checks
      every signature with signtool verify /pa, and proves that signing is the only change from the
@@ -15,8 +15,9 @@
      the start (and the signing itself) stops the script before anything is pushed or uploaded
      when the SimplySign session has expired.
   4. Writes latest.json (build number from config/remaster-version.txt, version, notes,
-     setup file name, SHA-256, size of the signed setup, and the same three for Linux) and signs it
-     with the private update key.
+     setup file name, SHA-256, size of the signed setup) and signs it with the private update key.
+     Each other system has keys of its own (linux_build, linux_setup, ...; docs/crossplay.md). A release without
+     such a system's setup keeps the ones the live latest.json has, so its players stay on the build they have.
   5. Uploads the setups, then the signature and the manifest, to the update folder on the
      server, the manifest last so a launcher never sees a manifest without its setup.
   6. Makes the GitHub release v<version> with the setups, their .sha256 and their provenance. The Discord bot announces the build by itself
@@ -43,8 +44,10 @@
 .PARAMETER LocalBuild Emergency only: build the setup on this PC (scripts/build-setup.ps1) instead
                    of taking the CI artifact. Players then get a binary CI did not build (it is
                    still code-signed); say why in the release notes.
-.PARAMETER NoLinux   Publish without the Linux setup. The servers refuse older builds online, so Linux players cannot play
-                   online until a build with their setup is out. -LocalBuild has none.
+.PARAMETER Linux     Publish the Linux setup of this build too (not with -LocalBuild or -Beta, which have none). Without it a
+                   release is what it was before there was a Linux version.
+.PARAMETER DropSystems Take the other systems' keys (linux_*, mac_*, xbox_*) out of latest.json instead of keeping the live ones:
+                   their launchers then offer nothing, and the relays call no build of theirs too old.
 .PARAMETER NoCodeSign Emergency only: publish the setup without Authenticode signatures (SmartScreen warns).
 .PARAMETER CodeSignThumbprint The code-signing certificate in CurrentUser\My (default: the Certum one).
 .PARAMETER SignTool  signtool.exe (default: the Windows 10 SDK one codesign-setup.py finds).
@@ -62,7 +65,8 @@ param(
     [string]$Branch = 'main',
     [int]$CiTimeoutMinutes = 120,
     [switch]$LocalBuild,
-    [switch]$NoLinux,
+    [switch]$Linux,
+    [switch]$DropSystems,
     [switch]$NoCodeSign,
     [string]$CodeSignThumbprint = '16E6B5882628B2F023AD98D546FA63AADA92D9D7',
     [string]$SignTool = '',
@@ -75,6 +79,7 @@ if (git status --porcelain --untracked-files=no) { throw 'Commit your changes fi
 $ghRepo = 'sweeax-exe/ffny-online'
 $commit = (git rev-parse HEAD).Trim()
 if (-not (Test-Path $Key)) { throw "No update signing key at $Key" }
+if ($Linux -and ($LocalBuild -or $Beta)) { throw '-Linux needs the CI setup of a public build: -LocalBuild makes none, and a beta holds the Windows setup only' }
 
 # Code signing: the certificate must be there, and a probe signature proves the SimplySign session
 # is live before anything is pushed (the CI wait can take long; the signing itself checks again).
@@ -91,6 +96,20 @@ function Assert-CodeSigned([string]$Path) {
 }
 $numbers = @((Get-Content config\remaster-version.txt -Raw) -split '\s+' | Where-Object { $_ })
 $build = [int]$numbers[0]
+function Get-OtherSystems([string]$Live, [bool]$NewLinux) {
+    # The other systems' keys of the live manifest that this release does not replace: a build of theirs, whole or not at all.
+    $keep = [ordered]@{}
+    $m = $Live | ConvertFrom-Json
+    foreach ($system in 'linux', 'mac', 'xbox') {
+        if ($system -eq 'linux' -and $NewLinux) { continue }
+        $keys = 'build', 'version', 'setup', 'sha256', 'size' | ForEach-Object { "${system}_$_" }
+        if (@($keys | Where-Object { -not $m.$_ }).Count) { continue }
+        foreach ($k in $keys) { $keep[$k] = $m.$k }
+    }
+    return $keep
+}
+$otherSystems = [ordered]@{}
+$withLinux = [bool]$Linux
 $playsAs = if ($numbers.Count -gt 1) { [int]$numbers[1] } else { 0 }      # updater_online_build
 if (-not $Beta -and $playsAs) { throw "config/remaster-version.txt says build $build plays online as build $playsAs. Only a beta may: remove the second line" }
 # A build number is used once: players who have beta N are never offered a public build N or lower.
@@ -100,6 +119,7 @@ if (-not $NoUpload -or $Beta) {
     $taken = ssh -o BatchMode=yes $online "cat /opt/defjam-relay/updates/latest.json; echo; if [ -e $adminBetas ]; then cat $adminBetas; else echo '{}'; fi"
     if ($LASTEXITCODE -or -not $taken) { throw "Cannot read the published build numbers from $online" }
     $publicBuild = [int]($taken[0] | ConvertFrom-Json).build
+    if (-not $Beta -and -not $DropSystems) { $otherSystems = Get-OtherSystems $taken[0] $withLinux }
     $betaBuild = [int]((($taken | Select-Object -Skip 1) -join "`n") | ConvertFrom-Json).highest      # 0: never a beta
     if ($build -le $betaBuild) { throw "Beta players have build $betaBuild and would not be offered build $build. Raise config/remaster-version.txt above $betaBuild" }
     if ($Beta -and $build -le $publicBuild) { throw "Build $publicBuild is public already. Raise config/remaster-version.txt above it" }
@@ -162,10 +182,6 @@ $setup = Join-Path $out $setupName
 $provenance = $null
 $linuxName = "DefJamSetup-remaster-$build-linux-x64.AppImage"
 $linuxSetup = Join-Path $out $linuxName
-$withLinux = -not ($NoLinux -or $LocalBuild -or $Beta)      # the admin menu's beta zip holds the Windows setup only
-if (-not $withLinux -and -not $Beta) {
-    Write-Warning 'NO LINUX SETUP in this build: Linux players cannot play online until a build with their setup is out.'
-}
 if ($LocalBuild) {
     Write-Warning 'LOCAL BUILD: this setup is built on this PC, not by CI from the public source. Its provenance is only this checkout. Use it only when CI is down and a fix cannot wait.'
     & (Join-Path $PSScriptRoot 'build-setup.ps1')
@@ -234,10 +250,13 @@ if ($withLinux) {
     # Not signed itself: Linux has no code signing; the update signature covers its SHA-256, as it does the Windows one's.
     Copy-Item $linuxBuilt.FullName $linuxSetup -Force
     $linuxHash = (Get-FileHash $linuxSetup -Algorithm SHA256).Hash.ToLowerInvariant()
+    $manifest.linux_build = $build
+    $manifest.linux_version = $version
     $manifest.linux_setup = $linuxName
     $manifest.linux_sha256 = $linuxHash
     $manifest.linux_size = (Get-Item $linuxSetup).Length
 }
+foreach ($k in $otherSystems.Keys) { $manifest[$k] = $otherSystems[$k] }
 if ($Beta) {       # signed with the rest: a beta can never pass for everyone's update
     $manifest.beta = 1
     if ($playsAs) { $manifest.online = $playsAs }
@@ -309,7 +328,11 @@ $notesFile = Join-Path $out 'release-notes.md'
 [IO.File]::WriteAllText($notesFile, $body, (New-Object Text.UTF8Encoding($false)))
 "Prepared $version ($setupName, $size bytes, sha256 $hash)"
 if ($withLinux) { "Prepared for Linux: $linuxName, $($manifest.linux_size) bytes, sha256 $linuxHash" }
-if ($NoUpload) { return }
+foreach ($system in 'linux', 'mac', 'xbox') { if ($otherSystems["${system}_build"]) { "Kept for ${system}: build $($otherSystems["${system}_build"]), its setup must stay on the servers" } }
+if ($NoUpload) {
+    'With -NoUpload the live latest.json was not read: keys it may have for other systems (linux_*, mac_*, xbox_*) are not in this one.'
+    return
+}
 if ($codeSign) { Assert-CodeSigned $setup }   # never upload an unsigned setup while signing is on
 
 $remote = '/opt/defjam-relay/updates'

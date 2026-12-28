@@ -52,6 +52,20 @@ extern "C" int host_posix_have_video(void);
 
 namespace {
 
+// Steam's Gaming Mode has no keyboard: a text field (name, password, code) opens Steam's own on the way in. SDL would open
+// it for the whole launcher, which takes text all the time. STEAM + X opens it by hand anywhere.
+void steam_keyboard(bool wanted)
+{
+    static bool was;
+    const char *desktop = getenv("XDG_CURRENT_DESKTOP");
+    if (wanted && !was && (getenv("GAMESCOPE_WAYLAND_DISPLAY") || (desktop && strstr(desktop, "gamescope"))))
+    {
+        bool ok = SDL_OpenURL("steam://open/keyboard");
+        fprintf(stderr, "[UI] text field: Steam's keyboard %s\n", ok ? "asked for" : SDL_GetError());
+    }
+    was = wanted;
+}
+
 struct ScriptStep {
     unsigned long long at_ms;
     enum Kind
@@ -205,6 +219,7 @@ void launcher_main(void *arg)
     fprintf(stderr, "[UI] launcher artwork: logo %s, background %s\n", logo.texture ? "loaded" : "not found",
             backdrop.texture && blurred.texture ? "loaded" : "not found");
     ui_unlock();
+    SDL_SetHint(SDL_HINT_ENABLE_SCREEN_KEYBOARD, "0");      // not over the whole launcher: steam_keyboard asks at a text field
     SDL_StartTextInput(window);
     SDL_RaiseWindow(window);
     fprintf(stderr, "[UI] launcher shown\n");
@@ -337,6 +352,7 @@ void launcher_main(void *arg)
         ImGui::NewFrame();
         UiResult res = ui_draw(UI_LAUNCHER, 0, 0, (float)w, (float)h);
         ImGui::Render();
+        steam_keyboard(ImGui::GetIO().WantTextInput);
         SDL_SetRenderScale(renderer, density, density);
         SDL_SetRenderDrawColorFloat(renderer, 0.07f, 0.06f, 0.06f, 1.0f);
         SDL_RenderClear(renderer);

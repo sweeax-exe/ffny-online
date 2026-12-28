@@ -392,7 +392,7 @@ void drawMac() {
     background(false);
     header(0, false);
     text(L"PLAY ON YOUR MAC", H1, 40, 96, 1020, WHITE);
-    text(L"The Mac has its own setup, and the game is built on the Mac. You can play offline. Online play on Mac is coming later.",
+    text(L"The Mac has its own setup, and the game is built on the Mac. Online you meet other Mac players for now.",
          Style{BODY, 17}, 40, 156, 1020, cream(0.75f), LEFT, true);
     struct Card { const wchar_t* title; const wchar_t* body; };
     const Card cards[] = {

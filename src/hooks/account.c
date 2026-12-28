@@ -31,7 +31,7 @@
 #pragma comment(lib, "bcrypt.lib")
 #pragma comment(lib, "crypt32.lib")
 #elif DEFJAM_ONLINE_POSIX
-/* Linux and macOS: libcurl for WinHTTP, OpenSSL and getentropy for BCrypt, a 0600 file for DPAPI
+/* Linux and macOS: libcurl for WinHTTP, OpenSSL (macOS: CommonCrypto) and getentropy for BCrypt, a 0600 file for DPAPI
  * (online_posix.h, http_posix.h). */
 #include "online_posix.h"
 #include "http_posix.h"
@@ -296,11 +296,12 @@ static void save(void)
     in.cbData = (DWORD)strlen(plain);
     data_path(path, sizeof(path));
     if (!CryptProtectData(&in, L"FFNY Online session", NULL, NULL, NULL, CRYPTPROTECT_UI_FORBIDDEN, &out)) return;
+#if defined(_WIN32)
     f = fopen(path, "wb");
-    if (f) { fwrite(out.pbData, 1, out.cbData, f); fclose(f); }
-#if !defined(_WIN32)
-    online_posix_private(path);
+#else
+    f = online_posix_private_file(path);
 #endif
+    if (f) { fwrite(out.pbData, 1, out.cbData, f); fclose(f); }
     SecureZeroMemory(plain, sizeof(plain));
     LocalFree(out.pbData);
 }
@@ -509,7 +510,7 @@ static DWORD WINAPI sign_in_thread(LPVOID param)
     int i, misses = 0, opened = 0, link = (int)(INT_PTR)param;
     (void)opened;
     random_hex(secret);
-    if (!sha256_hex(secret, login)) { set_reason("Windows could not start the sign-in."); set_state(ACCOUNT_FAILED); return 0; }
+    if (!sha256_hex(secret, login)) { set_reason("The sign-in could not be started."); set_state(ACCOUNT_FAILED); return 0; }
     if (link) {     /* linking Discord to this signed-in account (server password_link.go): register it first */
         char token[65], lb[96];
         int status;

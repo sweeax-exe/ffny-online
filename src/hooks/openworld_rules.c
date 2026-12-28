@@ -1,12 +1,15 @@
 /* SPDX-License-Identifier: GPL-3.0-or-later
  * Copyright (c) 2026 sweeax-exe (FFNY Online) */
 /* Big Arena's pure rules (openworld.c calls them inside the fight step, so they must give the same answer on every
- * PC: no clock, no host state, ties broken by slot). Unit-tested natively (tests/unit/test_openworld_rules.py). */
+ * PC and on every system: no clock, no host state, ties broken by slot, and no sinf/atan2f of the system's library for what
+ * goes into a fighter's record or picks a target, but dm_atan2; those libraries differ in the last bit). Unit-tested
+ * natively (tests/unit/test_openworld_rules.py). */
 #include <math.h>
 #include <stdio.h>
 #include <stdlib.h>
 #include <string.h>
 #include "openworld.h"
+#include "../detmath/detmath.h"
 
 /* Where a knocked-out fighter comes back: the spawn point nearest to the fight among those at least c->safe from
  * every living fighter (back into the action quickly, never on top of someone); when none is that far, the one
@@ -53,11 +56,13 @@ int ow_rules_next_loser(const int score[4], const int deaths[4], uint32_t presen
     return n;
 }
 
+static float shared_atan2(float y, float x) { return (float)dm_atan2((double)y, (double)x); }
+
 /* The facing (the record's +0x54, degrees; forward is (sin, cos)) of a fighter at x,z looking at the centre. */
 float ow_rules_yaw_to_centre(float x, float z)
 {
     if (x == 0.0f && z == 0.0f) return 0.0f;
-    return atan2f(-x, -z) * 57.2957795f;
+    return shared_atan2(-x, -z) * 57.2957795f;
 }
 
 int ow_rules_parse_spawns(const char *json, float *x, float *z, int max)
@@ -111,6 +116,7 @@ int ow_rules_features_answer(const char *json, char *reason, int size)
     return yes;
 }
 
+/* This and the next only turn this player's own stick before it is sent: the others get the result. */
 void ow_rules_stick_turn(float heading_deg, float *x, float *y)
 {
     float a = heading_deg * 0.0174532925f, c = cosf(a), s = sinf(a), nx, ny;
@@ -240,7 +246,7 @@ int ow_rules_roam_pick(float x, float z, float yaw, const float cx[4], const flo
         d = sqrtf(dx * dx + dz * dz);
         if (d <= near_ && d < close_d) { close = s; close_d = d; }
         if (d > range) continue;
-        off = d > 0.001f ? fabsf(ow_rules_angle_diff(yaw, atan2f(dx, dz) * 57.2957795f)) : 0.0f;
+        off = d > 0.001f ? fabsf(ow_rules_angle_diff(yaw, shared_atan2(dx, dz) * 57.2957795f)) : 0.0f;
         if (off > cone) continue;
         score = off + 30.0f * d / (range > 0.0f ? range : 1.0f);
         if (score < best_score) { best = s; best_score = score; }

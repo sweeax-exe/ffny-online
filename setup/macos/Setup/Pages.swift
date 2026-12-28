@@ -195,7 +195,7 @@ extension SetupView {
         if ready { check(x - 3, 500, 18, Ink.green, 3) } else if asking { spinner(x + 7, 509, 6, Ink.gold, 2) } else { disc(x + 7, 509, 4, Ink.gold) }
         text(ready ? "Apple's build tools are ready" : asking ? "Looking for Apple's build tools\u{2026}" : "Setup installs what is missing with you",
              Style(.body, 13), x + 22, 501, w - 22, cream(0.75), oneLine: true)
-        text("You can play offline. Online play on Mac is coming later.", Style(.body, 13, line: 1.35), x, 528, w, cream(0.6))
+        text("Online you meet other Mac players for now.", Style(.body, 13, line: 1.35), x, 528, w, cream(0.6))
     }
 
     // MARK: 2. Apple's build tools
@@ -313,13 +313,13 @@ extension SetupView {
         text(wizard.existing ? "\u{2713} UPDATED" : "\u{2713} INSTALLED", Style(.body, 15, .bold, spacing: 0.22), 0, 130, pageWidth, Ink.green, .center)
         let huge = Style(.anton, 84)
         text("READY TO FIGHT", huge, 0, 246 - huge.font.ascender, pageWidth, Ink.white, .center)
-        text("Everything offline is ready. Online play on Mac is coming later.", Style(.body, 17), 0, 278, pageWidth, cream(0.8), .center)
+        text("Offline and online are ready. Online you meet other Mac players for now.", Style(.body, 17), 0, 278, pageWidth, cream(0.8), .center)
         let pw = buttonWidth("PLAY", 26, 70, spacing: 0.12)
         button(.play, box(pageWidth / 2 - pw / 2, 338, pw, 72), "PLAY", .red, 26, spacing: 0.12)
         let bar = box(250, 544, 600, 96)
         panel(bar)
         text(wizard.shortcut ? "Next time: FFNY Online on your desktop" : "Next time: search for FFNY Online", Style(.body, 15), bar.minX + 28, bar.minY + 27, 340, cream(0.85), oneLine: true)
-        text("New version? Open its setup and press Update.", Style(.body, 13), bar.minX + 28, bar.minY + 51, 340, cream(0.55), oneLine: true)
+        text("New version? The launcher tells you and opens its setup.", Style(.body, 13), bar.minX + 28, bar.minY + 51, 340, cream(0.55), oneLine: true)
         let jw = buttonWidth("JOIN THE DISCORD", 14)
         button(.discord, box(bar.maxX - 28 - jw, bar.minY + 26, jw, 44), "JOIN THE DISCORD", .ghost, 14)
     }

@@ -238,8 +238,19 @@ the files in [`branding/`](../branding/README.md), which CI pins by checksum.
 `DefJamSetup-<version>-macos-arm64.dmg` holds `FFNY Online Setup.app`, a short
 "READ ME FIRST" and the third-party licenses. It needs an Apple Silicon Mac (M1 or newer) on
 macOS 11 or newer, your own USA Xbox copy and free space (the wizard counts it). It needs no
-Terminal, Homebrew, CMake or Python of your own. The game plays **offline**; online play on Mac
-is not built yet, and the setup, its READ ME and the launcher say so.
+Terminal, Homebrew, CMake or Python of your own.
+
+**Online play** is built in with macOS's own libraries: libcurl for the network, CommonCrypto and the Security framework for
+hashes and signatures. Mac players meet other Mac players until the relays' switch says otherwise
+([crossplay.md](crossplay.md)). Fights use input delay: rollback needs 4 KB memory pages and a Mac has 16 KB ones, so the
+game tells the others it has none, the match falls back to lockstep, and the room says why. The first time voice
+chat opens the microphone, macOS asks (the text is in `cmake/macos-game-Info.plist.in`, which is linked into the program); after a no
+the settings show where to allow it. The game is signed ad hoc on the player's Mac, so macOS may ask again after an update.
+
+**Updates.** "Install now" downloads the dmg named by the `mac_` keys ([updates.md](updates.md)), checks its size and SHA-256
+and opens the setup with this installation already chosen. The player presses Install; the version before stays until it is done.
+
+**Compare with Windows.** Settings, Diagnostics, **Record the test fight** ([arm64-arithmetic.md](research/arm64-arithmetic.md)).
 
 **First open.** The setup is not signed with an Apple Developer ID, so macOS blocks it
 the first time. Choose **Done** (not Move to Trash), then open System Settings →

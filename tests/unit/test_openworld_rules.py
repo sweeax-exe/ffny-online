@@ -92,7 +92,8 @@ def out():
     (folder / 'driver.c').write_text(DRIVER, encoding='utf-8')
     exe = folder / 'owrules.exe'
     built = subprocess.run([compiler, '/nologo', '/O2', '/W4', '/WX', '/TC', '/I' + str(ROOT / 'src/hooks'),
-                            str(folder / 'driver.c'), str(ROOT / 'src/hooks/openworld_rules.c'), '/Fe:' + str(exe)],
+                            str(folder / 'driver.c'), str(ROOT / 'src/hooks/openworld_rules.c'),
+                            str(ROOT / 'src/detmath/detmath.c'), '/Fe:' + str(exe)],
                            cwd=folder, capture_output=True, text=True)
     assert built.returncode == 0, built.stdout + built.stderr
     text = subprocess.run([str(exe)], capture_output=True, check=True).stdout.decode('utf-8')
@@ -218,3 +219,10 @@ def test_spawn_ring_matches_studio_template():
     for k, (x, z) in enumerate(pts):        # mapbasics.BIGARENA_SPAWNS: radius 260, 45 degrees apart from (0, -260)
         assert x == pytest.approx(260 * math.sin(math.radians(45 * k)), abs=0.01)
         assert z == pytest.approx(-260 * math.cos(math.radians(45 * k)), abs=0.01)
+
+
+def test_what_every_player_must_get_the_same_uses_our_own_atan2():
+    source = (ROOT / 'src/hooks/openworld_rules.c').read_text(encoding='utf-8')
+    for name in ('ow_rules_yaw_to_centre', 'ow_rules_roam_pick'):
+        body = source.split(f' {name}(', 1)[1].split('\n}', 1)[0]
+        assert 'shared_atan2(' in body and 'atan2f(' not in body, name

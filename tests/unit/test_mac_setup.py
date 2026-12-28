@@ -153,15 +153,15 @@ def test_the_old_names_go_with_the_update(tmp_path):
     setup.remove_old_launcher(None)
 
 
-@pytest.mark.parametrize('code,left', [(0, False), (1, True)])
-def test_only_our_own_online_menu_goes(tmp_path, monkeypatch, code, left):
+def test_the_mac_gets_the_online_menu_and_the_online_build(monkeypatch):
     setup = engine.Engine.__new__(engine.Engine)
-    setup.data, setup.source, setup.python, setup.env = tmp_path, tmp_path, 'python3', {}
-    setup.event = lambda text: None
-    screens = tmp_path / 'override/screens/screens.viv'
-    screens.parent.mkdir(parents=True)
-    screens.write_bytes(b'x')
-    monkeypatch.setattr(engine.subprocess, 'run', lambda argv, **k: subprocess.CompletedProcess(argv, code, '', ''))
+    setup.data, setup.source, setup.python = Path('/data'), Path('/source'), 'python3'
+    ran = []
     monkeypatch.setattr(engine, 'IS_MACOS', True)
+    monkeypatch.setattr(engine, 'IS_WINDOWS', False)
+    monkeypatch.setattr(engine, 'IS_LINUX', False)
+    setup.run = lambda argv, **k: ran.append(Path(argv[1]).name)
     setup.prepare_online()
-    assert screens.exists() == left
+    assert ran == ['apt-patch.py', 'online-art.py']
+    text = Path(engine.__file__).read_text(encoding='utf-8')
+    assert "'-DDEFJAM_ONLINE_POSIX=ON'" in text and 'DEFJAM_ONLINE_POSIX=OFF' not in text

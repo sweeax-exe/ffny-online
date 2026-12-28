@@ -51,7 +51,7 @@ def games(tmp_path_factory):
         pytest.skip('the native fixture needs MSVC')
     folder = tmp_path_factory.mktemp('manifest')
     (folder / 'driver.c').write_text(driver(), encoding='utf-8')
-    for name, flags in (('windows', []), ('linux', ['/D__linux__=1'])):
+    for name, flags in (('windows', []), ('linux', ['/D__linux__=1']), ('mac', ['/D__APPLE__=1'])):
         built = subprocess.run([compiler, '/nologo', '/TC', '/D_CRT_SECURE_NO_WARNINGS', *flags, '/I' + str(ROOT / 'src/hooks'), 'driver.c', f'/Fe:{name}.exe'],
                                cwd=folder, capture_output=True, text=True, errors='replace')
         assert built.returncode == 0, built.stdout + built.stderr
@@ -67,6 +67,13 @@ def games(tmp_path_factory):
 def test_each_system_takes_its_own_setup(games, manifest):
     assert games('windows', manifest) == ['1', '1', '131', 'DefJamSetup-131.exe', 'a', '1000']
     assert games('linux', manifest) == ['1', '1', '130', 'DefJamSetup-131-linux-x64.AppImage', 'b', '2000']      # its own number
+
+
+def test_the_mac_takes_the_mac_setup(games):
+    mac = {k.replace('linux_', 'mac_'): v for k, v in LINUX.items()} | {'mac_setup': 'FFNY-Online-Setup-130.dmg', 'mac_sha256': 'c' * 64}
+    assert games('mac', {**WIN, **LINUX, **mac}) == ['1', '1', '130', 'FFNY-Online-Setup-130.dmg', 'c', '2000']
+    assert games('linux', {**WIN, **LINUX, **mac})[3] == LINUX['linux_setup']
+    assert games('mac', {**WIN, **LINUX})[:4] == ['1', '0', '0', '']
 
 
 @pytest.mark.parametrize('change', [{}, {**LINUX, 'linux_setup': '../x.AppImage'}, {**LINUX, 'linux_sha256': 'b' * 63},

@@ -199,7 +199,7 @@ bool eight_room_cards(ImDrawList *dl, const Frame &f, const Pad &pad, const NetR
                       bool rb_room, bool rb_must, unsigned results_slots, Changing changing, int *remove)
 {
     const int n = r.seat_count, mine = eight_my_seat(r);
-    const bool team = eight_team(r.settings.mode);
+    const bool team = eight_team(r.settings.mode), rb_lockstep = room_rb_not_built(r);
     if (n < NETPLAY_8WAY_MIN) return false;
     // the cursor: on this player's own seat until it is moved, and again after the seat changed
     if (S.seat_mine != mine || strcmp(S.seat_room, r.code)) {
@@ -252,8 +252,8 @@ bool eight_room_cards(ImDrawList *dl, const Frame &f, const Pad &pad, const NetR
             c.look = social_enabled() ? look_of(room_account_of(p->name)) : nullptr;
             if (rb_room) {
                 int v = room_rb(p->slot);
-                if (v >= 0 && (!rb_must || (v & 2))) {
-                    c.tag = (v & 1) ? "ROLLBACK" : rb_must ? "RESTART" : "LOCKSTEP";
+                if (v >= 0 && (!rb_must || (v & (rb_lockstep ? NETPLAY_RB_NOT_BUILT : 2)))) {
+                    c.tag = (v & 1) ? "ROLLBACK" : rb_must && !rb_lockstep ? "RESTART" : "LOCKSTEP";
                     c.tag_col = (v & 1) ? GREEN : GREY;
                 }
             }

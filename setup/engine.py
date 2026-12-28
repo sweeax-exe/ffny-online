@@ -1348,14 +1348,7 @@ class Engine:
                 self.run([self.python, self.source / 'scripts/pipeline-state.py', 'begin-build',
                           '--preset', PRESET], cwd=self.source)
                 if IS_LINUX:
-                    # The system's (or the build container's) SDL3, Vulkan and shaderc; Dear
-                    # ImGui from the payload, since the container builds without a network.
-                    overrides = [self.imgui_override()]
-                    if self.bundled:
-                        overrides = [self.imgui_override(build_dir), *self.bundled_overrides()]
-                    # The first public Linux version is an offline one: online play opens with the servers' switches for
-                    # each system (docs/crossplay.md). The launcher says so.
-                    overrides.append('-DDEFJAM_ONLINE_POSIX=OFF')
+                    overrides = self.linux_overrides(build_dir if self.bundled else None)
                 elif IS_WINDOWS:
                     # One build folder for every version, reached through one stable path, so CMake
                     # and Ninja see the same tree from update to update and rebuild only what
@@ -1385,8 +1378,8 @@ class Engine:
                                  f'-DCMAKE_PREFIX_PATH={prefix}', f'-DVulkan_LIBRARY={prefix}/lib/libMoltenVK.dylib',
                                  f'-DVulkan_INCLUDE_DIR={prefix}/include', '-DCMAKE_FIND_USE_CMAKE_SYSTEM_PATH=OFF',
                                  '-DCMAKE_OSX_ARCHITECTURES=arm64',
-                                 # Online play is not on the Mac yet; the launcher says so and shows its platform.
-                                 '-DFFNY_PLATFORMS=ON', '-DDEFJAM_ONLINE_POSIX=OFF']
+                                 # Online play with macOS's own libraries (no OpenSSL to bring along).
+                                 '-DFFNY_PLATFORMS=ON', '-DDEFJAM_ONLINE_POSIX=ON']
                 shared = IS_WINDOWS or (IS_LINUX and self.bundled)
                 build_cwd = build_dir if shared else self.source
                 self.run(self.in_container(['cmake', '--preset', PRESET, '-DDEFJAM_BUILD_GAME=ON', *overrides],
@@ -1408,6 +1401,16 @@ class Engine:
             verify()
             if action == 'recomp':
                 self.keep_generated_times()
+
+    def linux_overrides(self, build_dir):
+        """Linux: what CMake is told. The system's (or the build container's) SDL3, Vulkan and shaderc, or the setup's own
+        with its bundled compiler (build_dir); Dear ImGui from the payload, since the container builds without a network."""
+        # Online play is said out loud, not left to the default: the first public Linux version was an offline one, and
+        # CMake keeps its OFF in the build folder every version shares.
+        online = ['-DDEFJAM_ONLINE_POSIX=ON']
+        if build_dir is None:
+            return [self.imgui_override(), *online]
+        return [self.imgui_override(build_dir), *self.bundled_overrides(), *online]
 
     def build_shared(self, build, cwd, cache):
         """Windows, and Linux with the bundled compiler: the build in the folder every version shares. Ninja goes by file times, so what an
@@ -1503,9 +1506,6 @@ class Engine:
         files: scripts/apt-patch.py writes <data>/override/screens/screens.viv, and
         scripts/online-art.py <data>/online-art. A dump they do not recognise keeps the game
         without the in-game online screens, so a failure here is reported, not fatal."""
-        if IS_MACOS:            # online play is not on the Mac yet: no menu entry that leads nowhere
-            self.remove_online_menu()
-            return
         for script, what in (('apt-patch.py', 'the ONLINE entry in the main menu'),
                              ('online-art.py', "the online screens' art")):
             try:
@@ -1514,19 +1514,6 @@ class Engine:
                 self.event('Could not prepare ' + what + ' (' + str(error) + '); ' +
                            ('the launcher tries again at its next start' if script == 'online-art.py' else
                             'online play stays in the launcher'))
-
-    def remove_online_menu(self):
-        """The main menu as the game has it: an earlier setup's ONLINE entry goes, and only that. A screens.viv that
-        scripts/apt-patch.py does not recognise as its own (a mod's) stays."""
-        screens = self.data / 'override/screens/screens.viv'
-        if not screens.is_file() or screens.is_symlink():
-            return
-        with contextlib.suppress(OSError, subprocess.SubprocessError):
-            check = subprocess.run([str(self.python), str(self.source / 'scripts/apt-patch.py'), '--check', '--data', str(self.data)],
-                                   capture_output=True, env=self.env, timeout=300)
-            if check.returncode == 0:
-                screens.unlink()
-                self.event('Took the ONLINE entry out of the main menu: online play on Mac is coming later')
 
     def build_hd_textures(self):
         if not getattr(self.args, 'hd_textures', False):

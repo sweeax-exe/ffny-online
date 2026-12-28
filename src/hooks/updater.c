@@ -65,14 +65,14 @@ int updater_download(unsigned long long *got, unsigned long long *total) { if (g
 #else
 /* Linux and macOS: the check (signed manifest) runs as on Windows, through libcurl. On Linux the setup is the
  * AppImage of src/app_linux: downloaded to <install>/update, checked like the Windows one and run without its
- * window (--background-update) while this launcher shows its steps. macOS updates from its source. */
+ * window (--background-update) while this launcher shows its steps. On macOS it is the disk image: downloaded and
+ * checked the same way, then its setup opens and this launcher closes, as on Windows (open_mac_setup). */
 #include <limits.h>
 #include <fcntl.h>
 #include <signal.h>
 #include <sys/stat.h>
 #include <sys/wait.h>
 #include <unistd.h>
-#include <openssl/evp.h>
 #include "online_posix.h"
 #include "http_posix.h"
 typedef unsigned short INTERNET_PORT;
@@ -179,14 +179,17 @@ int updater_online_build(void)
 static int find_install(char *install, size_t isize, char *data, size_t dsize)
 {
 #if !defined(_WIN32)
-    /* setup/linux/launcher.sh says where it is installed; its receipt says that setup did it. */
+    /* setup/linux/launcher.sh, or on macOS the app setup makes (setup/macos/Launcher), says where it is installed; its
+     * receipt says that setup did it. */
     char path[MAX_PATH * 2];
     const char *root = getenv("DEFJAM_INSTALL_DIR"), *saves = getenv("DEFJAM_DATA");
     if (!root || root[0] != '/' || !saves) return 0;
     snprintf(path, sizeof(path), "%s/installed.json", root);
     if (access(path, R_OK)) return 0;
+#if !defined(__APPLE__)
     snprintf(path, sizeof(path), "%s/FFNY-Online-Setup.AppImage", root);
     if (access(path, X_OK)) return 0;               /* installed by an older setup, or by hand */
+#endif
     snprintf(install, isize, "%s", root);
     snprintf(data, dsize, "%s", saves);
     return 1;
@@ -580,7 +583,7 @@ void updater_check(void)
 
 /* ---- download and start --------------------------------------------------------------------- */
 #if !defined(_WIN32)
-typedef struct { FILE *file; EVP_MD_CTX *hash; unsigned long long got, total; } Download;
+typedef struct { FILE *file; OnlineSha256 *hash; unsigned long long got, total; } Download;
 #else
 typedef struct { HANDLE file; BCRYPT_HASH_HANDLE hash; unsigned long long got, total; } Download;
 #endif
@@ -604,7 +607,7 @@ static int to_file(const void *data, DWORD size, void *user)
     Download *d = (Download *)user;
 #if !defined(_WIN32)
     if (d->got + size > d->total || fwrite(data, 1, size, d->file) != size) return 0;
-    EVP_DigestUpdate(d->hash, data, size);
+    online_sha256_add(d->hash, data, size);
 #else
     DWORD written;
     if (d->got + size > SETUP_MAX) return 0;
@@ -661,6 +664,49 @@ static void first_line(const char *folder, const char *name, char *out, int size
     for (n = strlen(out); n && (out[n - 1] == '\n' || out[n - 1] == '\r'); ) out[--n] = 0;
 }
 
+#if defined(__APPLE__)
+/* One of the system's own tools, waited for: its exit code, -1 when it did not run. */
+static int run_tool(const char *const *argv)
+{
+    int code = -1;
+    pid_t pid = fork();
+    if (pid == 0) {
+        int fd = open("/dev/null", O_RDWR);
+        if (fd >= 0) { dup2(fd, 0); dup2(fd, 1); }
+        for (fd = 3; fd < 256; fd++) close(fd);
+        execv(argv[0], (char *const *)argv);
+        _exit(127);
+    }
+    if (pid < 0 || waitpid(pid, &code, 0) != pid || !WIFEXITED(code)) return -1;
+    return WEXITSTATUS(code);
+}
+
+/* The setup app out of the checked disk image, beside it, and opened with the installation's folder: the player presses
+ * Update there. The image was not downloaded by a browser, so macOS has no question about it. 1 when it is open. */
+static int open_mac_setup(const char *image, const char *folder, const char *install)
+{
+    static const char app[] = "FFNY Online Setup.app";      /* scripts/build-setup.sh */
+    char mount[MAX_PATH * 3], from[MAX_PATH * 3 + 32], to[MAX_PATH * 3];
+    const char *attach[] = { "/usr/bin/hdiutil", "attach", "-readonly", "-nobrowse", "-noautoopen", "-mountpoint", mount, image, NULL };
+    const char *clear[] = { "/bin/rm", "-rf", to, NULL };
+    const char *copy[] = { "/usr/bin/ditto", from, to, NULL };
+    const char *detach[] = { "/usr/bin/hdiutil", "detach", "-force", mount, NULL };
+    const char *start[] = { "/usr/bin/open", "-n", to, "--args", "-FFNYUpdateFolder", install, NULL };
+    int ok;
+    snprintf(mount, sizeof(mount), "%s/image", folder);
+    snprintf(from, sizeof(from), "%s/%s", mount, app);
+    snprintf(to, sizeof(to), "%s/%s", folder, app);
+    mkdir(mount, 0700);
+    run_tool(detach);               /* one an interrupted update left */
+    if (run_tool(attach) != 0) return 0;
+    ok = run_tool(clear) == 0 && run_tool(copy) == 0;
+    run_tool(detach);
+    rmdir(mount);
+    unlink(image);                  /* its app is beside it now; the next update downloads its own */
+    return ok && run_tool(start) == 0;
+}
+#endif
+
 /* The checked setup, without its window, in a session of its own: closing the game does not stop it. */
 static pid_t start_setup(const char *setup, const char *status)
 {
@@ -686,15 +732,20 @@ static DWORD install_run(void)
     char install[MAX_PATH * 2], data[MAX_PATH * 2], folder[MAX_PATH * 2 + 16], setup[MAX_PATH * 3], pending[MAX_PATH * 3 + 8],
         status[MAX_PATH * 3], text[256], hex[65];
     wchar_t url[160], wsetup[96];
-    unsigned char digest[32], want[32];
-    unsigned int length = 0;
+    unsigned char digest[32] = { 0 }, want[32];
     Download d;
     pid_t pid;
-    int i, ok, code = 0;
+    int i, ok, hashed, code = 0;
     if (!find_install(install, sizeof(install), data, sizeof(data))) {
         say(UPDATER_FAILED, "This copy was not installed by setup; update it from its source instead.");
         return 0;
     }
+#if defined(__APPLE__)
+    if (strlen(g_setup) < 5 || strcmp(g_setup + strlen(g_setup) - 4, ".dmg")) {     /* another system's setup */
+        say(UPDATER_FAILED, "Build %d is not out for " ONLINE_PLATFORM_NAME " yet. Please look again later.", g_build);
+        return 0;
+    }
+#endif
     snprintf(folder, sizeof(folder), "%s/update", install);
     snprintf(setup, sizeof(setup), "%s/%s", folder, g_setup);
     snprintf(pending, sizeof(pending), "%s.part", setup);
@@ -703,10 +754,10 @@ static DWORD install_run(void)
     memset(&d, 0, sizeof(d));
     d.total = g_size;
     d.file = fopen(pending, "wb");
-    d.hash = EVP_MD_CTX_new();
-    if (!d.file || !d.hash || !EVP_DigestInit_ex(d.hash, EVP_sha256(), NULL)) {
+    d.hash = online_sha256_begin();
+    if (!d.file || !d.hash) {
         if (d.file) fclose(d.file);
-        EVP_MD_CTX_free(d.hash);
+        online_sha256_end(d.hash, NULL);
         say(UPDATER_FAILED, "Could not prepare the download in %s.", folder);
         return 0;
     }
@@ -718,10 +769,9 @@ static DWORD install_run(void)
     ok = g_beta ? beta_download(&d) : http_get(url, to_file, &d, NULL);
     if (fflush(d.file) || fsync(fileno(d.file))) ok = 0;
     fclose(d.file);
-    EVP_DigestFinal_ex(d.hash, digest, &length);
-    EVP_MD_CTX_free(d.hash);
+    hashed = online_sha256_end(d.hash, digest);
     for (i = 0; i < 32; i++) snprintf(hex + 2 * i, 3, "%02x", digest[i]);
-    if (!ok || d.got != g_size || length != 32 || !unhex(g_sha256, want, 32) || memcmp(digest, want, 32)) {
+    if (!ok || d.got != g_size || !hashed || !unhex(g_sha256, want, 32) || memcmp(digest, want, 32)) {
         unlink(pending);
         say(UPDATER_FAILED, ok ? "The downloaded setup did not match the signed update information; it was deleted."
                                : "The download did not finish; try again later.");
@@ -733,6 +783,14 @@ static DWORD install_run(void)
         say(UPDATER_FAILED, "The setup could not be saved in %s.", folder);
         return 0;
     }
+#if defined(__APPLE__)
+    if (open_mac_setup(setup, folder, install))
+        say(UPDATER_STARTED, "The setup for version %s is open. Press Update there.", g_version);
+    else
+        say(UPDATER_FAILED, "The downloaded setup could not be opened; your current version still plays.");
+    (void)status; (void)text; (void)code; (void)pid;
+    return 0;
+#else
     unlink(status);
     for (i = 0; i < 2; i++) {
         snprintf(pending, sizeof(pending), "%s.%s", status, i ? "stage" : "progress");
@@ -767,6 +825,7 @@ static DWORD install_run(void)
     else
         say(UPDATER_FAILED, "The update stopped (code %d); your current version still plays.", WIFEXITED(code) ? WEXITSTATUS(code) : -1);
     return 0;
+#endif
 }
 
 /* setup/linux/launcher.sh, which waits for this game to end, starts the installed version again. */

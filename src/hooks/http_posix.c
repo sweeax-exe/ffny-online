@@ -4,6 +4,7 @@
 #if !defined(_WIN32) && DEFJAM_ONLINE_POSIX
 #include "http_posix.h"
 #include "updater.h"
+#include "online_platform.h"
 #include <curl/curl.h>
 #include <pthread.h>
 #include <stdio.h>
@@ -17,6 +18,10 @@ static pthread_once_t s_once = PTHREAD_ONCE_INIT;
 static const char *s_certificates;
 static void global_init(void)
 {
+#if defined(__APPLE__)
+    curl_global_init(CURL_GLOBAL_DEFAULT);
+    if (getenv("SSL_CERT_FILE")) s_certificates = getenv("SSL_CERT_FILE");      /* else macOS's own list */
+#else
     static const char *const files[] = { "/etc/ssl/certs/ca-certificates.crt",              /* SteamOS, Arch, Debian, Ubuntu */
                                          "/etc/pki/tls/certs/ca-bundle.crt",                /* Fedora */
                                          "/etc/pki/ca-trust/extracted/pem/tls-ca-bundle.pem", "/etc/ssl/ca-bundle.pem" };
@@ -25,6 +30,7 @@ static void global_init(void)
     if (getenv("SSL_CERT_FILE")) s_certificates = getenv("SSL_CERT_FILE");
     for (i = 0; !s_certificates && i < sizeof(files) / sizeof(files[0]); i++)
         if (access(files[i], R_OK) == 0) s_certificates = files[i];
+#endif
 }
 
 typedef struct {
@@ -65,17 +71,12 @@ void http_posix_cancel(HttpCancel *c)
 }
 
 /* The game's own name, with the system and the build behind it: the account service takes any text after the prefix and
- * can tell a Linux player's game by it (the match reports' platform). */
+ * can tell a Linux or Mac player's game by it (the match reports' platform). */
 static char s_agent[64];
 static pthread_once_t s_agent_once = PTHREAD_ONCE_INIT;
 static void name_agent(void)
 {
-#if defined(__APPLE__)
-    const char *system = "macOS";
-#else
-    const char *system = "Linux";
-#endif
-    snprintf(s_agent, sizeof(s_agent), "FFNY-Online-Launcher/1 (%s; build %d)", system, updater_local_build());
+    snprintf(s_agent, sizeof(s_agent), "FFNY-Online-Launcher/1 (" ONLINE_PLATFORM_NAME "; build %d)", updater_local_build());
 }
 static const char *game_agent(void) { pthread_once(&s_agent_once, name_agent); return s_agent; }
 

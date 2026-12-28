@@ -39,7 +39,8 @@ def test_refuses_where_lifted_code_is_present(tmp_path, monkeypatch):
 def test_link_standins_are_empty_weak_functions(tmp_path):
     (tmp_path / 'recomp/gen').mkdir(parents=True)
     (tmp_path / 'recomp/gen/recomp_0000.c').write_text('void sub_00099999(void) {}')
-    (tmp_path / 'a.c').write_text('extern void sub_0011FCC0(void); void f(void) { sub_0011FCC0(); sub_0003E170_8w(); sub_12(); }')
+    (tmp_path / 'a.c').write_text('extern void sub_0011FCC0(void); void f(void) { sub_0011FCC0(); sub_0003E170_8w(); sub_12(); }\n#define LIST(X) X(00034A60) X(12)')
     text = cgs.link_standins(tmp_path)
     assert '__attribute__((weak)) void sub_0011FCC0(void) {}' in text and 'void sub_0003E170_8w(void) {}' in text
+    assert 'void sub_00034A60(void) {}' in text     # a list for a sub_##a macro
     assert 'void recomp_lookup(void) {}' in text and 'sub_00099999' not in text and 'sub_12(' not in text

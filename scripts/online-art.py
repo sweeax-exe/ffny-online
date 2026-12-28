@@ -593,7 +593,7 @@ def build(data, out):
         (tmp / "fonts" / font).write_bytes(maybe_refpack(font_entries[font]))
         manifest["fonts"].append(font)
 
-    try:        # the port's own rank emblems (no game bytes); without a browser the game draws its own
+    try:        # the port's own rank emblems (no game bytes); if they fail the game draws its own
         import importlib.util
         spec = importlib.util.spec_from_file_location("rank_emblems", Path(__file__).resolve().parent / "rank-emblems.py")
         rank_emblems = importlib.util.module_from_spec(spec)

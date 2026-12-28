@@ -112,9 +112,20 @@ jobs:
           p="$PWD/build/game-check"
           mkdir -p "$p" && unzip -q build/setup-macos/setup-payload.zip 'deps/*' 'tools/*' -d "$p"
           chmod +x "$p"/tools/bin/*
-          PATH="$p/tools/bin:$PATH" python scripts/compile-game-sources.py --link -D FFNY_PLATFORMS=ON -D DEFJAM_ONLINE_POSIX=OFF \
-            -D CMAKE_PREFIX_PATH="$p/deps" -D Vulkan_LIBRARY="$p/deps/lib/libMoltenVK.dylib" -D Vulkan_INCLUDE_DIR="$p/deps/include" \
-            -D CMAKE_FIND_USE_CMAKE_SYSTEM_PATH=OFF -D CMAKE_OSX_ARCHITECTURES=arm64
+          # ON is what the setup builds; OFF must go on building too.
+          for online in ON OFF; do
+            PATH="$p/tools/bin:$PATH" python scripts/compile-game-sources.py --link -D FFNY_PLATFORMS=ON -D DEFJAM_ONLINE_POSIX=$online \
+              -D CMAKE_PREFIX_PATH="$p/deps" -D Vulkan_LIBRARY="$p/deps/lib/libMoltenVK.dylib" -D Vulkan_INCLUDE_DIR="$p/deps/include" \
+              -D CMAKE_FIND_USE_CMAKE_SYSTEM_PATH=OFF -D CMAKE_OSX_ARCHITECTURES=arm64
+          done
+      # What no Windows or Linux machine can show: this Mac calculates as they do, and its own cryptography
+      # (Security, CommonCrypto) takes exactly the update signatures OpenSSL and Windows take.
+      - name: The Mac calculates as Windows and Linux do (fingerprint of the game's arithmetic)
+        run: python tests/crossplatform/arith_print.py --cc clang
+      - name: Arithmetic, update signatures and sign-in file with the Mac's own libraries
+        run: |
+          python -m pip install cryptography
+          python -m pytest -q -rs tests/unit/test_arith_print.py tests/unit/test_update_sig_native.py tests/unit/test_online_posix_native.py
       - name: Native game-free install, update, downgrade, repair and rebuild
         run: |
           python -c "import zipfile; zipfile.ZipFile('build/setup-macos/setup-payload.zip').extractall('build/native-update-payload')"

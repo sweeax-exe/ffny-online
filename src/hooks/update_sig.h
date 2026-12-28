@@ -2,7 +2,8 @@
  * Copyright (c) 2026 sweeax-exe (FFNY Online) */
 /* The project's signature check for what the update server hands out: latest.json (updater.c) and
  * graphics.json (graphics_mod.cpp). An ECDSA P-256 signature over the exact bytes, made with
- * server/relay/cmd/updatesign; the .sig file is the 64-byte r||s as 128 hex digits. Windows only. */
+ * server/relay/cmd/updatesign; the .sig file is the 64-byte r||s as 128 hex digits.
+ * Windows: BCrypt; Linux: OpenSSL; macOS: the Security framework. All three refuse the same (test_update_sig_native.py). */
 #ifndef DEFJAM_UPDATE_SIG_H
 #define DEFJAM_UPDATE_SIG_H
 #ifdef __cplusplus

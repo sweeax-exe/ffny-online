@@ -503,7 +503,7 @@ void draw_done()
     ui::check(W / 2 - lw / 2 - 26, y - 2, 22, GREEN);
     text(word, label, W / 2 - lw / 2, y, lw + 6, GREEN);
     text("READY TO FIGHT", {ANTON, 84}, 0, 142, W, WHITE, CENTER);
-    text("Offline for now. Online play on Linux is coming later.", {BODY, 18}, 0, 278, W, cream(0.8f), CENTER);
+    text("Sign in with Discord in the launcher to play online.", {BODY, 18}, 0, 278, W, cream(0.8f), CENTER);
     float pw = button_width("PLAY", 26, 70, 0.12f);
     bool deck = setup::steam_deck();
     float gw = deck ? button_width("BACK TO GAMING MODE", 16, 26) : 0, all = pw + (deck ? 20 + gw : 0), x = (W - all) / 2;
@@ -562,10 +562,11 @@ void draw_home()
     background(true);
     header({}, 0);
     int mine = setup::build();
-    bool newer = mine > st.install.build;
+    bool newer = setup::newer_than(st.install);
     text(newer ? "A NEW VERSION IS HERE" : "READY TO FIGHT", {ANTON, 74}, 0, 120, W, WHITE, CENTER);
-    std::string line = newer ? "Build " + std::to_string(mine) + ". You have build " + std::to_string(st.install.build) + "."
+    std::string line = newer ? "Build " + setup::build_name() + ". You have build " + std::to_string(st.install.build) + "."
                              : "Build " + std::to_string(st.install.build) + " is installed in " + setup::friendly(st.install.base) + ".";
+    if (setup::build_name() != std::to_string(mine)) line += newer ? "" : " This setup: " + setup::build_name() + ".";
     text(st.notice.empty() ? line : st.notice, {BODY, 18}, 100, 244, W - 200, st.notice.empty() ? cream(0.8f) : ORANGE, CENTER);
     const char *main_label = newer ? "UPDATE" : "PLAY", *second = newer ? "PLAY" : setup::steam_deck() ? "BACK TO GAMING MODE" : nullptr;
     float pw = button_width(main_label, 26, 70, 0.12f), gw = second ? button_width(second, 16, 30) : 0, x = (W - pw - (second ? 20 + gw : 0)) / 2;
@@ -937,7 +938,7 @@ int main(int argc, char **argv)
     if (!st.broken.empty()) st.page = BROKEN;
     else {
         st.install = setup::installed();
-        fprintf(stderr, "[SETUP] build %d%s%s; installed: %d\n", setup::build(), setup::mode.empty() ? "" : " ", setup::mode.c_str(), st.install.build);
+        fprintf(stderr, "[SETUP] build %s%s%s; installed: %d\n", setup::build_name().c_str(), setup::mode.empty() ? "" : " ", setup::mode.c_str(), st.install.build);
         if (setup::mode == "--background-update") return setup::background_update();
         if (st.install.found) go_home();
         else {
