@@ -340,7 +340,7 @@ void spec_sides(ImDrawList *dl, const Frame &f, const SpecShow &s)
     glass(dl, f, p.side_l, y, w, t.empty() ? 18 : SPEC_BAR_H, 6, IM_COL32(8, 8, 11, 255), 0.72f);
     rect(dl, f, p.side_l + 5, y + 3, lw, 12, with_alpha(RED, 0.95f), 3);
     dl->AddCircleFilled(f.p(p.side_l + 5 + 5.5f, y + 9), 2.4f * f.s(), (GetTickCount64() / 600) % 2 ? WHITE : with_alpha(WHITE, 0.35f), 12);
-    text(dl, f, g_title, 9, p.side_l + 5 + 11, y + 3.4f, WHITE, "LIVE", LEFT, 0.7f);
+    text(dl, f, g_title, 9, p.side_l + 5 + 11, y + 5.2f, WHITE, "LIVE", LEFT, 0.7f);
     if (!t.empty()) text(dl, f, g_title, size, p.side_l + 7, y + 17.5f + (10 - size) * 0.5f, CREAM, t.c_str(), LEFT, 0.8f);
     if (s.watchers > 0) {
         char n[24];
@@ -348,7 +348,7 @@ void spec_sides(ImDrawList *dl, const Frame &f, const SpecShow &s)
         float ww = text_width(f, g_title, 9, n) + 14;
         if (ww > p.side_w) return;
         glass(dl, f, p.side_r - ww, y, ww, 18, 6, IM_COL32(8, 8, 11, 255), 0.72f);
-        text(dl, f, g_title, 9, p.side_r - ww / 2, y + 3.4f, CREAM, n, CENTER, 0.7f);
+        text(dl, f, g_title, 9, p.side_r - ww / 2, y + 5.4f, CREAM, n, CENTER, 0.7f);
     }
 }
 
@@ -366,7 +366,7 @@ void spec_hints(ImDrawList *dl, const Frame &f, const SpecShow &s)
     if (s.chat) w += key_w(chat, "CHAT") + gap;
     if (s.quick) w += key_w(quick, "QUICK CHAT") + gap;
     float x = 320 - w / 2, y = s.plan.hint_y;
-    rect(dl, f, x - 7, y - 2.5f, w + 14, h + 5, IM_COL32(0, 0, 0, 120), 5);
+    rect(dl, f, x - 7, y - 4, w + 14, h + 5, IM_COL32(0, 0, 0, 120), 5);
     auto glyph = [&](const char *button, const char *word) {
         Frame g = f;                // the shared hint at two thirds, its corner here
         g.o = f.p(x, y);
@@ -377,7 +377,7 @@ void spec_hints(ImDrawList *dl, const Frame &f, const SpecShow &s)
     };
     auto key = [&](const std::string &name, const char *word) {
         float kw = text_width(f, g_body, 8, name.c_str()) + 6;
-        rect(dl, f, x, y + 0.5f, kw, h - 1, IM_COL32(70, 70, 70, 230), 2);
+        rect(dl, f, x, y - 0.6f, kw, h - 1, IM_COL32(70, 70, 70, 230), 2);
         text(dl, f, g_body, 8, x + kw / 2, y + 0.8f, WHITE, name.c_str(), CENTER, 0);
         text(dl, f, g_title, fs, x + kw + 4, y + k, WHITE, word, LEFT, 0.7f);
         x += key_w(name, word) + gap;
@@ -393,7 +393,7 @@ void spec_note(ImDrawList *dl, const Frame &f, float y, const std::string &line,
     if (a <= 0.01f || line.empty()) return;
     float w = text_width(f, g_title, 12, line.c_str()) + 24;
     rect(dl, f, 320 - w / 2, y, w, 19, IM_COL32(0, 0, 0, (int)(175 * a)), 6);
-    text(dl, f, g_title, 12, 320, y + 2.5f, with_alpha(TSET_GOLD, a), line.c_str(), CENTER, 0.8f);
+    text(dl, f, g_title, 12, 320, y + 3.9f, with_alpha(TSET_GOLD, a), line.c_str(), CENTER, 0.8f);
 }
 
 void spec_draw(ImDrawList *dl, const Frame &f, const SpecShow &s, bool typing)
@@ -516,6 +516,7 @@ void spec_fill(SpecShow &s, bool toast)
 }
 
 }   // namespace
+namespace online_screen {
 
 // Once a frame, with the overlay closed and no versus screen up: true while this PC watches a fight that has the
 // overlay, hidden or not (its keys are read either way).
@@ -557,6 +558,7 @@ void draw_spectate(ImDrawList *dl, ImVec2 display, bool toast)
     else if (spectate_note_up(&SP.keys, now)) spec_note(dl, f, 446, spec_hidden_line(), 1.0f);
 }
 
+}   // namespace online_screen
 namespace {
 
 // ---- the gallery ----
