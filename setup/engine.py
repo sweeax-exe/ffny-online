@@ -8,6 +8,7 @@ inventory verified by the packaged bootstrap, never from a moving branch.
 import argparse
 import contextlib
 import ctypes
+import filecmp
 import hashlib
 import importlib.util
 import json
@@ -1299,6 +1300,9 @@ class Engine:
             self.stage({'analyze': 'analysis', 'recomp': 'lift', 'build': 'build'}[action])
             try:
                 verify()
+                if action == 'build' and self.placed_copy_is_wrong():
+                    self.event("The game's program file was damaged or missing; put back")
+                    self.place_executable()
                 self.event(label + ' already verified; reused')
                 continue
             except (OSError, ValueError, KeyError, json.JSONDecodeError):
@@ -1445,6 +1449,16 @@ class Engine:
             except OSError:
                 pass
         self.event('Generated code: ' + str(kept) + ' files unchanged since the previous version')
+
+    def placed_copy_is_wrong(self):
+        """Whether this version should have its own copy of the game (place_executable) and it is not the verified
+        build's, so a repair puts it back: the build's own check never looks at the copy."""
+        name = 'defjam_recomp.exe' if IS_WINDOWS else 'defjam_recomp'
+        copy = self.source / 'bin' / name
+        if not (IS_WINDOWS or copy.parent.is_dir()):
+            return False
+        built = self.source / 'build' / PRESET / name
+        return not copy.is_file() or not filecmp.cmp(built, copy, shallow=False)
 
     def place_executable(self):
         """This version's own copy of the game, <source>/bin, which the receipt names.

@@ -1185,3 +1185,19 @@ def test_prerequisites_script_writes_the_installer_errors_after_a_failure():
     failure = script.index('ERROR: Build Tools installation failed: $(Explain-Exit $code)')
     assert 'Write-InstallerErrors $started' in script[failure:failure + 200]
     assert "repair --installPath $path" in script and 'Windows11SDK.22621' in script
+
+
+def test_a_repair_puts_back_a_damaged_or_missing_copy_of_the_game(tmp_path):
+    setup = installer(tmp_path)
+    name = 'defjam_recomp.exe' if os.name == 'nt' else 'defjam_recomp'
+    built, copy = setup.source / 'build' / engine.PRESET / name, setup.source / 'bin' / name
+    for path in (built, copy):
+        path.parent.mkdir(parents=True, exist_ok=True)
+        path.write_bytes(b'the game')
+    assert not setup.placed_copy_is_wrong()
+    copy.write_bytes(b'the gamX')
+    assert setup.placed_copy_is_wrong()
+    copy.unlink()
+    assert setup.placed_copy_is_wrong()
+    setup.place_executable()
+    assert copy.read_bytes() == b'the game' and not setup.placed_copy_is_wrong()
