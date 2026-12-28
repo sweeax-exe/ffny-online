@@ -14,6 +14,7 @@
 #include <uxtheme.h>
 #include <windowsx.h>
 #include <algorithm>
+#include <array>
 #include <atomic>
 #include <cctype>
 #include <cstring>
@@ -25,6 +26,12 @@
 #include <stdexcept>
 #include <thread>
 #include <tuple>
+
+// The start page "Where do you want to play?" with the Xbox and Linux / Steam Deck pages (wizard_platforms.inc):
+// a build option (setup/CMakeLists.txt), off until those versions work.
+#ifndef FFNY_PLATFORMS
+#define FFNY_PLATFORMS 0
+#endif
 
 namespace {
 
@@ -97,7 +104,15 @@ struct JsonParser {
 Json parseJson(const std::string& text) { JsonParser parser{text.data(), text.data() + text.size()}; return parser.value(); }
 
 // ---- What the window shows ----------------------------------------------------------------------
-enum Screen { S_GAME, S_IDENTITY, S_FOLDER, S_INSTALLING, S_DONE, S_FAILED, S_WINE };
+enum Screen { S_GAME, S_IDENTITY, S_FOLDER, S_INSTALLING, S_DONE, S_FAILED, S_WINE,
+#if FFNY_PLATFORMS
+              S_PLATFORM, S_XBOX_CONNECT, S_XBOX_INSTALL, S_XBOX_DONE, S_LINUX_COPY
+#endif
+};
+
+#if FFNY_PLATFORMS
+enum Platform { P_WINDOWS, P_XBOX, P_LINUX, P_COUNT };
+#endif
 
 struct Verdict {
     bool valid = false, ok = false;
@@ -140,6 +155,12 @@ struct State {
     bool confirmStop = false, details = false, stopping = false;
     ULONGLONG buildStart = 0; int buildStartPermille = 0;
     bool update = false;
+#if FFNY_PLATFORMS
+    int platform = P_WINDOWS;                       // preselected: one press goes on
+    bool showAsReady = false;                       // pictures only: every platform as it looks once it works
+    std::wstring xboxAddress, xboxCode;
+    bool xboxConnected = false, stickCopied = false;
+#endif
 } st;
 
 HWND window = nullptr, logView = nullptr;
@@ -459,6 +480,12 @@ void background(bool centred) {
     }
 }
 
+#if FFNY_PLATFORMS
+const wchar_t* setupName();                          // "SETUP", "XBOX SETUP", "LINUX SETUP"
+bool inDevelopment();
+float tag(const std::wstring& label, float x, float cy, D2D1_COLOR_F c, bool centred, float size);
+#endif
+
 void header(int active, bool pills = true) {
     Style logo{ANTON, 34, DWRITE_FONT_WEIGHT_NORMAL, 0.02f};
     // Baselines line up: both texts are placed by their own ascent.
@@ -470,12 +497,21 @@ void header(int active, bool pills = true) {
     float logoWidth = measure(L"FFNY ONLINE", logo).width;
     text(L"FFNY ONLINE", logo, 40, base - baseline(L"FFNY ONLINE", logo), 400, WHITE);
     Style fine{BODY, 15, DWRITE_FONT_WEIGHT_SEMI_BOLD, 0.18f};
+#if FFNY_PLATFORMS
+    text(setupName(), fine, 40 + logoWidth + 14, base - baseline(L"SETUP", fine), 300, RED);
+    if (active >= 0 && inDevelopment()) tag(L"IN DEVELOPMENT", 40 + logoWidth + 14 + measure(setupName(), fine).width + 10, 42, ORANGE, false, 12);
+#else
     text(L"SETUP", fine, 40 + logoWidth + 14, base - baseline(L"SETUP", fine), 200, RED);
+#endif
     if (!pills) return;
-    const wchar_t* names[] = {L"YOUR GAME", L"FOLDER", L"INSTALL"};
+    std::vector<const wchar_t*> names{L"YOUR GAME", L"FOLDER", L"INSTALL"};
+#if FFNY_PLATFORMS
+    if (st.platform == P_XBOX) names = {L"CONSOLE", L"YOUR GAME", L"INSTALL"};
+    if (st.platform == P_LINUX) names = {L"YOUR GAME", L"USB STICK"};
+#endif
     Style pill{BODY, 13, DWRITE_FONT_WEIGHT_BOLD, 0.08f};
     float x = W - 40;
-    for (int i = 2; i >= 0; --i) {
+    for (int i = (int)names.size() - 1; i >= 0; --i) {
         std::wstring label = (i < active ? std::wstring(L"\u2713 ") : std::to_wstring(i + 1) + L" ") + names[i];
         float w = measure(label, pill).width + 28;
         x -= w;
@@ -512,7 +548,10 @@ enum {
     A_BROWSE = 1, A_BROWSE_FOLDER, A_USE_FOUND, A_FOUND_PREV, A_FOUND_NEXT, A_NEXT_GAME, A_CHOOSE_ANOTHER, A_NEXT_FOLDER,
     A_BACK, A_CHANGE, A_HD, A_SHORTCUT, A_PREREQ, A_INSTALL, A_DETAILS, A_CANCEL, A_KEEP, A_STOP, A_PLAY, A_RETRY,
     A_OPEN_LOG, A_CLOSE, A_USE_OTHER,
-    L_DISCORD = 1001, L_GUIDE = 1002, L_DETAILS = 1003, L_FOLDER = 1004, L_USE_OTHER = 1005
+#if FFNY_PLATFORMS
+    A_PLATFORM, A_NEXT_PLATFORM, A_BACK_PLATFORM, A_XBOX_CONNECT, A_XBOX_NEXT, A_XBOX_START, A_STICK_CHANGE, A_STICK_COPY,
+#endif
+    L_DISCORD = 1001, L_GUIDE = 1002, L_DETAILS = 1003, L_FOLDER = 1004, L_USE_OTHER = 1005, L_DEV_MODE = 1006
 };
 
 const Style H1{ANTON, 40}, P16{BODY, 16, DWRITE_FONT_WEIGHT_NORMAL, 0, 1.45f}, LABEL{BODY, 13, DWRITE_FONT_WEIGHT_BOLD, 0.14f};
@@ -606,7 +645,12 @@ void drawGame() {
     auto l = layout(L"Only have the disc? How to make an .iso from your disc", note, sw);
     DWRITE_TEXT_METRICS m{}; l->GetMetrics(&m); l->Release();
     rich(disc, note, sx, 552 - m.height, sw);
+#if FFNY_PLATFORMS
+    button(A_BACK_PLATFORM, R(40, 600, buttonWidth(L"BACK"), 48), L"BACK", GHOST);
+    link(L_DISCORD, L"Need help? Ask in our Discord", 40 + buttonWidth(L"BACK") + 24, 624 - 10);
+#else
     bottomLink(L"Need help? Ask in our Discord");
+#endif
     nextButton(A_NEXT_GAME, L"NEXT", st.id.valid && st.id.ok && !st.identifying);
 }
 
@@ -938,6 +982,12 @@ void drawWine() {
     button(A_CLOSE, R(x + jw + 12, y, cw, 44), L"CLOSE", GHOST, 14);
 }
 
+#if FFNY_PLATFORMS
+#include "wizard_platforms.inc"
+const wchar_t* setupName() { return st.screen == S_PLATFORM ? L"SETUP" : PLATFORMS[st.platform].setup; }
+bool inDevelopment() { return !platformReady(st.platform); }
+#endif
+
 void drawConfirm() {
     hits.clear();   // only the dialog can be clicked
     cv.rt->FillRectangle(R(0, 0, W, H), paint(rgba(0, 0, 0, 0.55f)));
@@ -963,6 +1013,13 @@ void drawAll() {
         case S_DONE: drawDone(); break;
         case S_FAILED: drawFailed(); break;
         case S_WINE: drawWine(); break;
+#if FFNY_PLATFORMS
+        case S_PLATFORM: drawPlatform(); break;
+        case S_XBOX_CONNECT: drawXboxConnect(); break;
+        case S_XBOX_INSTALL: drawXboxInstall(); break;
+        case S_XBOX_DONE: drawXboxDone(); break;
+        case S_LINUX_COPY: drawLinuxCopy(); break;
+#endif
     }
     if (st.confirmStop) drawConfirm();
 }
@@ -1402,6 +1459,18 @@ void act(int id, int arg) {
             break;
         }
         case A_CLOSE: DestroyWindow(window); return;
+#if FFNY_PLATFORMS
+        case A_PLATFORM:                                        // choose; the chosen one again (or a double-click) goes on
+            if (st.platform != arg) { st.platform = arg; break; }
+            [[fallthrough]];
+        case A_NEXT_PLATFORM:
+            if (platformReady(st.platform))
+                st.screen = st.platform == P_XBOX ? S_XBOX_CONNECT : S_GAME;
+            break;
+        case A_BACK_PLATFORM: st.screen = S_PLATFORM; break;
+        case L_DEV_MODE: openUrl(L"https://learn.microsoft.com/en-us/windows/uwp/xbox-apps/devkit-activation"); break;
+        // A_XBOX_CONNECT, A_XBOX_NEXT, A_XBOX_START, A_STICK_CHANGE and A_STICK_COPY do nothing yet: the pages are drawn only.
+#endif
         case L_DISCORD: openUrl(DISCORD); break;
         case L_GUIDE: openUrl(DUMP_GUIDE); break;
     }
@@ -1423,6 +1492,9 @@ int primaryAction() {
         case S_FOLDER: return A_INSTALL;
         case S_DONE: return A_PLAY;
         case S_FAILED: return A_RETRY;
+#if FFNY_PLATFORMS
+        case S_PLATFORM: return A_NEXT_PLATFORM;
+#endif
         default: return 0;
     }
 }
@@ -1450,6 +1522,23 @@ Check planErrorCheck(const Answer& answer) {
                                      : L"Setup couldn't check this folder: " + reason, fix, false};
 }
 
+#if FFNY_PLATFORMS
+// The window keeps its proportions, so on a small or strongly scaled desktop (1080p at 200 %) it is drawn smaller
+// instead of reaching past the screen: the scale at which the page and its frame fit, at most the monitor's own.
+UINT fitDpi(UINT own, int workW, int workH, int frameW, int frameH) {
+    float fit = 96 * std::min((workW - frameW) / W, (workH - frameH) / H);
+    return (UINT)std::clamp(fit, 48.f, (float)own);
+}
+
+UINT fitDpi(HWND hwnd, UINT own) {
+    MONITORINFO info{sizeof(info)};
+    RECT outer{}, client{};
+    if (!GetMonitorInfoW(MonitorFromWindow(hwnd, MONITOR_DEFAULTTONEAREST), &info) || !GetWindowRect(hwnd, &outer) || !GetClientRect(hwnd, &client)) return own;
+    return fitDpi(own, info.rcWork.right - info.rcWork.left, info.rcWork.bottom - info.rcWork.top,
+                  (outer.right - outer.left) - client.right, (outer.bottom - outer.top) - client.bottom);
+}
+#endif
+
 LRESULT CALLBACK windowProc(HWND hwnd, UINT message, WPARAM wp, LPARAM lp) {
     switch (message) {
         case WM_PAINT: { PAINTSTRUCT ps; BeginPaint(hwnd, &ps); paintWindow(); EndPaint(hwnd, &ps); return 0; }
@@ -1461,6 +1550,12 @@ LRESULT CALLBACK windowProc(HWND hwnd, UINT message, WPARAM wp, LPARAM lp) {
             dpi = HIWORD(wp);
             auto r = (RECT*)lp;
             SetWindowPos(hwnd, nullptr, r->left, r->top, r->right - r->left, r->bottom - r->top, SWP_NOZORDER | SWP_NOACTIVATE);
+#if FFNY_PLATFORMS
+            dpi = fitDpi(hwnd, dpi);
+            RECT client; GetClientRect(hwnd, &client);
+            SetWindowPos(hwnd, nullptr, 0, 0, (int)(W * dpi / 96) + (r->right - r->left) - client.right,
+                         (int)(H * dpi / 96) + (r->bottom - r->top) - client.bottom, SWP_NOZORDER | SWP_NOACTIVATE | SWP_NOMOVE);
+#endif
             if (windowTarget) windowTarget->SetDpi((float)dpi, (float)dpi);
             layoutLogView();
             redraw();
@@ -1506,11 +1601,22 @@ LRESULT CALLBACK windowProc(HWND hwnd, UINT message, WPARAM wp, LPARAM lp) {
                 if (st.confirmStop) act(A_KEEP, 0);
                 else if (st.screen == S_INSTALLING) requestStop();
             }
+#if FFNY_PLATFORMS
+            else if (st.screen == S_PLATFORM && (wp == VK_LEFT || wp == VK_RIGHT)) {
+                st.platform = std::clamp(st.platform + (wp == VK_RIGHT ? 1 : -1), 0, P_COUNT - 1);
+                focusIndex = -1;                                // Enter goes on with it
+                redraw();
+            }
+#endif
             return 0;
         }
         case WM_DROPFILES: {
             wchar_t file[32768];
-            if (DragQueryFileW((HDROP)wp, 0, file, 32768) && (st.screen == S_GAME || st.screen == S_IDENTITY)) identify(file);
+            if (DragQueryFileW((HDROP)wp, 0, file, 32768) && (st.screen == S_GAME || st.screen == S_IDENTITY
+#if FFNY_PLATFORMS
+                    || (st.screen == S_PLATFORM && st.platform == P_WINDOWS)
+#endif
+                    )) identify(file);
             DragFinish((HDROP)wp);
             return 0;
         }
@@ -1734,12 +1840,42 @@ bool sampleState(const std::wstring& name) {
         return true;
     }
     if (name == L"wine") { st.screen = S_WINE; return true; }
+#if FFNY_PLATFORMS
+    if (name.rfind(L"platform", 0) == 0) {
+        st.screen = S_PLATFORM;
+        st.platform = name == L"platform-xbox" ? P_XBOX : name == L"platform-linux" ? P_LINUX : P_WINDOWS;
+        st.showAsReady = name == L"platform-ready";
+        return true;
+    }
+    if (name.rfind(L"xbox-", 0) == 0) {
+        st.platform = P_XBOX;
+        if (name == L"xbox-connect" || name == L"xbox-connected") {
+            st.screen = S_XBOX_CONNECT;
+            if (name == L"xbox-connected") { st.xboxAddress = L"192.168.1.50"; st.xboxCode = L"482 915"; st.xboxConnected = true; }
+        } else if (name == L"xbox-building" || name == L"xbox-sending") {
+            bool sending = name == L"xbox-sending";
+            st.screen = S_XBOX_INSTALL; st.stageKey = sending ? "send" : "build"; st.permille = sending ? 940 : 460;
+            st.statusText = sending ? L"4.1 of 6.2 GB sent" : L"About 25 minutes left";
+        } else if (name == L"xbox-done") st.screen = S_XBOX_DONE;
+        else return false;
+        return true;
+    }
+    if (name == L"linux-copy" || name == L"linux-copied") {
+        st.platform = P_LINUX; st.screen = S_LINUX_COPY; st.stickCopied = name == L"linux-copied";
+        return true;
+    }
+#endif
     return false;
 }
 
 const wchar_t* SNAPSHOT_STATES[] = {L"game", L"game-searching", L"game-empty", L"game-several", L"checking", L"recognized",
     L"wrong-pal", L"wrong-pal-found", L"wrong-ps2", L"wrong-gamecube", L"wrong-generic", L"folder", L"folder-checking",
-    L"folder-problem", L"folder-error", L"folder-blocked", L"installing", L"installing-details", L"cancel-confirm", L"done", L"failed", L"failed-blocked", L"cancelled", L"wine"};
+    L"folder-problem", L"folder-error", L"folder-blocked", L"installing", L"installing-details", L"cancel-confirm", L"done", L"failed", L"failed-blocked", L"cancelled", L"wine",
+#if FFNY_PLATFORMS
+    L"platform", L"platform-xbox", L"platform-linux", L"platform-ready", L"xbox-connect", L"xbox-connected", L"xbox-building",
+    L"xbox-sending", L"xbox-done", L"linux-copy", L"linux-copied",
+#endif
+};
 
 HWND createWindow(HINSTANCE instance, bool visible) {
     WNDCLASSW wc{}; wc.lpfnWndProc = windowProc; wc.hInstance = instance;
@@ -1762,12 +1898,22 @@ HWND createWindow(HINSTANCE instance, bool visible) {
     if (adjust) adjust(&r, style, FALSE, 0, dpi); else AdjustWindowRectEx(&r, style, FALSE, 0);
     int ww = r.right - r.left, wh = r.bottom - r.top;
     auto& work = info.rcWork;
+#if FFNY_PLATFORMS
+    {
+        int frameW = ww - (int)(W * dpi / 96), frameH = wh - (int)(H * dpi / 96);
+        UINT fit = fitDpi(dpi, work.right - work.left, work.bottom - work.top, frameW, frameH);
+        ww = (int)(W * fit / 96) + frameW; wh = (int)(H * fit / 96) + frameH;
+    }
+#endif
     int x = visible ? work.left + std::max(0, (int)(work.right - work.left - ww) / 2) : -32000;
     int y = visible ? work.top + std::max(0, (int)(work.bottom - work.top - wh) / 2) : -32000;
     window = CreateWindowExW(0, wc.lpszClassName, L"FFNY Online Setup", style, x, y, ww, wh, nullptr, nullptr, instance, nullptr);
     if (!window) return nullptr;
     using DpiForWindow = UINT(WINAPI*)(HWND);
     if (auto f = (DpiForWindow)GetProcAddress(GetModuleHandleW(L"user32.dll"), "GetDpiForWindow")) dpi = f(window);
+#if FFNY_PLATFORMS
+    dpi = fitDpi(window, dpi);
+#endif
     enableDarkFrame(window);
     DragAcceptFiles(window, TRUE);
     // Explorer can drop files on this window even when setup runs elevated.
@@ -1888,6 +2034,30 @@ int wizardMain(HINSTANCE instance, const std::vector<std::wstring>& args) {
         paintWindow();
         valid = valid && windowTarget && windowDrawn;
         valid = valid && !st.hd && st.shortcut && st.prereq;
+#if FFNY_PLATFORMS
+        // The start page by keyboard: Enter goes on with Windows; the arrows choose; a platform in development stays put.
+        auto key = [&](WPARAM k) { paintWindow(); SendMessageW(window, WM_KEYDOWN, k, 0); };
+        sampleState(L"platform"); focusIndex = -1;
+        key(VK_RIGHT); valid = valid && st.platform == P_XBOX;
+        key(VK_RETURN); valid = valid && st.screen == S_PLATFORM;
+        key(VK_RIGHT); key(VK_RIGHT); valid = valid && st.platform == P_LINUX;
+        key(VK_LEFT); key(VK_LEFT); valid = valid && st.platform == P_WINDOWS;
+        key(VK_RETURN); valid = valid && st.screen == S_GAME;
+        // By Tab: the first card is Windows, the second Xbox; Space chooses it.
+        sampleState(L"platform"); focusIndex = -1;
+        key(VK_TAB); key(VK_TAB); key(VK_SPACE); valid = valid && st.platform == P_XBOX && st.screen == S_PLATFORM;
+        // By mouse: a click on Linux chooses it, a click on Windows and once more goes on.
+        auto click = [&](float x, float y) { paintWindow(); float s = scaleOf(); SendMessageW(window, WM_LBUTTONUP, 0, MAKELPARAM((int)(x * s), (int)(y * s))); };
+        click(900, 380); valid = valid && st.platform == P_LINUX && st.screen == S_PLATFORM;
+        click(200, 380); valid = valid && st.platform == P_WINDOWS && st.screen == S_PLATFORM;
+        click(200, 380); valid = valid && st.screen == S_GAME;
+        // Small desktops: 1080p at 100 % keeps its size, at 200 % (and 1366 x 768 at 125 %) the page is drawn to fit.
+        valid = valid && fitDpi(96, 1920, 1032, 6, 35) == 96;
+        for (auto w : {std::array<int, 5>{192, 1920, 984, 13, 74}, std::array<int, 5>{120, 1366, 718, 8, 45}}) {
+            UINT d = fitDpi((UINT)w[0], w[1], w[2], w[3], w[4]);
+            valid = valid && d < (UINT)w[0] && W * d / 96 + w[3] <= w[1] && H * d / 96 + w[4] <= w[2];
+        }
+#endif
         DestroyWindow(window);
         return valid ? 0 : 4;
     }
@@ -1926,6 +2096,9 @@ int wizardMain(HINSTANCE instance, const std::vector<std::wstring>& args) {
         messageLoop();
         return smokeResult;
     }
+#if FFNY_PLATFORMS
+    if (!st.update) st.screen = S_PLATFORM;                     // the search for the player's copy runs meanwhile
+#endif
     startPreparation(!st.update);
     if (st.update) startInstall();
     ShowWindow(window, SW_SHOW);
