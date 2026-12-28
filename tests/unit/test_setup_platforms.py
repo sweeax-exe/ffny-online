@@ -1,6 +1,7 @@
 """The choice of platform in the setup and the launcher's platform label (option FFNY_PLATFORMS): off by default, and
-nothing of it in a build without it, until the Xbox and Linux versions work. The keyboard, the mouse and the window
+nothing of it in a build without it, until the Xbox, Linux and Mac versions work. The keyboard, the mouse and the window
 fit are checked by the setup itself: DefJamSetup.exe --ui-smoke in a build with -DFFNY_PLATFORMS=ON."""
+import json
 import re
 from pathlib import Path
 
@@ -39,7 +40,7 @@ def test_the_switch_is_off_by_default():
 
 def test_without_the_switch_nothing_of_it_is_compiled():
     wizard, ui = without_switch(read('setup/wizard.cpp')), without_switch(read('src/hooks/pc_ui.cpp'))
-    for word in ('#include "wizard_platforms.inc"', 'S_PLATFORM', 'P_XBOX', 'fitDpi', 'A_NEXT_PLATFORM'):
+    for word in ('#include "wizard_platforms.inc"', 'S_PLATFORM', 'P_XBOX', 'S_MAC', 'qr_code.h', 'fitDpi', 'A_NEXT_PLATFORM'):
         assert word not in wizard, word
         assert word in read('setup/wizard.cpp'), word
     for word in ('platform_label', 'platform_icon', 'platform_badge'):
@@ -50,7 +51,20 @@ def test_without_the_switch_nothing_of_it_is_compiled():
 
 
 def test_a_platform_that_does_not_run_yet_is_not_ready():
-    assert 'PLATFORM_READY[P_COUNT] = {true, false, false}' in read('setup/wizard_platforms.inc')
+    assert 'PLATFORM_READY[P_COUNT] = {true, false, false, MAC_SETUP_PUBLISHED != 0}' in read('setup/wizard_platforms.inc')
+
+
+def test_the_mac_setup_is_published_in_one_place():
+    """setup/platforms.json alone says whether there is a Mac setup and where; until then the page has no link to one."""
+    mac = json.loads(read('setup/platforms.json'))['macos-arm64']
+    assert mac['status'] in ('in-testing', 'published')
+    assert mac['page'].startswith('https://')
+    cmake, page = read('setup/CMakeLists.txt'), read('setup/wizard_platforms.inc')
+    assert 'string(JSON mac_status GET "${platforms}" macos-arm64 status)' in cmake
+    assert 'string(COMPARE EQUAL "${mac_status}" "published" mac_published)' in cmake
+    assert mac['page'].split('//')[1].strip('/') not in re.sub(r'//.*', '', page)     # no second copy of the address
+    assert 'nextButton(out ? A_MAC_PAGE : L_DISCORD' in page
+    assert 'case A_MAC_PAGE: if (platformReady(P_MAC)) openUrl' in read('setup/wizard.cpp')
 
 
 def test_the_texts_are_plain():

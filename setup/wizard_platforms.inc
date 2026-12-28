@@ -1,25 +1,29 @@
-// "Where do you want to play?": the setup's start page and the pages after it for Xbox (Dev Mode) and for
-// Linux / Steam Deck. Part of wizard.cpp (included there, inside its namespace) and only compiled with
+// "Where do you want to play?": the setup's start page and the pages after it for Xbox (Dev Mode), for
+// Linux / Steam Deck and for the Mac. Part of wizard.cpp (included there, inside its namespace) and only compiled with
 // -DFFNY_PLATFORMS=ON (setup/CMakeLists.txt, OFF by default): without it the setup starts at "Your game".
 //
 // What works: the start page, and the Windows path after it. The Xbox and Linux pages are drawn, with
 // sample values, and nothing is behind their buttons yet. PLATFORM_READY keeps players out of them: a platform that
 // is not ready shows IN DEVELOPMENT and NEXT stays off. Set its entry to true once its path works.
+// The Mac page only explains, so it always opens; whether there is a Mac setup to download comes from
+// setup/platforms.json (macos-arm64: "status": "published", "page"), read by setup/CMakeLists.txt.
 //
 // The icons are our own line drawings: no maker's logo or mark.
 
-constexpr bool PLATFORM_READY[P_COUNT] = {true, false, false};
+constexpr bool PLATFORM_READY[P_COUNT] = {true, false, false, MAC_SETUP_PUBLISHED != 0};
 
-struct PlatformText { const wchar_t* title; const wchar_t* setup; const wchar_t* needs; const wchar_t* notReady; };
+struct PlatformText { const wchar_t* title; const wchar_t* setup; const wchar_t* needs; const wchar_t* notReady; const wchar_t* state; };
 const PlatformText PLATFORMS[P_COUNT] = {
-    {L"WINDOWS PC", L"SETUP", L"Windows 10 or 11\nand your own copy of the game.", L""},
-    {L"XBOX (DEV MODE)", L"XBOX SETUP", L"An Xbox Series X or S in Dev Mode.\nThis PC builds the game for it.",
-     L"The Xbox version is still in development."},
-    {L"LINUX / STEAM DECK", L"LINUX SETUP", L"A Steam Deck or a Linux PC.\nThe game shows up in Steam.",
-     L"The Linux version is still in development."},
+    {L"WINDOWS PC", L"SETUP", L"Windows 10 or 11.\nOnline and offline.", L"", L""},
+    {L"XBOX (DEV MODE)", L"XBOX SETUP", L"An Xbox Series X or S.\nThis PC builds the game.",
+     L"The Xbox version is still in development.", L"IN DEVELOPMENT"},
+    {L"LINUX / STEAM DECK", L"LINUX SETUP", L"A Steam Deck or a Linux PC.\nIt shows up in Steam.",
+     L"The Linux version is still in development.", L"IN DEVELOPMENT"},
+    {L"MAC", L"MAC SETUP", L"An Apple chip, M1 or newer.\nOffline for now.", L"", L"IN TESTING"},
 };
 
 bool platformReady(int p) { return st.showAsReady || PLATFORM_READY[p]; }
+bool platformOpens(int p) { return p == P_MAC || platformReady(p); }
 
 // ---- Icons: a 120 x 90 box, `w` wide, its centre at (cx, cy) ------------------------------------
 struct Icon {
@@ -74,6 +78,13 @@ void handheldIcon(const Icon& i) {
     i.dot(103, 51.5f, 2, i.ink); i.dot(107.5f, 56, 2, i.ink); i.dot(98.5f, 56, 2, i.ink); i.dot(103, 60.5f, 2, i.ink);
 }
 
+void laptopIcon(const Icon& i) {
+    i.box(22, 12, 98, 64, 5);
+    i.line(8, 75, 112, 75);
+    i.line(50, 68, 70, 68);
+    i.play(60, 37, 9);
+}
+
 void stickIcon(const Icon& i) {
     i.box(38, 24, 106, 66, 8);
     i.box(14, 32, 38, 58, 2);
@@ -94,7 +105,7 @@ void discBoxIcon(const Icon& i) {
     i.dot(60, 45, 3, i.accent);
 }
 
-void platformIcon(int p, const Icon& i) { p == P_XBOX ? consoleIcon(i) : p == P_LINUX ? handheldIcon(i) : pcIcon(i); }
+void platformIcon(int p, const Icon& i) { p == P_XBOX ? consoleIcon(i) : p == P_LINUX ? handheldIcon(i) : p == P_MAC ? laptopIcon(i) : pcIcon(i); }
 
 // A small outlined pill; returns its width. x is its left edge, or its centre.
 float tag(const std::wstring& label, float x, float cy, D2D1_COLOR_F c, bool centred, float size = 12.5f) {
@@ -115,7 +126,7 @@ void drawPlatform() {
     text(L"WHERE DO YOU WANT TO PLAY?", Style{ANTON, 46}, 40, 92, 1020, WHITE);
     text(L"Pick your device. Setup builds FFNY Online from your own copy of the game.",
          Style{BODY, 18}, 40, 160, 1020, cream(0.75f));
-    const float gap = 24, cw = (W - 80 - 2 * gap) / 3, top = 208, ch = 356;
+    const float gap = 18, cw = (W - 80 - (P_COUNT - 1) * gap) / P_COUNT, top = 208, ch = 356;
     bool allReady = true;
     for (int p = 0; p < P_COUNT; ++p) allReady = allReady && platformReady(p);
     for (int p = 0; p < P_COUNT; ++p) {
@@ -130,22 +141,22 @@ void drawPlatform() {
         cv.rt->DrawRoundedRectangle(D2D1::RoundedRect(grow(card, -1), 17, 17),
                                     paint(chosen ? rgba(226, 34, 66) : rgba(255, 255, 255, hover ? 0.22f : 0.1f)), chosen ? 2.f : 1.f);
         // Chosen or not, top right.
-        D2D1_POINT_2F mark{card.right - 32, card.top + 32};
+        D2D1_POINT_2F mark{card.right - 28, card.top + 28};
         if (chosen) {
             cv.rt->FillEllipse(D2D1::Ellipse(mark, 13, 13), paint(RED));
             checkIcon(mark.x - 9, mark.y - 9, 18, WHITE, 3.4f);
         } else cv.rt->DrawEllipse(D2D1::Ellipse(mark, 12, 12), paint(cream(0.35f)), 1.5f);
         float shift = allReady ? 20.f : 0.f;                       // no pills: the content sits lower
-        platformIcon(p, Icon(cx, card.top + 98 + shift, 146, chosen ? WHITE : cream(0.8f), rgba(232, 40, 70), 2.8f));
-        text(PLATFORMS[p].title, Style{ANTON, 28, DWRITE_FONT_WEIGHT_NORMAL, 0.01f}, card.left, card.top + 176 + shift, cw, WHITE, CENTER);
-        text(PLATFORMS[p].needs, Style{BODY, 16, DWRITE_FONT_WEIGHT_NORMAL, 0, 1.4f}, card.left + 24, card.top + 226 + shift, cw - 48,
+        platformIcon(p, Icon(cx, card.top + 102 + shift, 132, chosen ? WHITE : cream(0.8f), rgba(232, 40, 70), 2.8f));
+        text(PLATFORMS[p].title, Style{ANTON, 26, DWRITE_FONT_WEIGHT_NORMAL, 0.01f}, card.left, card.top + 178 + shift, cw, WHITE, CENTER);
+        text(PLATFORMS[p].needs, Style{BODY, 15.5f, DWRITE_FONT_WEIGHT_NORMAL, 0, 1.4f}, card.left + 10, card.top + 226 + shift, cw - 20,
              cream(chosen ? 0.88f : 0.72f), CENTER);
-        if (!allReady) tag(ready ? L"READY TO PLAY" : L"IN DEVELOPMENT", cx, card.bottom - 36, ready ? GREEN : ORANGE, true, 13);
+        if (!allReady) tag(ready ? L"READY TO PLAY" : PLATFORMS[p].state, cx, card.bottom - 36, ready ? GREEN : ORANGE, true, 13);
         hits.push_back({card, A_PLATFORM, p});
         if (focused(A_PLATFORM, p)) cv.rt->DrawRoundedRectangle(D2D1::RoundedRect(grow(card, 4), 22, 22), paint(GOLD), 1.5f);
     }
     bottomLink(L"Need help? Ask in our Discord");
-    bool go = platformReady(st.platform);
+    bool go = platformOpens(st.platform);
     nextButton(A_NEXT_PLATFORM, L"NEXT", go);
     if (!go) text(PLATFORMS[st.platform].notReady, Style{BODY, 15}, 420, 615, W - 40 - 420 - buttonWidth(L"NEXT") - 22, ORANGE, RIGHT);
 }
@@ -341,4 +352,89 @@ void drawLinuxCopy() {
     }
     backButton(A_BACK_PLATFORM);
     nextButton(st.stickCopied ? A_CLOSE : A_STICK_COPY, st.stickCopied ? L"DONE" : L"COPY TO USB STICK", true);
+}
+
+// ---- Mac, seen from a Windows PC ----------------------------------------------------------------
+// The Mac version is built on the Mac, by the Mac setup (setup/macos): this page says what to take there and where to
+// get it. While there is none to download it says that, and links to nothing but our Discord.
+const Verdict* copyForMac() {
+    for (const auto& f : st.found) if (f.ok) return &f;
+    return nullptr;
+}
+
+// White, with the quiet zone a phone's camera needs.
+void qrCode(const std::string& address, float cx, float cy, float side) {
+    static const QrCode code(address);
+    if (!code.size) return;
+    // Whole screen pixels per module, so that every module is equally wide at 125 and 150 % too.
+    float dx, dy; cv.rt->GetDpi(&dx, &dy);
+    float pixel = 96 / dx, module = std::max(1.f, floorf(side / (code.size + 8) / pixel)) * pixel;
+    float full = module * (code.size + 8), x = roundf((cx - full / 2) / pixel) * pixel, y = roundf((cy - full / 2) / pixel) * pixel;
+    fillRound(R(x, y, full, full), 6, rgba(255, 255, 255));
+    auto mode = cv.rt->GetAntialiasMode();
+    cv.rt->SetAntialiasMode(D2D1_ANTIALIAS_MODE_ALIASED);
+    for (int v = 0; v < code.size; ++v) for (int u = 0; u < code.size; ++u)
+        if (code.at(u, v)) cv.rt->FillRectangle(R(x + (u + 4) * module, y + (v + 4) * module, module, module), paint(rgba(0, 0, 0)));
+    cv.rt->SetAntialiasMode(mode);
+}
+
+// "https://defjam.online/" as a person types it.
+std::wstring macAddress() {
+    auto a = utf8(MAC_SETUP_PAGE);
+    if (auto scheme = a.find(L"://"); scheme != std::wstring::npos) a.erase(0, scheme + 3);
+    while (!a.empty() && a.back() == L'/') a.pop_back();
+    return a;
+}
+
+void drawMac() {
+    bool out = platformReady(P_MAC);
+    auto copy = copyForMac();
+    background(false);
+    header(0, false);
+    text(L"PLAY ON YOUR MAC", H1, 40, 96, 1020, WHITE);
+    text(L"The Mac has its own setup, and the game is built on the Mac. You can play offline. Online play on Mac is coming later.",
+         Style{BODY, 17}, 40, 156, 1020, cream(0.75f), LEFT, true);
+    struct Card { const wchar_t* title; const wchar_t* body; };
+    const Card cards[] = {
+        {L"TAKE YOUR GAME ALONG", L"Copy your own game file onto a USB stick or drive. It is about 7 GB, so the stick must be formatted as exFAT."},
+        {L"GET THE MAC SETUP", out ? L"Open this address on your Mac and download the Mac setup, or scan the code."
+                                   : L"You need a Mac with an Apple chip, M1 or newer. Macs with an Intel chip can't run it."},
+        {L"OPEN IT ON THE MAC", L"macOS stops it the first time. Open System Settings, then Privacy & Security, and choose Open Anyway."},
+    };
+    const float gap = 24, cw = (W - 80 - 2 * gap) / 3, top = 204, ch = 364;
+    Style strong{BODY, 16, DWRITE_FONT_WEIGHT_SEMI_BOLD}, fine{BODY, 13};
+    for (int i = 0; i < 3; ++i) {
+        auto card = R(40 + i * (cw + gap), top, cw, ch);
+        float x = card.left + 28, w = cw - 56, cx = (card.left + card.right) / 2;
+        glass(card);
+        numberDot(card.left + 36, card.top + 36, i + 1);
+        Icon icon(cx, card.top + 88, 116, cream(0.88f), rgba(232, 40, 70), 2.8f);
+        if (i == 1 && out) qrCode(MAC_SETUP_PAGE, cx, card.top + 82, 134);
+        else i == 0 ? stickIcon(icon) : i == 1 ? laptopIcon(icon) : windowIcon(icon);
+        text(cards[i].title, Style{ANTON, 26, DWRITE_FONT_WEIGHT_NORMAL, 0.01f}, x, card.top + 158, w, WHITE);
+        text(cards[i].body, Style{BODY, 15.5f, DWRITE_FONT_WEIGHT_NORMAL, 0, 1.4f}, x, card.top + 200, w, cream(0.8f));
+        auto row = R(x, card.bottom - 24 - 58, w, 58);
+        fillRound(row, 12, i == 1 && !out ? rgba(255, 168, 26, 0.1f) : rgba(255, 255, 255, 0.07f));
+        const wchar_t *first, *second;
+        std::wstring address = macAddress();
+        if (i == 0) {
+            first = copy ? L"Your copy is on this PC" : L"Use your own copy";
+            second = copy ? L"USA Xbox version, checked" : L"The USA Xbox version";
+        } else if (i == 1) {
+            first = out ? address.c_str() : L"Not out yet";
+            second = out ? L"M1 or newer, macOS 11 or later" : L"We are testing the Mac setup";
+        } else {
+            first = L"You do this once";
+            second = L"Then it opens like any other app";
+        }
+        float bw = i == 0 && copy ? buttonWidth(L"SHOW", 13, 14) + 10 : 0;
+        text(first, strong, x + 16, row.top + 9, w - 24 - bw, i == 1 ? out ? GOLD : ORANGE : WHITE, LEFT, true);
+        text(second, fine, x + 16, row.top + 32, w - 24 - bw, cream(0.7f), LEFT, true);
+        if (bw > 0) button(A_MAC_SHOW, R(row.right - bw, row.top + 11, bw - 10, 36), L"SHOW", GHOST, 13);
+    }
+    backButton(A_BACK_PLATFORM);
+    float right = out ? buttonWidth(L"OPEN THE DOWNLOAD PAGE") : buttonWidth(L"FOLLOW IT ON DISCORD");
+    if (!out) text(L"The Mac setup is still in testing. We announce it on Discord.", Style{BODY, 15}, 260, 615,
+                   W - 40 - right - 22 - 260, ORANGE, RIGHT, true);
+    nextButton(out ? A_MAC_PAGE : L_DISCORD, out ? L"OPEN THE DOWNLOAD PAGE" : L"FOLLOW IT ON DISCORD", true);
 }

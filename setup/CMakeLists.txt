@@ -18,8 +18,8 @@ add_executable(DefJamLauncher WIN32 main.cpp app.manifest "${LAUNCHER_RC}")
 target_compile_definitions(DefJamLauncher PRIVATE DEFJAM_LAUNCHER_ONLY UNICODE _UNICODE NOMINMAX)
 target_link_libraries(DefJamLauncher PRIVATE comctl32 shell32 ole32 uuid bcrypt)
 target_compile_options(DefJamLauncher PRIVATE /utf-8)
-# "Where do you want to play?": the start page with Windows PC, Xbox (Dev Mode) and Linux / Steam Deck
-# (wizard_platforms.inc). Off until the Xbox and Linux versions work: setup then starts at "Your game", as before.
+# "Where do you want to play?": the start page with Windows PC, Xbox (Dev Mode), Linux / Steam Deck and Mac
+# (wizard_platforms.inc). Off until those versions work: setup then starts at "Your game", as before.
 option(FFNY_PLATFORMS "Setup starts with the choice of platform" OFF)
 set(SETUP_PAYLOAD "" CACHE FILEPATH "Verified payload ZIP to embed in the setup executable")
 if(SETUP_PAYLOAD)
@@ -38,6 +38,14 @@ if(SETUP_PAYLOAD)
     target_link_libraries(DefJamSetup PRIVATE comctl32 shell32 ole32 uuid bcrypt d2d1 dwrite windowscodecs dwmapi uxtheme)
     target_compile_options(DefJamSetup PRIVATE /utf-8)
     if(FFNY_PLATFORMS)
-        target_compile_definitions(DefJamSetup PRIVATE FFNY_PLATFORMS=1)
+        # Whether there is a Mac setup to download, and where: platforms.json says so, nothing else does.
+        # Any status but "published" shows the Mac as in testing, without a link.
+        set_property(DIRECTORY APPEND PROPERTY CMAKE_CONFIGURE_DEPENDS platforms.json)
+        file(READ platforms.json platforms)
+        string(JSON mac_status GET "${platforms}" macos-arm64 status)
+        string(JSON mac_page GET "${platforms}" macos-arm64 page)
+        string(COMPARE EQUAL "${mac_status}" "published" mac_published)
+        target_compile_definitions(DefJamSetup PRIVATE FFNY_PLATFORMS=1 MAC_SETUP_PUBLISHED=${mac_published}
+                                   MAC_SETUP_PAGE="${mac_page}")
     endif()
 endif()

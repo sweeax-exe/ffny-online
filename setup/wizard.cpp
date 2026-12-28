@@ -27,10 +27,13 @@
 #include <thread>
 #include <tuple>
 
-// The start page "Where do you want to play?" with the Xbox and Linux / Steam Deck pages (wizard_platforms.inc):
+// The start page "Where do you want to play?" with the Xbox, Linux / Steam Deck and Mac pages (wizard_platforms.inc):
 // a build option (setup/CMakeLists.txt), off until those versions work.
 #ifndef FFNY_PLATFORMS
 #define FFNY_PLATFORMS 0
+#endif
+#if FFNY_PLATFORMS
+#include "../src/hooks/qr_code.h"
 #endif
 
 namespace {
@@ -106,12 +109,12 @@ Json parseJson(const std::string& text) { JsonParser parser{text.data(), text.da
 // ---- What the window shows ----------------------------------------------------------------------
 enum Screen { S_GAME, S_IDENTITY, S_FOLDER, S_INSTALLING, S_DONE, S_FAILED, S_WINE,
 #if FFNY_PLATFORMS
-              S_PLATFORM, S_XBOX_CONNECT, S_XBOX_INSTALL, S_XBOX_DONE, S_LINUX_COPY
+              S_PLATFORM, S_XBOX_CONNECT, S_XBOX_INSTALL, S_XBOX_DONE, S_LINUX_COPY, S_MAC
 #endif
 };
 
 #if FFNY_PLATFORMS
-enum Platform { P_WINDOWS, P_XBOX, P_LINUX, P_COUNT };
+enum Platform { P_WINDOWS, P_XBOX, P_LINUX, P_MAC, P_COUNT };
 #endif
 
 struct Verdict {
@@ -481,8 +484,8 @@ void background(bool centred) {
 }
 
 #if FFNY_PLATFORMS
-const wchar_t* setupName();                          // "SETUP", "XBOX SETUP", "LINUX SETUP"
-bool inDevelopment();
+const wchar_t* setupName();                          // "SETUP", "XBOX SETUP", "LINUX SETUP", "MAC SETUP"
+const wchar_t* unfinished();                         // "IN DEVELOPMENT", "IN TESTING", or null: it is out
 float tag(const std::wstring& label, float x, float cy, D2D1_COLOR_F c, bool centred, float size);
 #endif
 
@@ -499,7 +502,7 @@ void header(int active, bool pills = true) {
     Style fine{BODY, 15, DWRITE_FONT_WEIGHT_SEMI_BOLD, 0.18f};
 #if FFNY_PLATFORMS
     text(setupName(), fine, 40 + logoWidth + 14, base - baseline(L"SETUP", fine), 300, RED);
-    if (active >= 0 && inDevelopment()) tag(L"IN DEVELOPMENT", 40 + logoWidth + 14 + measure(setupName(), fine).width + 10, 42, ORANGE, false, 12);
+    if (active >= 0 && unfinished()) tag(unfinished(), 40 + logoWidth + 14 + measure(setupName(), fine).width + 10, 42, ORANGE, false, 12);
 #else
     text(L"SETUP", fine, 40 + logoWidth + 14, base - baseline(L"SETUP", fine), 200, RED);
 #endif
@@ -550,6 +553,7 @@ enum {
     A_OPEN_LOG, A_CLOSE, A_USE_OTHER,
 #if FFNY_PLATFORMS
     A_PLATFORM, A_NEXT_PLATFORM, A_BACK_PLATFORM, A_XBOX_CONNECT, A_XBOX_NEXT, A_XBOX_START, A_STICK_CHANGE, A_STICK_COPY,
+    A_MAC_PAGE, A_MAC_SHOW,
 #endif
     L_DISCORD = 1001, L_GUIDE = 1002, L_DETAILS = 1003, L_FOLDER = 1004, L_USE_OTHER = 1005, L_DEV_MODE = 1006, L_XBOX_ADDRESS = 1007
 };
@@ -985,7 +989,7 @@ void drawWine() {
 #if FFNY_PLATFORMS
 #include "wizard_platforms.inc"
 const wchar_t* setupName() { return st.screen == S_PLATFORM ? L"SETUP" : PLATFORMS[st.platform].setup; }
-bool inDevelopment() { return !platformReady(st.platform); }
+const wchar_t* unfinished() { return platformReady(st.platform) ? nullptr : PLATFORMS[st.platform].state; }
 #endif
 
 void drawConfirm() {
@@ -1019,6 +1023,7 @@ void drawAll() {
         case S_XBOX_INSTALL: drawXboxInstall(); break;
         case S_XBOX_DONE: drawXboxDone(); break;
         case S_LINUX_COPY: drawLinuxCopy(); break;
+        case S_MAC: drawMac(); break;
 #endif
     }
     if (st.confirmStop) drawConfirm();
@@ -1464,10 +1469,15 @@ void act(int id, int arg) {
             if (st.platform != arg) { st.platform = arg; break; }
             [[fallthrough]];
         case A_NEXT_PLATFORM:
-            if (platformReady(st.platform))
-                st.screen = st.platform == P_XBOX ? S_XBOX_CONNECT : S_GAME;
+            if (platformOpens(st.platform))
+                st.screen = st.platform == P_XBOX ? S_XBOX_CONNECT : st.platform == P_MAC ? S_MAC : S_GAME;
             break;
         case A_BACK_PLATFORM: st.screen = S_PLATFORM; break;
+        case A_MAC_PAGE: if (platformReady(P_MAC)) openUrl(utf8(MAC_SETUP_PAGE).c_str()); break;
+        case A_MAC_SHOW: if (auto copy = copyForMac()) {        // Explorer, with the file selected
+            std::wstring select = L"/select,\"" + copy->path + L"\"";
+            ShellExecuteW(window, L"open", L"explorer.exe", select.c_str(), nullptr, SW_SHOWNORMAL);
+        } break;
         case L_DEV_MODE: openUrl(L"https://learn.microsoft.com/en-us/windows/uwp/xbox-apps/devkit-activation"); break;
         case L_XBOX_ADDRESS: st.xboxTypeAddress = true; st.xboxAddress.clear(); st.xboxConnected = false; break;
         // A_XBOX_CONNECT, A_XBOX_NEXT, A_XBOX_START, A_STICK_CHANGE and A_STICK_COPY do nothing yet: the pages are drawn only.
@@ -1495,6 +1505,7 @@ int primaryAction() {
         case S_FAILED: return A_RETRY;
 #if FFNY_PLATFORMS
         case S_PLATFORM: return A_NEXT_PLATFORM;
+        case S_MAC: return platformReady(P_MAC) ? A_MAC_PAGE : 0;
 #endif
         default: return 0;
     }
@@ -1844,7 +1855,7 @@ bool sampleState(const std::wstring& name) {
 #if FFNY_PLATFORMS
     if (name.rfind(L"platform", 0) == 0) {
         st.screen = S_PLATFORM;
-        st.platform = name == L"platform-xbox" ? P_XBOX : name == L"platform-linux" ? P_LINUX : P_WINDOWS;
+        st.platform = name == L"platform-xbox" ? P_XBOX : name == L"platform-linux" ? P_LINUX : name == L"platform-mac" ? P_MAC : P_WINDOWS;
         st.showAsReady = name == L"platform-ready";
         return true;
     }
@@ -1866,6 +1877,12 @@ bool sampleState(const std::wstring& name) {
         st.platform = P_LINUX; st.screen = S_LINUX_COPY; st.stickCopied = name == L"linux-copied";
         return true;
     }
+    if (name == L"mac" || name == L"mac-published" || name == L"mac-no-copy") {
+        st.platform = P_MAC; st.screen = S_MAC; st.showAsReady = name == L"mac-published";
+        st.payloadReady = true;
+        if (name == L"mac-no-copy") st.found.clear();
+        return true;
+    }
 #endif
     return false;
 }
@@ -1875,7 +1892,7 @@ const wchar_t* SNAPSHOT_STATES[] = {L"game", L"game-searching", L"game-empty", L
     L"folder-problem", L"folder-error", L"folder-blocked", L"installing", L"installing-details", L"cancel-confirm", L"done", L"failed", L"failed-blocked", L"cancelled", L"wine",
 #if FFNY_PLATFORMS
     L"platform", L"platform-xbox", L"platform-linux", L"platform-ready", L"xbox-connect", L"xbox-address", L"xbox-connected", L"xbox-building",
-    L"xbox-sending", L"xbox-done", L"linux-copy", L"linux-copied",
+    L"xbox-sending", L"xbox-done", L"linux-copy", L"linux-copied", L"platform-mac", L"mac", L"mac-no-copy", L"mac-published",
 #endif
 };
 
@@ -2042,15 +2059,22 @@ int wizardMain(HINSTANCE instance, const std::vector<std::wstring>& args) {
         sampleState(L"platform"); focusIndex = -1;
         key(VK_RIGHT); valid = valid && st.platform == P_XBOX;
         key(VK_RETURN); valid = valid && st.screen == S_PLATFORM;
-        key(VK_RIGHT); key(VK_RIGHT); valid = valid && st.platform == P_LINUX;
-        key(VK_LEFT); key(VK_LEFT); valid = valid && st.platform == P_WINDOWS;
+        key(VK_RIGHT); valid = valid && st.platform == P_LINUX;
+        key(VK_RIGHT); key(VK_RIGHT); valid = valid && st.platform == P_MAC;
+        // The Mac page opens in testing too; its download only works once there is one. BACK returns.
+        key(VK_RETURN); valid = valid && st.screen == S_MAC;
+        paintWindow();
+        auto shows = [](int id) { return std::any_of(hits.begin(), hits.end(), [&](const auto& h) { return h.id == id; }); };
+        valid = valid && shows(A_MAC_PAGE) == platformReady(P_MAC) && shows(A_BACK_PLATFORM);
+        act(A_BACK_PLATFORM, 0); valid = valid && st.screen == S_PLATFORM;
+        key(VK_LEFT); key(VK_LEFT); key(VK_LEFT); valid = valid && st.platform == P_WINDOWS;
         key(VK_RETURN); valid = valid && st.screen == S_GAME;
         // By Tab: the first card is Windows, the second Xbox; Space chooses it.
         sampleState(L"platform"); focusIndex = -1;
         key(VK_TAB); key(VK_TAB); key(VK_SPACE); valid = valid && st.platform == P_XBOX && st.screen == S_PLATFORM;
         // By mouse: a click on Linux chooses it, a click on Windows and once more goes on.
         auto click = [&](float x, float y) { paintWindow(); float s = scaleOf(); SendMessageW(window, WM_LBUTTONUP, 0, MAKELPARAM((int)(x * s), (int)(y * s))); };
-        click(900, 380); valid = valid && st.platform == P_LINUX && st.screen == S_PLATFORM;
+        click(680, 380); valid = valid && st.platform == P_LINUX && st.screen == S_PLATFORM;
         click(200, 380); valid = valid && st.platform == P_WINDOWS && st.screen == S_PLATFORM;
         click(200, 380); valid = valid && st.screen == S_GAME;
         // Small desktops: 1080p at 100 % keeps its size, at 200 % (and 1366 x 768 at 125 %) the page is drawn to fit.
