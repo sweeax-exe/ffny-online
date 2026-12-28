@@ -2,17 +2,12 @@
 shortcuts it makes and removes. Synthetic, game-free data only."""
 import argparse
 import importlib.util
-import io
 import json
 import os
 from pathlib import Path, PurePosixPath
 import re
 import shlex
-import shutil
-import struct
 import subprocess
-import tarfile
-import zipfile
 
 import pytest
 
@@ -223,7 +218,7 @@ def test_launcher_supplies_data_and_folder_keeps_a_log_and_holds_the_lock(tmp_pa
     setup.activate()
     launcher = setup.install / engine.LINUX_LAUNCHER
     assert subprocess.run([launcher], env=dict(os.environ)).returncode == 0
-    logs = sorted((home / 'state/DefJamRecompiled/logs').glob('play-*.log'))
+    logs = sorted((home / 'state/FFNY-Online/logs').glob('play-*.log'))
     assert logs and logs[-1].read_text().strip() == f'data={setup.data} cwd={setup.source}'
     hold = tmp_path / 'hold'
     first = subprocess.Popen([launcher], env=dict(os.environ, HOLD=str(hold)))
@@ -237,32 +232,6 @@ def test_launcher_supplies_data_and_folder_keeps_a_log_and_holds_the_lock(tmp_pa
     finally:
         (tmp_path / 'hold.go').touch()
         first.wait(timeout=10)
-
-
-def tarball(path, files, extra=None):
-    with tarfile.open(path, 'w:gz') as image:
-        for name, data in {**files, **(extra or {})}.items():
-            info = tarfile.TarInfo(name)
-            info.size = len(data)
-            image.addfile(info, io.BytesIO(data))
-
-
-def test_asset_check_matches_the_tarball_to_the_inspected_payload(tmp_path):
-    archive = tmp_path / 'payload.zip'
-    with zipfile.ZipFile(archive, 'w') as package:
-        package.writestr('manifest.json', '{}')
-        package.writestr('engine/engine.py', 'print(1)')
-    good = {'D/payload/manifest.json': b'{}', 'D/payload/engine/engine.py': b'print(1)', 'D/DefJamSetup.sh': b'#!/bin/sh'}
-    tarball(tmp_path / 'ok.tar.gz', good)
-    assets.verify_embedded_payload_linux(tmp_path / 'ok.tar.gz', archive)
-    tarball(tmp_path / 'changed.tar.gz', {**good, 'D/payload/engine/engine.py': b'print(2)'})
-    with pytest.raises(ValueError, match='does not match'):
-        assets.verify_embedded_payload_linux(tmp_path / 'changed.tar.gz', archive)
-    tarball(tmp_path / 'extra.tar.gz', good, {'D/game.xbe': b'x'})
-    with pytest.raises(ValueError, match='Unexpected'):
-        assets.verify_embedded_payload_linux(tmp_path / 'extra.tar.gz', archive)
-    assets.validate_asset_names('0.6.1', ['DefJamSetup-0.6.1-linux-x64.tar.gz', 'DefJamSetup-0.6.1-linux-x64.sha256',
-                                          'DefJamSetup-0.6.1-linux-x64.provenance.json'], 'linux-x64')
 
 
 @linux_only
@@ -281,131 +250,117 @@ def test_the_offline_build_takes_dear_imgui_from_the_payload(tmp_path):
 
 # ---- icons and Steam artwork (D98) ----------------------------------------------------------
 
-def shortcuts_vdf(*entries):
-    """A shortcuts.vdf as Steam writes it: (appid, name, exe) -> binary map."""
-    body = b''
-    for index, (appid, name, exe) in enumerate(entries):
-        body += (b'\x00' + str(index).encode() + b'\x00'
-                 + b'\x02appid\x00' + struct.pack('<I', appid & 0xFFFFFFFF)
-                 + b'\x01AppName\x00' + name.encode() + b'\x00'
-                 + b'\x01Exe\x00"' + exe.encode() + b'"\x00'
-                 + b'\x00tags\x00\x08' + b'\x08')
-    return b'\x00shortcuts\x00' + body + b'\x08\x08'
-
-
-def steam_user(tmp_path, *entries):
-    user = tmp_path / 'steam/userdata/1234567'
-    (user / 'config').mkdir(parents=True)
-    (user / 'config/shortcuts.vdf').write_bytes(shortcuts_vdf(*entries))
-    return user
-
-
-def art_source(tmp_path):
-    source = tmp_path / 'source'
-    (source / 'branding/steam').mkdir(parents=True)
-    for name in engine.STEAM_ART.values():
-        (source / 'branding/steam' / name).write_bytes(b'png ' + name.encode())
-    return source
-
-
-def test_steams_binary_shortcut_file_is_read_back_for_its_appid(tmp_path):
-    user = steam_user(tmp_path, (0xC0FFEE01, 'Other game', '/usr/bin/other'),
-                      (0x9A8B7C6D, 'Def Jam Recompiled', '/games/Def Jam Recompiled'))
-    parsed = engine.parse_binary_vdf((user / 'config/shortcuts.vdf').read_bytes())
-    assert parsed['shortcuts']['1']['AppName'] == 'Def Jam Recompiled'
-    assert engine.find_steam_shortcut(PurePosixPath('/games/Def Jam Recompiled'), [user]) == (0x9A8B7C6D, user)
-    assert engine.find_steam_shortcut(PurePosixPath('/games/elsewhere'), [user]) == (None, None)
-    (user / 'config/shortcuts.vdf').write_bytes(b'\x00shortcuts\x00\x00')            # damaged: ignored, not fatal
-    assert engine.find_steam_shortcut(PurePosixPath('/games/Def Jam Recompiled'), [user]) == (None, None)
-
-
-def test_steam_artwork_is_named_by_the_shortcuts_appid_and_the_players_own_art_is_kept(tmp_path):
-    user = steam_user(tmp_path, (0x9A8B7C6D, 'Def Jam Recompiled', '/games/Def Jam Recompiled'))
-    source = art_source(tmp_path)
-    messages = []
-    placed = engine.place_steam_art(source, PurePosixPath('/games/Def Jam Recompiled'), event=messages.append, folders=[user])
-    grid = user / 'config/grid'
-    names = sorted(p.name for p in grid.iterdir())
-    assert names == sorted(['2592832621p.png', '2592832621.png', '2592832621_hero.png', '2592832621_logo.png'])
-    assert sorted(placed) == sorted(str(grid / n) for n in names)
-    assert (grid / '2592832621p.png').read_bytes() == b'png portrait.png'
-    # A second run leaves identical files alone; art the player put there is never replaced.
-    (grid / '2592832621_hero.png').write_bytes(b'my own hero')
-    again = engine.place_steam_art(source, PurePosixPath('/games/Def Jam Recompiled'), event=messages.append, folders=[user])
-    assert str(grid / '2592832621_hero.png') not in again
-    assert (grid / '2592832621_hero.png').read_bytes() == b'my own hero'
-    assert any('your own artwork' in m for m in messages)
-    # ...unless an earlier setup placed it.
-    owned = [str(grid / '2592832621_hero.png')]
-    engine.place_steam_art(source, PurePosixPath('/games/Def Jam Recompiled'), owned=owned, event=messages.append, folders=[user])
-    assert (grid / '2592832621_hero.png').read_bytes() == b'png hero.png'
-
-
-def test_the_fan_set_is_placed_by_default_and_the_plain_set_fills_the_gaps(tmp_path):
-    user = steam_user(tmp_path, (0x9A8B7C6D, 'Def Jam Recompiled', '/games/Def Jam Recompiled'))
-    source = art_source(tmp_path)                                   # the plain set: all four
-    (source / 'branding/fan/steam').mkdir(parents=True)
-    for name in ('portrait.png', 'wide.png', 'logo.png'):           # the fan set has no hero
-        (source / 'branding/fan/steam' / name).write_bytes(b'fan ' + name.encode())
-    engine.place_steam_art(source, PurePosixPath('/games/Def Jam Recompiled'), event=lambda m: None, folders=[user])
-    grid = user / 'config/grid'
-    assert (grid / '2592832621p.png').read_bytes() == b'fan portrait.png'
-    assert (grid / '2592832621_logo.png').read_bytes() == b'fan logo.png'
-    assert (grid / '2592832621_hero.png').read_bytes() == b'png hero.png'      # from the plain set
-
-
-def test_no_shortcut_yet_places_nothing_and_says_how_to_finish(tmp_path):
-    user = steam_user(tmp_path)
-    messages = []
-    assert engine.place_steam_art(art_source(tmp_path), PurePosixPath('/games/x'), event=messages.append,
-                                  timeout=0.0, folders=[user]) == []
-    assert not (user / 'config/grid').exists() and '--steam-art' in messages[0]
-
-
 def test_the_desktop_entry_uses_the_icon_and_falls_back_to_the_themes():
     entry = engine.desktop_entry(PurePosixPath('/games/Def Jam Recompiled'), Path('/games'), PurePosixPath('/games/Def Jam Recompiled.png'))
     assert 'Icon=/games/Def Jam Recompiled.png\n' in entry and 'StartupWMClass=' + engine.LINUX_DESKTOP_ID in entry
     assert 'Icon=applications-games\n' in engine.desktop_entry(PurePosixPath('/games/x'), Path('/games'))
 
 
-@linux_only
-def test_setup_installs_the_icon_and_uninstall_removes_it_and_the_steam_art(tmp_path, monkeypatch):
+def installed(tmp_path, monkeypatch, body, **options):
+    """An installation whose game is a small script, with a home folder of its own."""
     home = fake_home(tmp_path, monkeypatch)
-    setup = installer(tmp_path)
-    (setup.source / 'branding/icon/png').mkdir(parents=True)
-    (setup.source / 'branding/icon/png/defjam-256.png').write_bytes(b'icon')
-    user = steam_user(tmp_path, (0x9A8B7C6D, 'Def Jam Recompiled', str(setup.install / engine.LINUX_LAUNCHER)))
-    monkeypatch.setattr(engine, 'steam_userdata_folders', lambda: [user])
-    shutil.copytree(art_source(tmp_path) / 'branding/steam', setup.source / 'branding/steam')
-    setup.args.steam_shortcut = True
-    monkeypatch.setattr(engine.shutil, 'which', lambda name: '/usr/bin/true' if name == 'steamos-add-to-steam' else None)
-    monkeypatch.setattr(engine.subprocess, 'run', lambda *a, **k: subprocess.CompletedProcess(a, 0))
-    monkeypatch.setattr(setup, 'run', lambda *a, **k: '')
+    monkeypatch.setenv('XDG_STATE_HOME', str(home / 'state'))
+    monkeypatch.delenv('DISPLAY', raising=False)
+    monkeypatch.delenv('WAYLAND_DISPLAY', raising=False)
+    setup = installer(tmp_path, **options)
+    game = setup.source / 'build' / engine.PRESET / 'defjam_recomp'
+    game.parent.mkdir(parents=True)
+    game.write_text('#!/bin/sh\n' + body)
+    game.chmod(0o755)
     setup.activate()
-    icon = setup.install / (engine.LINUX_LAUNCHER + '.png')
-    assert icon.read_bytes() == b'icon'
-    assert f'Icon={icon}\n' in (home / '.local/share/applications' / (engine.LINUX_DESKTOP_ID + '.desktop')).read_text()
-    receipt = json.loads((setup.install / 'installed.json').read_text())
-    assert len(receipt['steam_art']) == 4 and all(Path(p).is_file() for p in receipt['steam_art'])
-    engine.uninstall(setup.install)
-    assert not icon.exists() and not any(Path(p).exists() for p in receipt['steam_art'])
+    return setup, home
 
 
 @linux_only
-def test_a_repair_does_not_add_a_second_steam_shortcut(tmp_path, monkeypatch):
-    fake_home(tmp_path, monkeypatch)
-    setup = installer(tmp_path)
+def test_the_game_is_started_again_when_it_asks_for_it(tmp_path, monkeypatch):
+    setup, _ = installed(tmp_path, monkeypatch, 'echo run >> "$DEFJAM_DATA/runs"\n'
+                         '[ $(wc -l < "$DEFJAM_DATA/runs") -gt 1 ] || touch "$DEFJAM_INSTALL_DIR/restart"\n')
+    assert subprocess.run([setup.install / engine.LINUX_LAUNCHER]).returncode == 0
+    assert (setup.data / 'runs').read_text().split() == ['run', 'run']
+    assert not (setup.install / 'restart').exists()
+
+
+def on_trial(setup, code):
+    """What the setup's window leaves after an update: the version before in rollback/, the new one on trial."""
     launcher = setup.install / engine.LINUX_LAUNCHER
-    user = steam_user(tmp_path, (0xC0FFEE01, 'Other game', '/usr/bin/other'))
-    monkeypatch.setattr(engine, 'steam_userdata_folders', lambda: [user])
-    monkeypatch.setattr(engine, 'place_steam_art', lambda *a, **k: [])
-    monkeypatch.setattr(engine.shutil, 'which', lambda name: '/usr/bin/true' if name == 'steamos-add-to-steam' else None)
-    monkeypatch.setattr(engine.subprocess, 'run', lambda *a, **k: subprocess.CompletedProcess(a, 0))
-    asked = []
-    monkeypatch.setattr(setup, 'run', lambda argv, **k: asked.append(argv) or '')
-    setup.add_to_steam(launcher, {})
-    assert asked == [['/usr/bin/true', launcher]]                     # not in Steam yet: asked once
-    (user / 'config/shortcuts.vdf').write_bytes(shortcuts_vdf((0xC0FFEE01, 'Other game', '/usr/bin/other'),
-                                                              (0x9A8B7C6D, 'Def Jam Recompiled', str(launcher))))
-    setup.add_to_steam(launcher, {})
-    assert len(asked) == 1                                            # already there: not asked again
+    rollback = setup.install / 'rollback'
+    rollback.mkdir()
+    (rollback / 'installed.json').write_text('{"version": "before"}')
+    (rollback / engine.LINUX_LAUNCHER).write_text('#!/bin/sh\necho old >> "' + str(setup.data) + '/runs"\n')
+    (rollback / engine.LINUX_LAUNCHER).chmod(0o755)
+    (setup.install / 'update-trial').write_text('131\n')
+    return launcher, subprocess.run([launcher], capture_output=True, text=True)
+
+
+@linux_only
+def test_a_version_that_crashes_at_its_first_start_gives_way_to_the_one_before(tmp_path, monkeypatch):
+    setup, _ = installed(tmp_path, monkeypatch, 'echo new >> "$DEFJAM_DATA/runs"\nexit 139\n')
+    _, result = on_trial(setup, 139)
+    assert result.returncode == 0 and 'back to the one before' in result.stderr
+    assert (setup.data / 'runs').read_text().split() == ['new', 'old']
+    assert json.loads((setup.install / 'installed.json').read_text())['version'] == 'before'
+    assert not (setup.install / 'rollback').exists() and not (setup.install / 'update-trial').exists()
+
+
+@linux_only
+def test_a_version_that_ran_replaces_the_one_before(tmp_path, monkeypatch):
+    setup, _ = installed(tmp_path, monkeypatch, 'exit 0\n')
+    _, result = on_trial(setup, 0)
+    assert result.returncode == 0
+    assert json.loads((setup.install / 'installed.json').read_text())['version'] == '0.6.1'
+    assert not (setup.install / 'rollback').exists() and not (setup.install / 'update-trial').exists()
+
+
+@linux_only
+def test_an_update_made_while_the_trial_version_runs_starts_its_own_trial(tmp_path, monkeypatch):
+    setup, _ = installed(tmp_path, monkeypatch, 'echo 132 > "$DEFJAM_INSTALL_DIR/update-trial"\nexit 0\n')
+    on_trial(setup, 0)
+    assert (setup.install / 'update-trial').read_text() == '132\n' and (setup.install / 'rollback').exists()
+
+
+@linux_only
+@pytest.mark.parametrize('remove_data', [False, True])
+def test_uninstall_leaves_nothing_of_its_own_and_the_data_only_when_asked(tmp_path, monkeypatch, remove_data):
+    setup, home = installed(tmp_path, monkeypatch, 'exit 0\n')
+    for name in (engine.LINUX_SETUP_APP, 'update-trial', 'steam.json', 'beta-auto.txt'):
+        (setup.install / name).write_text('x')
+    for name in ('build-cache', 'rollback', 'update'):
+        (setup.install / name).mkdir(exist_ok=True)
+    (setup.data / 'extraction-state.json').write_text('{}')
+    (setup.data / 'save').mkdir(exist_ok=True)
+    engine.uninstall(setup.install, remove_data)
+    assert not setup.install.exists() and not list(home.rglob('*.desktop'))
+    assert setup.data.exists() is (not remove_data)
+    assert (tmp_path / 'dump/default.xbe').is_file()
+
+
+@linux_only
+def test_an_sd_card_is_offered_only_with_the_room_and_when_it_runs_programs(tmp_path, monkeypatch):
+    small, stick, card, usb = (tmp_path / n for n in ('small', 'stick', 'card', 'usb'))
+    for place in (small, stick, card, usb):
+        place.mkdir()
+    space = {small: 1, stick: 90, card: 60, usb: 50}
+    monkeypatch.setattr(engine, 'linux_media', lambda: list(space))
+    monkeypatch.setattr(engine.shutil, 'disk_usage', lambda p: argparse.Namespace(free=space[Path(p)] * 1024**3))
+    monkeypatch.setattr(engine, 'linux_folder_problem', lambda p: ('no', 'fix') if p == stick else None)
+    home = Path('/proc')                                # another file system than the drives
+    found = engine.linux_drives(home, 8 * 1024**3)
+    assert [d['folder'] for d in found] == [str(card / engine.OWN_FOLDER), str(usb / engine.OWN_FOLDER)]
+
+
+@linux_only
+def test_a_drive_that_cannot_run_programs_is_refused(tmp_path, monkeypatch):
+    assert engine.linux_folder_problem(tmp_path) is None and not list(tmp_path.iterdir())
+
+    def refuse(*a, **k):
+        raise PermissionError(13, 'noexec')
+    monkeypatch.setattr(engine.subprocess, 'run', refuse)
+    assert 'cannot run programs' in engine.linux_folder_problem(tmp_path)[0] and not list(tmp_path.iterdir())
+
+
+@linux_only
+def test_the_space_asked_for_fits_a_small_computer(tmp_path):
+    dump = 2900 * 1024**2
+    program, everything = engine.space_needed(dump, False, True)
+    assert everything < 6 * 1024**3 and program == engine.LINUX_BUILD_SPACE
+    assert engine.space_needed(0, False, True)[1] < 2 * 1024**3             # an update

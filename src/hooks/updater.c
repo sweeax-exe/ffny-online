@@ -53,10 +53,16 @@ int updater_download(unsigned long long *got, unsigned long long *total) { if (g
 #pragma comment(lib, "winhttp.lib")
 #pragma comment(lib, "bcrypt.lib")
 #else
-/* Linux and macOS: the check (signed manifest) runs as on Windows, through libcurl; installing is
- * the Linux setup's job, so updater_can_install() is 0 and the launcher says so (below). */
+/* Linux and macOS: the check (signed manifest) runs as on Windows, through libcurl. On Linux the setup is the
+ * AppImage of src/app_linux: downloaded to <install>/update, checked like the Windows one and run without its
+ * window (--background-update) while this launcher shows its steps. macOS updates from its source. */
 #include <limits.h>
+#include <fcntl.h>
+#include <signal.h>
+#include <sys/stat.h>
+#include <sys/wait.h>
 #include <unistd.h>
+#include <openssl/evp.h>
 #include "online_posix.h"
 #include "http_posix.h"
 typedef unsigned short INTERNET_PORT;
@@ -163,9 +169,17 @@ int updater_online_build(void)
 static int find_install(char *install, size_t isize, char *data, size_t dsize)
 {
 #if !defined(_WIN32)
-    /* The Linux setup installs differently and updates itself (setup/linux): nothing to run from here. */
-    (void)install; (void)isize; (void)data; (void)dsize;
-    return 0;
+    /* setup/linux/launcher.sh says where it is installed; its receipt says that setup did it. */
+    char path[MAX_PATH * 2];
+    const char *root = getenv("DEFJAM_INSTALL_DIR"), *saves = getenv("DEFJAM_DATA");
+    if (!root || root[0] != '/' || !saves) return 0;
+    snprintf(path, sizeof(path), "%s/installed.json", root);
+    if (access(path, R_OK)) return 0;
+    snprintf(path, sizeof(path), "%s/FFNY-Online-Setup.AppImage", root);
+    if (access(path, X_OK)) return 0;               /* installed by an older setup, or by hand */
+    snprintf(install, isize, "%s", root);
+    snprintf(data, dsize, "%s", saves);
+    return 1;
 #else
     char cwd[MAX_PATH], path[MAX_PATH * 2], buf[16384], *p;
     size_t n, i, o = 0;
@@ -227,7 +241,7 @@ static int http_get_from(const wchar_t *host, INTERNET_PORT port, const wchar_t 
     r.user_agent = "DefJamRecomp-Updater/1";
     ps.sink = sink; ps.user = user; ps.started = started; ps.failed = 0;
     r.sink = posix_piece; r.ctx = &ps;
-    if (length) *length = 0;   /* only the setup download reads it, which is Windows only */
+    if (length) *length = 0;   /* nobody reads it here */
     status = http_posix_request(&r, NULL);
     return status == 200 && !ps.failed;
 }
@@ -536,18 +550,10 @@ void updater_check(void)
 
 /* ---- download and start --------------------------------------------------------------------- */
 #if !defined(_WIN32)
-void updater_restart(void) {}
-
-void updater_install(void)
-{
-    InitOnceExecuteOnce(&g_once, init_once, NULL, NULL);
-    if (g_state != UPDATER_AVAILABLE && g_state != UPDATER_FAILED) return;
-    if (!g_here) say(UPDATER_FAILED, "Build %d is not out for Linux yet. Please look again later.", g_build);
-    else say(UPDATER_FAILED, "Get build %d with the Linux setup (DefJamSetup.sh), then start the game again.", g_build);
-}
+typedef struct { FILE *file; EVP_MD_CTX *hash; unsigned long long got, total; } Download;
 #else
-
 typedef struct { HANDLE file; BCRYPT_HASH_HANDLE hash; unsigned long long got, total; } Download;
+#endif
 
 /* "<index> <total> <key> <name>" from the setup, e.g. "5 7 lift Translating the game code";
  * anything else leaves the step as it was. */
@@ -566,10 +572,15 @@ static void read_stage_line(char *text)
 static int to_file(const void *data, DWORD size, void *user)
 {
     Download *d = (Download *)user;
+#if !defined(_WIN32)
+    if (d->got + size > d->total || fwrite(data, 1, size, d->file) != size) return 0;
+    EVP_DigestUpdate(d->hash, data, size);
+#else
     DWORD written;
     if (d->got + size > SETUP_MAX) return 0;
     if (!WriteFile(d->file, data, size, &written, NULL) || written != size) return 0;
     BCryptHashData(d->hash, (PUCHAR)data, size, 0);
+#endif
     d->got += size;
     InterlockedExchange64(&g_got, (LONG64)d->got);
     if (d->total) InterlockedExchange(&g_permille, (LONG)(d->got * 1000 / d->total));
@@ -599,6 +610,146 @@ static int beta_download(Download *d)
 
 static DWORD install_run(void);
 
+#if !defined(_WIN32)
+static DWORD WINAPI install_thread(LPVOID unused)
+{
+    (void)unused;
+    return install_run();           /* one game at a time holds play.lock, so there is no other launcher */
+}
+
+/* The first line of a small file the setup writes, or "". */
+static void first_line(const char *folder, const char *name, char *out, int size)
+{
+    char path[MAX_PATH * 2];
+    FILE *f;
+    size_t n;
+    snprintf(path, sizeof(path), "%s/%s", folder, name);
+    out[0] = 0;
+    if (!(f = fopen(path, "r"))) return;
+    if (!fgets(out, size, f)) out[0] = 0;
+    fclose(f);
+    for (n = strlen(out); n && (out[n - 1] == '\n' || out[n - 1] == '\r'); ) out[--n] = 0;
+}
+
+/* The checked setup, without its window, in a session of its own: closing the game does not stop it. */
+static pid_t start_setup(const char *setup, const char *status)
+{
+    pid_t pid = fork();
+    if (pid == 0) {
+        int fd, null;
+        sigset_t none;
+        setsid();
+        sigemptyset(&none);
+        sigprocmask(SIG_SETMASK, &none, NULL);
+        if (access("/dev/fuse", F_OK)) setenv("APPIMAGE_EXTRACT_AND_RUN", "1", 1);
+        null = open("/dev/null", O_RDWR);
+        for (fd = 0; fd < 3; fd++) dup2(null, fd);
+        for (fd = 3; fd < 4096; fd++) close(fd);
+        execl(setup, setup, "--background-update", "--status-file", status, (char *)NULL);
+        _exit(127);
+    }
+    return pid;
+}
+
+static DWORD install_run(void)
+{
+    char install[MAX_PATH * 2], data[MAX_PATH * 2], folder[MAX_PATH * 2 + 16], setup[MAX_PATH * 3], pending[MAX_PATH * 3 + 8],
+        status[MAX_PATH * 3], text[256], hex[65];
+    wchar_t url[160], wsetup[96];
+    unsigned char digest[32], want[32];
+    unsigned int length = 0;
+    Download d;
+    pid_t pid;
+    int i, ok, code = 0;
+    if (!g_here) { say(UPDATER_FAILED, "Build %d is not out for Linux yet. Please look again later.", g_build); return 0; }
+    if (!find_install(install, sizeof(install), data, sizeof(data))) {
+        say(UPDATER_FAILED, "This copy was not installed by setup; update it from its source instead.");
+        return 0;
+    }
+    snprintf(folder, sizeof(folder), "%s/update", install);
+    snprintf(setup, sizeof(setup), "%s/%s", folder, g_setup);
+    snprintf(pending, sizeof(pending), "%s.part", setup);
+    snprintf(status, sizeof(status), "%s/status.txt", folder);
+    mkdir(folder, 0700);
+    memset(&d, 0, sizeof(d));
+    d.total = g_size;
+    d.file = fopen(pending, "wb");
+    d.hash = EVP_MD_CTX_new();
+    if (!d.file || !d.hash || !EVP_DigestInit_ex(d.hash, EVP_sha256(), NULL)) {
+        if (d.file) fclose(d.file);
+        EVP_MD_CTX_free(d.hash);
+        say(UPDATER_FAILED, "Could not prepare the download in %s.", folder);
+        return 0;
+    }
+    InterlockedExchange(&g_permille, 0);
+    InterlockedExchange64(&g_got, 0);
+    say(UPDATER_DOWNLOADING, "Downloading the setup for version %s...", g_version);
+    MultiByteToWideChar(CP_UTF8, 0, g_setup, -1, wsetup, 96);
+    _snwprintf(url, sizeof(url) / sizeof(url[0]), L"/%ls", wsetup);
+    ok = g_beta ? beta_download(&d) : http_get(url, to_file, &d, NULL);
+    if (fflush(d.file) || fsync(fileno(d.file))) ok = 0;
+    fclose(d.file);
+    EVP_DigestFinal_ex(d.hash, digest, &length);
+    EVP_MD_CTX_free(d.hash);
+    for (i = 0; i < 32; i++) snprintf(hex + 2 * i, 3, "%02x", digest[i]);
+    if (!ok || d.got != g_size || length != 32 || !unhex(g_sha256, want, 32) || memcmp(digest, want, 32)) {
+        unlink(pending);
+        say(UPDATER_FAILED, ok ? "The downloaded setup did not match the signed update information; it was deleted."
+                               : "The download did not finish; try again later.");
+        return 0;
+    }
+    fprintf(stderr, "[UPDATE] checked %s: %s\n", g_setup, hex);
+    /* Only now a program: nothing unchecked can be started from here. */
+    if (chmod(pending, 0755) || rename(pending, setup)) {
+        say(UPDATER_FAILED, "The setup could not be saved in %s.", folder);
+        return 0;
+    }
+    unlink(status);
+    for (i = 0; i < 2; i++) {
+        snprintf(pending, sizeof(pending), "%s.%s", status, i ? "stage" : "progress");
+        unlink(pending);
+    }
+    if ((pid = start_setup(setup, status)) < 0) { say(UPDATER_FAILED, "The setup could not be started."); return 0; }
+    InterlockedExchange(&g_permille, 0);
+    set_step(0, 0, "");                 /* until the setup names its first step */
+    say(UPDATER_INSTALLING, "Installing version %s...", g_version);
+    while (waitpid(pid, &code, WNOHANG) == 0) {
+        int permille;
+        Sleep(500);
+        first_line(folder, "status.txt", text, sizeof(text));
+        if (text[0]) {
+            EnterCriticalSection(&g_cs);
+            snprintf(g_message, sizeof(g_message), "%s", text);
+            LeaveCriticalSection(&g_cs);
+        }
+        first_line(folder, "status.txt.progress", text, sizeof(text));
+        if (text[0] && (permille = atoi(text)) >= 0 && permille <= 1000) InterlockedExchange(&g_permille, permille);
+        first_line(folder, "status.txt.stage", text, sizeof(text));
+        if (text[0]) read_stage_line(text);
+    }
+    if (WIFEXITED(code) && WEXITSTATUS(code) == 0) {
+        InterlockedExchange(&g_permille, 1000);
+        say(UPDATER_INSTALLED, "Version %s is installed. Restart to play it.", g_version);
+        return 0;
+    }
+    first_line(folder, "status.txt", text, sizeof(text));
+    if (!strncmp(text, "Setup stopped: ", 15))
+        say(UPDATER_FAILED, "The update stopped: %s. Your current version still plays.", text + 15);
+    else
+        say(UPDATER_FAILED, "The update stopped (code %d); your current version still plays.", WIFEXITED(code) ? WEXITSTATUS(code) : -1);
+    return 0;
+}
+
+/* setup/linux/launcher.sh, which waits for this game to end, starts the installed version again. */
+void updater_restart(void)
+{
+    char install[MAX_PATH * 2], data[MAX_PATH * 2], path[MAX_PATH * 3];
+    FILE *f;
+    if (!find_install(install, sizeof(install), data, sizeof(data))) return;
+    snprintf(path, sizeof(path), "%s/restart", install);
+    if ((f = fopen(path, "w")) != NULL) fclose(f);
+}
+#else
 static DWORD WINAPI install_thread(LPVOID unused)
 {
     HANDLE m;
@@ -777,6 +928,7 @@ void updater_restart(void)
         CloseHandle(pi.hProcess);
     }
 }
+#endif
 
 void updater_install(void)
 {
@@ -792,7 +944,6 @@ void updater_install(void)
     t = CreateThread(NULL, 0, install_thread, NULL, 0, NULL);
     if (t) CloseHandle(t);
 }
-#endif
 
 enum UpdaterState updater_state(void)
 {
@@ -810,24 +961,33 @@ int updater_beta_with_everyone(void) { return g_beta && g_beta_online > 0; }
 
 /* The tries so far to install this beta by itself, plus one: "<build> <tries>" beside the downloaded setup. */
 #if !defined(_WIN32)
-static int beta_try(int build) { (void)build; return 0; }       /* the Linux setup is run by hand so far */
+#define UPDATE_FOPEN(path, mode) fopen(path, mode)
 #else
+#define UPDATE_FOPEN(path, mode) _wfopen(path, L##mode)
+#endif
 static int beta_try(int build)
 {
-    wchar_t dir[MAX_PATH * 2], path[MAX_PATH * 2];
     int was = 0, tries = 0;
     FILE *f;
+#if !defined(_WIN32)
+    /* not in update/, which goes with a finished update: a beta that crashes and is taken back must not come again and
+     * again (setup/linux/launcher.sh) */
+    char install[MAX_PATH * 2], data[MAX_PATH * 2], path[MAX_PATH * 3];
+    if (!find_install(install, sizeof(install), data, sizeof(data))) return 0;
+    snprintf(path, sizeof(path), "%s/beta-auto.txt", install);
+#else
+    wchar_t dir[MAX_PATH * 2], path[MAX_PATH * 2];
     if (!update_path(dir, MAX_PATH * 2, NULL) || !update_path(path, MAX_PATH * 2, L"beta-auto.txt")) return 0;
     CreateDirectoryW(dir, NULL);
-    if ((f = _wfopen(path, L"r")) != NULL) {
+#endif
+    if ((f = UPDATE_FOPEN(path, "r")) != NULL) {
         if (fscanf(f, "%d %d", &was, &tries) != 2 || was != build) tries = 0;
         fclose(f);
     }
-    if (tries < 0 || tries >= BETA_AUTO_TRIES || (f = _wfopen(path, L"w")) == NULL) return 0;    /* not counted: not done */
+    if (tries < 0 || tries >= BETA_AUTO_TRIES || (f = UPDATE_FOPEN(path, "w")) == NULL) return 0;    /* not counted: not done */
     fprintf(f, "%d %d\n", build, tries + 1);
     return fclose(f) == 0;
 }
-#endif
 
 int updater_beta_auto(void)
 {
