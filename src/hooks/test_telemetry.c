@@ -1026,13 +1026,15 @@ void defjam_test_ai_seed(uint32_t stack)
 
 /* ---- Captures at a fight step (RECOMP_TEST_SHOT_STEPS=600,1200,...) -------------
  *
+ * An entry "400-640/2" is every 2nd step from 400 to 640: a row of pictures for a video.
+ *
  * The presenting thread asks, once a frame, whether a capture is due. One is due
  * when the fight has reached the next listed step; the step's number names the
  * file. The picture is of the first frame presented at or after that step, which
  * may show the state one or two steps later: the game runs up to four steps a
  * frame. Steps are counted from the match start, so the list restarts with each
  * match. */
-#define SHOT_MAX 32
+#define SHOT_MAX 2048
 static LONG64 s_shot_steps[SHOT_MAX];
 static int s_shot_count = -1, s_shot_next;
 static LONG s_shot_match;
@@ -1048,7 +1050,11 @@ long defjam_test_shot_due(void)
             char *end;
             long long value = strtoll(list, &end, 10);
             if (end == list) break;
-            if (value > 0) s_shot_steps[s_shot_count++] = value;
+            long long last = value, every = 1;
+            if (*end == '-') last = strtoll(end + 1, &end, 10);
+            if (*end == '/') every = strtoll(end + 1, &end, 10);
+            for (; value > 0 && every > 0 && value <= last && s_shot_count < SHOT_MAX; value += every)
+                s_shot_steps[s_shot_count++] = value;
             list = (*end == ',') ? end + 1 : end;
         }
     }
