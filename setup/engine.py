@@ -1353,6 +1353,9 @@ class Engine:
                     overrides = [self.imgui_override()]
                     if self.bundled:
                         overrides = [self.imgui_override(build_dir), *self.bundled_overrides()]
+                    # The first public Linux version is an offline one: online play opens with the servers' switches for
+                    # each system (docs/crossplay.md). The launcher says so.
+                    overrides.append('-DDEFJAM_ONLINE_POSIX=OFF')
                 elif IS_WINDOWS:
                     # One build folder for every version, reached through one stable path, so CMake
                     # and Ninja see the same tree from update to update and rebuild only what

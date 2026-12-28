@@ -503,7 +503,7 @@ void draw_done()
     ui::check(W / 2 - lw / 2 - 26, y - 2, 22, GREEN);
     text(word, label, W / 2 - lw / 2, y, lw + 6, GREEN);
     text("READY TO FIGHT", {ANTON, 84}, 0, 142, W, WHITE, CENTER);
-    text("Sign in with Discord in the launcher to play online.", {BODY, 18}, 0, 278, W, cream(0.8f), CENTER);
+    text("Offline for now. Online play on Linux is coming later.", {BODY, 18}, 0, 278, W, cream(0.8f), CENTER);
     float pw = button_width("PLAY", 26, 70, 0.12f);
     bool deck = setup::steam_deck();
     float gw = deck ? button_width("BACK TO GAMING MODE", 16, 26) : 0, all = pw + (deck ? 20 + gw : 0), x = (W - all) / 2;

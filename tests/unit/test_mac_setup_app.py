@@ -168,6 +168,14 @@ def test_the_words_are_plain_and_true():
     assert platforms['macos-arm64']['artifact'] == '.dmg'
 
 
+def test_the_first_public_linux_version_is_offline_and_says_so():
+    linux = ENGINE.split("overrides = [self.imgui_override(build_dir), *self.bundled_overrides()]", 1)[1].split('elif IS_WINDOWS:', 1)[0]
+    assert "overrides.append('-DDEFJAM_ONLINE_POSIX=OFF')" in linux
+    assert 'Online play on Linux is coming later.' in (ROOT / 'src/hooks/pc_ui.cpp').read_text(encoding='utf-8')
+    window = (ROOT / 'src/app_linux/main.cpp').read_text(encoding='utf-8')
+    assert 'Online play on Linux is coming later.' in window and 'Sign in with Discord' not in window
+
+
 def test_the_launcher_shows_nothing_online_without_online_play():
     ui = (ROOT / 'src/hooks/pc_ui.cpp').read_text(encoding='utf-8')
     saves = (ROOT / 'src/hooks/pc_launcher_saves.inc').read_text(encoding='utf-8')

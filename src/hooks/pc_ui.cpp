@@ -105,6 +105,8 @@ extern "C" int texture_pack_active(void);      // xboxrecomp/src/nv2a/texture_pa
 static constexpr bool k_online_built = FFNY_ONLINE_BUILT;
 #if defined(__APPLE__)
 #define OFFLINE_LINE "Online play on Mac is coming later."
+#elif defined(__linux__)
+#define OFFLINE_LINE "Online play on Linux is coming later."
 #else
 #define OFFLINE_LINE "This version has no online play yet."
 #endif
