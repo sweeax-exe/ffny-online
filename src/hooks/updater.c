@@ -29,7 +29,15 @@
 void updater_check(void) {}
 void updater_restart(void) {}
 enum UpdaterState updater_state(void) { return UPDATER_CURRENT; }
-int updater_local_build(void) { return 0; }
+int updater_local_build(void)
+{
+    int build = 0;
+    FILE *f = fopen("config/remaster-version.txt", "r");
+    if (!f) return 0;
+    if (fscanf(f, "%d", &build) != 1) build = 0;
+    fclose(f);
+    return build;
+}
 int updater_online_build(void) { return 0; }
 int updater_is_beta(void) { return 0; }
 int updater_beta_auto(void) { return 0; }

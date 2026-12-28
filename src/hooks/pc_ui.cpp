@@ -91,6 +91,22 @@ extern "C" {
 #endif
 extern "C" int texture_pack_active(void);      // xboxrecomp/src/nv2a/texture_pack.c
 
+// Whether this build can play online: Windows, and elsewhere once DEFJAM_ONLINE_POSIX builds it in. Without it (the
+// Mac, so far) the launcher shows no account, cloud, voice, crash report or community content, and says why.
+#ifndef FFNY_ONLINE_BUILT
+#if defined(_WIN32) || (defined(DEFJAM_ONLINE_POSIX) && DEFJAM_ONLINE_POSIX)
+#define FFNY_ONLINE_BUILT 1
+#else
+#define FFNY_ONLINE_BUILT 0
+#endif
+#endif
+static constexpr bool k_online_built = FFNY_ONLINE_BUILT;
+#if defined(__APPLE__)
+#define OFFLINE_LINE "Online play on Mac is coming later."
+#else
+#define OFFLINE_LINE "This version has no online play yet."
+#endif
+
 #ifndef DEFJAM_VERSION
 #define DEFJAM_VERSION "dev"
 #endif
@@ -2180,10 +2196,12 @@ static void page_general(UiMode mode)
                        "everywhere; a language mod asks for them itself. Both apply on the next launch.");
     ImGui::SeparatorText("Appearance");
     settings_group("ui", { "scale" });
+    if (k_online_built) {
     ImGui::SeparatorText("Bug reports");
     ImGui::TextWrapped("Something wrong in the game? Press F9 while it is on screen: the game takes a picture and sends "
                        "it with its log to the developers, and shows a code you can quote on Discord. After a crash the "
                        "launcher offers to send the crash log. Your Windows user folder is blanked in the log.");
+    }
     ImGui::SeparatorText("Startup movies");
     settings_group("debug", {"skip_intro"});
     ImGui::TextWrapped("Start at Press Start. Story cutscenes still play. Applies on the next launch.");
@@ -2259,7 +2277,9 @@ static void page_maintenance(UiMode mode)
             ImGui::SameLine();
             ImGui::TextDisabled("%s  %d%%%s%s", p.step, p.percent, p.elapsed[0] ? "  \xC2\xB7  " : "", p.elapsed);
         } else if (message[0]) { ImGui::SameLine(); ImGui::TextDisabled("%s", message); }
-        if (state != UPDATER_CHECKING && state != UPDATER_DOWNLOADING && state != UPDATER_INSTALLING
+        if (!k_online_built) {
+            ImGui::TextWrapped("For a new version, open its FFNY Online Setup and press Update.");
+        } else if (state != UPDATER_CHECKING && state != UPDATER_DOWNLOADING && state != UPDATER_INSTALLING
                 && state != UPDATER_STARTED) {
             if (ImGui::Button("Check for updates")) updater_check();
             if (state == UPDATER_AVAILABLE && mode == UI_LAUNCHER) {
@@ -2683,7 +2703,7 @@ static void status_dot(ImDrawList *dl, ImVec2 at, float s, const ImVec4 &c)
 }
 
 #if FFNY_PLATFORMS
-// The platform's own small line drawing (a monitor, a console, a handheld) in a 26 x 18 box at `a`. Every edge
+// The platform's own small line drawing (a monitor, a console, a handheld, a laptop) in a 26 x 18 box at `a`. Every edge
 // sits on a whole pixel at every window size, so the lines stay sharp.
 static void platform_icon(ImDrawList *dl, ImVec2 a, float s, PlatformKind kind, ImU32 ink)
 {
@@ -2708,9 +2728,14 @@ static void platform_icon(ImDrawList *dl, ImVec2 a, float s, PlatformKind kind, 
         bar(5, 8, 9, 0, ink);
         dot(20, 9, 1.8f, ink);
     } else {
-        frame(2, 0, 24, 14, 2.5f);
-        bar(12, 14, 2, 3, ink);
-        bar(8, 16, 10, 0, ink);
+        if (kind == PLATFORM_MACOS) {
+            frame(4, 0, 22, 14, 2);
+            bar(1, 16, 24, 0, ink);
+        } else {
+            frame(2, 0, 24, 14, 2.5f);
+            bar(12, 14, 2, 3, ink);
+            bar(8, 16, 10, 0, ink);
+        }
         ImVec2 c(o.x + r(13), o.y + r(7));
         dl->AddTriangleFilled(ImVec2(c.x - 2.2f * s, c.y - 3.2f * s), ImVec2(c.x + 3.4f * s, c.y), ImVec2(c.x - 2.2f * s, c.y + 3.2f * s), ink);
     }
@@ -2748,6 +2773,17 @@ static void platform_badge(ImDrawList *dl, ImVec2 a, ImVec2 b, float s)
     }
 }
 #endif
+
+// In the account's place on a build without online play.
+static void offline_card(ImVec2 a, ImVec2 b, float s)
+{
+    ImDrawList *dl = ImGui::GetWindowDrawList();
+    glass(dl, a, b, 14 * s);
+    card_title(dl, a, s, "ONLINE");
+    ImVec2 at(a.x + 20 * s, a.y + 40 * s);
+    card_line(dl, at, s, k_white, "You are playing offline", true);
+    card_line(dl, ImVec2(at.x, at.y + 26 * s), s, ImVec4(0.80f, 0.80f, 0.82f, 1), OFFLINE_LINE, false);
+}
 
 static void game_card(ImVec2 a, ImVec2 b, float s, UiResult &result)
 {
@@ -2846,6 +2882,7 @@ static void game_card(ImVec2 a, ImVec2 b, float s, UiResult &result)
     else if (state == UPDATER_STARTED) snprintf(line, sizeof(line), "v%s", DEFJAM_VERSION);
     else if (state == UPDATER_IDLE || state == UPDATER_CHECKING) snprintf(line, sizeof(line), "Looking for updates...");
 #endif
+    if (!k_online_built) snprintf(line, sizeof(line), "New version: open its setup");
     if (line[0]) {
         dl->PushClipRect(a, b, true);
         card_line(dl, ImVec2(at.x, at.y + 26 * s), s, detail, line, false);
@@ -3021,17 +3058,8 @@ static void rts_settings()
 #endif
 }
 
-static void page_basics()
+static void page_basics_online()
 {
-    ImGui::SeparatorText("Picture");
-    window_size_widget();
-    quality_widget();
-    settings_group("display", { "widescreen", "crowd_near" });
-    ImGui::SeparatorText("Voice chat");
-    settings_group("online", { "voice", "voice_key", "voice_pad" });
-    ImGui::SeparatorText("Music");
-    settings_group("audio", { "next_song_key", "next_song_pad", "prev_song_key", "prev_song_pad" });
-    ImGui::TextDisabled("Next or previous song in the menus and in fights. Only you hear it, online too.");
     {   // RECOMP_LAUNCHER_PAGE=basics-online (screenshots, build 110): the page opens scrolled to its Online part
         static bool scrolled;
         const char *want = getenv("RECOMP_LAUNCHER_PAGE");
@@ -3054,13 +3082,33 @@ static void page_basics()
     crossplay_setting();
     p2p_setting();
     run_end_setting();
+}
+
+static void page_basics()
+{
+    ImGui::SeparatorText("Picture");
+    window_size_widget();
+    quality_widget();
+    settings_group("display", { "widescreen", "crowd_near" });
+    if (k_online_built) {
+        ImGui::SeparatorText("Voice chat");
+        settings_group("online", { "voice", "voice_key", "voice_pad" });
+    }
+    ImGui::SeparatorText("Music");
+    settings_group("audio", { "next_song_key", "next_song_pad", "prev_song_key", "prev_song_pad" });
+    ImGui::TextDisabled(k_online_built ? "Next or previous song in the menus and in fights. Only you hear it, online too."
+                                       : "Next or previous song in the menus and in fights.");
+    if (k_online_built) page_basics_online();
+    else settings_group("ui", { "button_icons" });
     ImGui::SeparatorText("Gameplay");
     offline_countdown_setting();
-    rts_settings();
-    ImGui::SeparatorText("Community content");
-    settings_group("content", { "community_offline" });
-    ImGui::TextDisabled("Off: offline play has only the game's own fighters and venues, so your own mods do not clash with "
-                        "the community packs (they stay installed). Online asks to restart with it on. Applies on the next start.");
+    if (k_online_built) {
+        rts_settings();
+        ImGui::SeparatorText("Community content");
+        settings_group("content", { "community_offline" });
+        ImGui::TextDisabled("Off: offline play has only the game's own fighters and venues, so your own mods do not clash with "
+                            "the community packs (they stay installed). Online asks to restart with it on. Applies on the next start.");
+    }
     ImGui::SeparatorText("HD textures");
     settings_group("textures", { "enabled" });
     ImGui::TextDisabled("Experimental: they can cause white screens or wrong pictures. Make them under Advanced, Textures.");
@@ -3182,7 +3230,7 @@ static bool notice_test(const char *which)
 // A one-time notice may open: the update offer and the crash report came first, nothing else is open.
 static bool notice_may_open()
 {
-    return (g_crash_checked || getenv("RECOMP_TEST_NOTICE")) &&
+    return (g_crash_checked || !k_online_built || getenv("RECOMP_TEST_NOTICE")) &&
            !ImGui::IsPopupOpen(nullptr, ImGuiPopupFlags_AnyPopupId | ImGuiPopupFlags_AnyPopupLevel);
 }
 
@@ -3432,6 +3480,7 @@ static void settings_dialog(ImVec2 o, float w, float h, float s, int &tab, int &
         float side = 180 * s;
         ImGui::BeginChild("##pages", ImVec2(side, body.y), ImGuiChildFlags_None, ImGuiWindowFlags_NoScrollbar);
         for (int i = 0; i < PAGE_COUNT; i++) {
+            if (i == PAGE_ONLINE && !k_online_built) continue;
             ImVec2 pa = ImGui::GetCursorScreenPos();
             float item_h = 34 * s;
             ImGui::PushID(i);
@@ -3534,7 +3583,7 @@ static UiResult draw_launcher(float x, float y, float width, float height)
         UpdaterState st = updater_state();
         next_check = ui_ticks() + 5 * 60000;
         if (st == UPDATER_IDLE || st == UPDATER_CURRENT || st == UPDATER_FAILED) updater_check();
-        beta_files_check(pcui::folder_path(pcui::Folder::Data).c_str());
+        if (k_online_built) beta_files_check(pcui::folder_path(pcui::Folder::Data).c_str());
     }
     // One design pixel: the layout is drawn for 1100 x 688 and scaled to the window, centred.
     const float s = std::min(width / 1100.0f, height / 688.0f);
@@ -3603,27 +3652,31 @@ static UiResult draw_launcher(float x, float y, float width, float height)
                                 : nullptr;
         char buf[300];
         if (!note && !restart.empty()) { snprintf(buf, sizeof(buf), "Applies at the next start: %s", restart.c_str()); note = buf; }
-        if (!note) note = content_play_note();     // build 82: PLAY waits for new community content
+        if (!note && k_online_built) note = content_play_note();     // build 82: PLAY waits for new community content
         if (note) dl->AddText(ImGui::GetFont(), 13 * s, at(48, 472), col(k_gold), note, nullptr, 270 * s);
     }
     if (ImGui::IsWindowAppearing()) ImGui::SetKeyboardFocusHere();
-    content_sync_tick();
+    if (k_online_built) content_sync_tick();
     {
         bool pressed = glass_button("##play", g_content_play_waiting ? (g_content_play_skip ? "WAIT" : "PLAY NOW") : "PLAY",
                                     at(48, 498), ImVec2(270 * s, play_h * s), s, GLASS_RED, display_font(), 36 * s,
                                     !busy && !g_content_play_skip);
         // build 86: started by the game's UPDATE NOW: PLAY by itself, which waits for the sync (and its compose)
-        if (!busy && content_update_auto_play()) pressed = true;
-        if (content_play_gate(pressed)) result.play = true;
+        if (k_online_built) {
+            if (!busy && content_update_auto_play()) pressed = true;
+            pressed = content_play_gate(pressed);
+        }
+        if (pressed) result.play = true;
     }
-    // Four small buttons under PLAY (61.5 wide, 8 apart).
-    if (glass_button("##settings", "Settings", at(48, row_y), ImVec2(61.5f * s, 36 * s), s, GLASS_PLAIN, nullptr, 13.5f * s))
+    // Four small buttons under PLAY (61.5 wide, 8 apart); three without online play (84.6 wide).
+    const float small_w = k_online_built ? 61.5f : 84.6f, step = small_w + 8;
+    if (glass_button("##settings", "Settings", at(48, row_y), ImVec2(small_w * s, 36 * s), s, GLASS_PLAIN, nullptr, 13.5f * s))
         ImGui::OpenPopup("Settings");
-    if (glass_button("##saves", "Saves", at(117.5f, row_y), ImVec2(61.5f * s, 36 * s), s, GLASS_PLAIN, nullptr, 13.5f * s))
+    if (glass_button("##saves", "Saves", at(48 + step, row_y), ImVec2(small_w * s, 36 * s), s, GLASS_PLAIN, nullptr, 13.5f * s))
         ImGui::OpenPopup("Saves");
-    if (glass_button("##content", "Content", at(187, row_y), ImVec2(61.5f * s, 36 * s), s, GLASS_PLAIN, nullptr, 13.5f * s))
+    if (k_online_built && glass_button("##content", "Content", at(187, row_y), ImVec2(small_w * s, 36 * s), s, GLASS_PLAIN, nullptr, 13.5f * s))
         ImGui::OpenPopup("Content");
-    if (glass_button("##discord", "Discord", at(256.5f, row_y), ImVec2(61.5f * s, 36 * s), s, GLASS_PLAIN, nullptr, 13.5f * s))
+    if (glass_button("##discord", "Discord", at(318 - small_w, row_y), ImVec2(small_w * s, 36 * s), s, GLASS_PLAIN, nullptr, 13.5f * s))
         open_url(k_discord_invite);
 #if FFNY_PLATFORMS
     platform_badge(dl, at(48, 610), at(318, 648), s);
@@ -3631,12 +3684,13 @@ static UiResult draw_launcher(float x, float y, float width, float height)
     dl->AddText(ImGui::GetFont(), 12.5f * s, at(48, legal_y), col(k_white, 0.5f), "Fan project, not affiliated with EA.");
 
     // FFNY Studio between the logo and PLAY (hidden until Studio is published or installed).
-    studio_card(at(48, 372), at(318, 462), s);
+    if (k_online_built) studio_card(at(48, 372), at(318, 462), s);
 
     // The cards. While an update runs the GAME card is taller (step, what it is doing, bar, time)
     // and the news gives it the room.
     float grow = upd == UPDATER_DOWNLOADING || upd == UPDATER_INSTALLING ? 24 : 0;
-    account_card(at(740, 64), at(1060, 168), s);
+    if (k_online_built) account_card(at(740, 64), at(1060, 168), s);
+    else offline_card(at(740, 64), at(1060, 168), s);
     game_card(at(740, 184), at(1060, 288 + grow), s, result);
     news_card(at(740, 304 + grow), at(1060, 424), s);
     graphics_card(at(740, 440), at(1060, 536), s);
@@ -3657,21 +3711,25 @@ static UiResult draw_launcher(float x, float y, float width, float height)
     settings_dialog(origin, width, height, s, tab, page);
     saves_dialog(origin, width, height, s);
     music_dialog(origin, width, height, s);
-    name_dialog(origin, width, height, s);
-    password_dialog(origin, width, height, s);
     graphics_dialog(origin, width, height, s);
-    content_dialog(origin, width, height, s);
-    update_popup(result);
-    crash_popup();
+    if (k_online_built) {
+        name_dialog(origin, width, height, s);
+        password_dialog(origin, width, height, s);
+        content_dialog(origin, width, height, s);
+        update_popup(result);
+        crash_popup();
+    }
     outside_launcher_notice();
     gpu_notice();
-    run_end_question(result);
+    if (k_online_built) run_end_question(result);
     // Cloud saves (build 91): once per run, signed in: the saves go up when they changed here, or a question
     // when the cloud has saves this PC does not (pc_launcher_cloud.h). The launcher opens again when the game
     // closes, so this is also the upload after a game.
-    account_init();
-    pccloud::check(true);
-    cloud_start_prompt();
+    if (k_online_built) {
+        account_init();
+        pccloud::check(true);
+        cloud_start_prompt();
+    }
     ImGui::End();
     return result;
 }
@@ -3925,7 +3983,7 @@ UiResult ui_draw(UiMode mode, float x, float y, float width, float height)
     if (ImGui::BeginPopupModal("Update / Repair", nullptr, ImGuiWindowFlags_AlwaysAutoResize))
     {
         ImGui::PushTextWrapPos(std::min(ImGui::GetFontSize() * 34, std::max(120.0f, width - 100 * scale)));
-        ImGui::TextWrapped("Open Def Jam Setup to choose a release, update or repair. The launcher will "
+        ImGui::TextWrapped("Open FFNY Online Setup to choose a release, update or repair. The launcher will "
                            "close. No installation starts until you choose it in the wizard.");
         ImGui::TextWrapped("Setup: %s",
                            pcui::setup_path().empty() ? "not selected" : pcui::setup_path().c_str());
@@ -3934,7 +3992,7 @@ UiResult ui_draw(UiMode mode, float x, float y, float width, float height)
         if (width > 650 * scale)
             ImGui::SameLine();
         if (ImGui::Button("Download Setup"))
-            pcui::open_path("https://github.com/vyanhursky/DefJamFFNY-recomp/releases/latest");
+            pcui::open_path("https://github.com/sweeax-exe/ffny-online/releases/latest");
         ImGui::BeginDisabled(!pcui::setup_ready());
         if (ImGui::Button("Open Setup"))
         {
@@ -5527,7 +5585,7 @@ int overlay_active(void *)
         configured = true;
         pc_ui_apply_settings();
     }
-    button_glyphs_frame(height);
+    button_glyphs_frame(g_frame_h.load());      // the last picture's height (0 before the first)
     ui_lock();
     bool toggled = g_toggle.exchange(false);
     pad_mark_poll();

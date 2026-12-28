@@ -166,3 +166,28 @@ def test_the_words_are_plain_and_true():
     assert 'INSTALL APPLE TOOLS' in README and 'press Install, then Agree' in README and 'xcode-select' not in README
     platforms = json.loads((ROOT / 'setup/platforms.json').read_text(encoding='utf-8'))
     assert platforms['macos-arm64']['artifact'] == '.dmg'
+
+
+def test_the_launcher_shows_nothing_online_without_online_play():
+    ui = (ROOT / 'src/hooks/pc_ui.cpp').read_text(encoding='utf-8')
+    saves = (ROOT / 'src/hooks/pc_launcher_saves.inc').read_text(encoding='utf-8')
+    assert 'static constexpr bool k_online_built = FFNY_ONLINE_BUILT;' in ui
+    assert 'Online play on Mac is coming later.' in ui and "'-DDEFJAM_ONLINE_POSIX=OFF'" in ENGINE
+    launcher = ui.split('static UiResult draw_launcher(', 1)[1].split('\nUiResult ui_draw(', 1)[0]
+    # Each of these is on a line, or in a block, that asks first.
+    guarded, inside, depth = [], False, 0
+    for line in launcher.split('\n'):
+        if inside:
+            depth += line.count('{') - line.count('}')
+        if 'k_online_built' in line and line.rstrip().endswith('{') and not inside:
+            inside, depth = True, 1
+        guarded.append((inside or 'k_online_built' in line, line))
+        if inside and depth <= 0:
+            inside = False
+    for call in ('account_card(', 'studio_card(', 'content_sync_tick(', 'content_play_gate(', 'content_play_note(', 'name_dialog(',
+                 'password_dialog(', 'content_dialog(', 'update_popup(', 'crash_popup(', 'run_end_question(', 'account_init(',
+                 'pccloud::check(', 'cloud_start_prompt(', 'beta_files_check(', '"Content"'):
+        lines = [(ok, line) for ok, line in guarded if call in line]
+        assert lines and (all(ok for ok, _ in lines) or call == '"Content"' and lines[0][0]), call
+    assert 'if (i == PAGE_ONLINE && !k_online_built) continue;' in ui
+    assert 'i < (k_online_built ? 2 : 1)' in saves

@@ -975,10 +975,10 @@ static void saves_dialog(ImVec2 o, float w, float h, float s)
         dl->AddText(ImGui::GetFont(), 12.5f * s, ImVec2(lx + left_w - cw, a.y + top + 4 * s),
                     col(in_game >= saves::kMaxUserIds ? k_gold : ImVec4(1, 1, 1, 0.5f)), count);
     }
-    {   // BACKUPS | CLOUD: two headings, the one shown bright, the other a button
+    {   // BACKUPS | CLOUD: two headings, the one shown bright, the other a button (BACKUPS alone without online play)
         const char *names[2] = {"BACKUPS", "CLOUD"};
         float x = rx, tab_w[2];
-        for (int i = 0; i < 2; i++) {
+        for (int i = 0; i < (k_online_built ? 2 : 1); i++) {
             bool shown = g_sp.cloud_tab == (i == 1);
             tab_w[i] = text_size(display_font(), 17 * s, names[i]).x;
             ImGui::SetCursorScreenPos(ImVec2(x, a.y + top - 2 * s));
