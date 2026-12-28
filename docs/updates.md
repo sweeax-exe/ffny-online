@@ -37,6 +37,18 @@ that does not write it, still shows the line and the bar.
    (`-NoUpload` to stop before uploading).
 3. Launchers offer the build at their next start (Install now / Later), and on the General page.
 
+### The Linux setup
+
+The same signed manifest names the Linux setup in three more keys: `linux_setup` (a plain file name), `linux_sha256` and
+`linux_size`. The Linux game reads only these; the Windows launcher, old ones too, looks for `"setup"` with its quotes and never
+sees them (`tests/unit/test_updater_linux_manifest.py`). There is one build number for both systems.
+
+- Upload both setups before the manifest. The server refuses a build older than the published one online, so a manifest without
+  the `linux_*` keys locks Linux players out until they come; their game says that the Linux version is not ready.
+- Like the Windows setup it holds source and tools. Never publish a built game.
+- `publish-update.ps1` does not write the keys yet, and the Linux game does not install by itself yet
+  (docs/research/linux-online-port.md, sections 12 and 13).
+
 ## Beta updates
 
 From build 127 the team can give a build to single players first.

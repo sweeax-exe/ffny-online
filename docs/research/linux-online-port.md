@@ -125,3 +125,122 @@ python tests/crossplatform/compare_step_hashes.py WIN.hash LINUX.hash
 Inside WSL about 1 GB of packages (`dnf history undo 4` removes them), `~/djvenv`, `~/djdata`, `~/ffny-server`
 (a few hundred MB). The `ext4.vhdx` stayed at 38,071,697,408 bytes (it already had free space inside). The
 worktree's build outputs: `build/posix-release` and `build/win-x64-release` (about 650 MB).
+
+---
+
+# Step 2: build 130 on Linux (2026-12-28, branch `feat/linux-online-130`)
+
+Sections 1 to 8 describe build 110. Since then everything new was written for Windows only. This part says what build
+130 does on Linux. **It has not been built, linked or started on Linux yet**: the development PC has no Linux
+environment at the moment. Section 14 says exactly what was checked.
+
+## 9. Features of builds 111 to 130
+
+| Feature | Linux state |
+|---|---|
+| One on One, Quick Match, rooms, ranked, KOTH | ported in step 1, merged with build 130 |
+| Tournaments menu, bracket, banner, tournament sets | ported (12/24 h clock from the locale, banner decoded with stb) |
+| 8-Way rooms | nothing of their own to port; `tools/eightway-reloc.py` is a pipeline step on every system |
+| Fight resume after a lost connection, late watching, viewers | in the shared netplay code |
+| Leaving a fight (ESC+ENTER, SELECT+START) | ported; keys through `host_posix_key_held` (the toolkit's `GetAsyncKeyState` answers 0) |
+| Spectator overlay | ported; typing into its chat is off (key routing) |
+| Chat in a fight, F9 note box, after-match note | off (F9 still sends the report without a note) |
+| Integrity checks (`integrity.c`) | off: they read Windows' module and page lists |
+| Hardware fingerprint, VM check | off; the PC ID is there (hash of `/etc/machine-id`), so account-per-PC limits and PC bans hold |
+| Tool list (`anticheat.c`) | off; standstills and the PC ID are sent |
+| Wine report | only means something in the Windows build under Wine; the Linux game names itself in the User-Agent |
+| Beta updates | offered only when the beta names a Linux setup; installed by hand |
+| Low-latency frame hold (`frame_start.c`) | off |
+| Rollback | built for x86-64, off by default: section 11 |
+| Tray launcher, Discord Rich Presence | off |
+
+## 10. What the server sees
+
+- User-Agent `FFNY-Online-Launcher/1 (Linux; build N)`. It keeps the official prefix, so the sign-in gate passes; the
+  server's match log names the platform once `feat/linux-client` (server repository) is deployed.
+- The relay's HELLO is a PC's: no platform byte. Platforms from 2 on are reserved and refused.
+- A build older than the published one is refused, as on Windows. A Linux player is locked out until the Linux setup of
+  that number is out, so both must be published together (section 12).
+- The fingerprint salt `POSX` keeps Linux copies among themselves. Taking it out is the cross-play switch, and the owner's
+  decision: after the comparison of section 4 was repeated on the current build, and knowing that the Linux game has no
+  integrity check and no tool list.
+
+## 11. Rollback
+
+It was off because the save states know which guest pages changed from a Windows exception handler. On Linux x86-64 the same
+pages are now protected with `mprotect` and a `SIGSEGV` handler marks a page and opens it again (`rollback.c`, `posix_fault`).
+Faults that are not ours go to the handler that was there before. macOS stays off (16 KB pages).
+
+It is only on with `RECOMP_ROLLBACK=on`. Without it a match with a Linux copy in it runs lockstep on both sides. To prove it:
+
+1. the rollback unit tests and the self test on Linux;
+2. Linux against Linux, `RECOMP_ROLLBACK=on`, ten matches with 60 to 80 ms of added delay, no step-hash difference;
+3. the same Windows against Linux;
+4. on a Steam Deck: the time per frame while rolling back.
+
+Then remove the non-Windows lines in `rollback_enabled`, `server_mandates` and `rollback_setting_idle`.
+
+## 12. Updates on the same day as Windows
+
+The manifest format is in `docs/updates.md` ("The Linux setup"); the game reads it already. What is left:
+
+1. **CI builds it already**: every run on `main` has the artifact `linux-setup-assets` beside `windows-setup-assets`, from the
+   same commit. It holds source and tools, never a built game.
+2. **`publish-update.ps1`** downloads both from the same run and checks the Linux one like the Windows one (commit, toolkit pin,
+   `platform` `linux-x64`, not a development payload, SHA-256). It adds the three `linux_*` keys, signs, uploads both setups to
+   every server, and only then the manifest. A switch `-NoLinux` leaves the keys out if the Linux setup is broken: Linux
+   players then read that their version is not ready and cannot play online until it is.
+3. **The release test** gets one Linux run: install over the previous build, one online match.
+4. **Installing by itself** (`updater_install` on Linux): download to `~/.cache`, check the SHA-256, unpack into a new folder,
+   then the payload's `engine.py --silent` with the paths of `installed.json` and `--status-file`. The progress window is the
+   Windows one: it reads the same status files. When it is done, the wrapper starts again.
+
+The build runs on the player's machine: a Steam Deck needs minutes, not seconds. The window has to show the step and the time.
+
+## 13. An installation without a terminal
+
+The goal: one download, one double click, pick the game copy, done.
+
+**What a player does today** (`setup/linux`):
+
+| # | Today | Afterwards |
+|---|---|---|
+| 1 | Switch the Deck to Desktop Mode | stays (Gaming Mode cannot open downloads), once |
+| 2 | Download a `.tar.gz` | one `.AppImage` from the website |
+| 3 | Extract it | gone |
+| 4 | Find `DefJamSetup.sh`, double-click, choose "Execute" | double-click; where the desktop asks, "Execute" once |
+| 5 | Pick the game copy | stays: the one real decision. Offer images found in Downloads and on the SD card first |
+| 6 | Choose an install location | gone: a default, behind "Change" |
+| 7 | Choose a data location | gone: the same |
+| 8 | Have Vulkan, SDL3, shaderc, a compiler or podman | gone: compiler and libraries come in the download |
+| 9 | Wait for the 1 GB build container (internet) | gone |
+| 10 | Tick "Add to Steam" and have Steam running | gone: always done, with artwork |
+| 11 | Sign in through a browser (does not open in Gaming Mode) | a QR code on the screen; the phone signs in |
+| 12 | For every update: download, extract, run again | gone: the game updates itself at its start |
+
+**What exists.** `src/app` is upstream's app for setup, launcher and updates as one AppImage: it copies itself to
+`~/Applications`, runs `engine.py`, shows the steps and adds itself to Steam with artwork. It is off here
+(`DEFJAM_BUILD_APP`), and three parts are missing from our tree: `setup/steam_shortcuts.py`, the `app_build`,
+`appimage_runtime` and `toolchain` pins in `setup/dependencies-linux.json`. `scripts/build-toolchain-linux.sh` makes the bundled
+compiler (Zig, with SDL3 and shaderc linked in).
+
+**Order of work.**
+
+1. Take over the missing app parts and pins from upstream, with our name, icon and artwork.
+2. Bundled compiler. It has neither libcurl nor OpenSSL, which online play needs: link both in, or load the system's at start.
+3. First start: only the game copy is asked. Then build, add to Steam, "Play" and "Back to Gaming Mode".
+4. Steam changes its list only while it is closed: say so, close it, add, start it again.
+5. Sign-in by QR code: the code holds the URL the game opens in a browser today, `/auth/discord/start?login=<hash>`, and the
+   game asks `/auth/poll` as now. No server change. `account.c` must not give up when no browser opens. Name and password
+   keep working with Steam's keyboard.
+6. Updates by themselves (section 12), from our signed manifest instead of upstream's GitHub check.
+7. The Windows setup's Linux page only shows the download and a QR code to it.
+
+The AppImage is served as `DefJamSetup-*.AppImage`; the server branch allows the name.
+
+## 14. What was checked
+
+- clang with Linux macros and stub headers over the 170 files of the POSIX build: three report errors, all from the stubs, all
+  in the build 110 tree too. The undefined symbols were compared with the build 110 tree.
+- MSVC: the changed files compile, and their preprocessed text was compared with `release/b130`.
+- Not checked: a Linux build with the real headers, linking, starting, a match, rollback, a Steam Deck.
