@@ -772,8 +772,9 @@ class Engine:
         if Path(receipt['data']).resolve() != self.data:
             raise SetupError('Updates must use the installed data folder: ' + receipt['data'], 2)
         if IS_LINUX:
-            # ps truncates comm to 15 characters there; /proc names the real file.
-            if receipt['executable'] in running_executables():
+            # ps truncates comm to 15 characters there; /proc names the real file. An update from the game's own
+            # launcher (--allow-running) builds beside the running version and leaves its folder alone.
+            if not getattr(self.args, 'allow_running', False) and receipt['executable'] in running_executables():
                 raise SetupError('Close the installed game before updating or repairing it', 5)
             return
         if not IS_WINDOWS:

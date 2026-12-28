@@ -146,6 +146,9 @@ def test_a_running_game_blocks_repair(tmp_path, monkeypatch):
     with pytest.raises(engine.SetupError) as error:
         setup.check_existing_install()
     assert error.value.code == 5
+    setup.args.allow_running = True                     # the update the game's own launcher started
+    setup.check_existing_install()
+    setup.args.allow_running = False
     monkeypatch.setattr(engine, 'running_executables', lambda: {'/usr/bin/bash'})
     setup.check_existing_install()
 
