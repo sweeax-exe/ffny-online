@@ -58,7 +58,7 @@ With `-DFFNY_PLATFORMS=ON` (setup/CMakeLists.txt) the wizard starts with **Where
 (preselected: Enter, **NEXT** or a click on it goes on), Xbox (Dev Mode) and Linux / Steam Deck. `PLATFORM_READY` in
 `setup/wizard_platforms.inc` says which of them run; the others show **In development** and stop there. The pages after
 the choice for Xbox and Linux are drawn with sample values and do nothing yet (`--ui-snapshot xbox-connect`,
-`xbox-connected`, `xbox-building`, `xbox-sending`, `xbox-done`, `linux-copy`, `linux-copied`). The same option in the main
+`xbox-address`, `xbox-connected`, `xbox-building`, `xbox-sending`, `xbox-done`, `linux-copy`, `linux-copied`). The same option in the main
 CMakeLists.txt makes the launcher name its platform beside the build. Both are off until those versions work.
 
 ## Optional HD textures (v0.6.0)

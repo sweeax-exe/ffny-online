@@ -158,8 +158,8 @@ struct State {
 #if FFNY_PLATFORMS
     int platform = P_WINDOWS;                       // preselected: one press goes on
     bool showAsReady = false;                       // pictures only: every platform as it looks once it works
-    std::wstring xboxAddress, xboxCode;
-    bool xboxConnected = false, stickCopied = false;
+    std::wstring xboxFound, xboxAddress, xboxUser, xboxPassword;     // the console found on the network (its name), or typed
+    bool xboxTypeAddress = false, xboxConnected = false, stickCopied = false;
 #endif
 } st;
 
@@ -551,7 +551,7 @@ enum {
 #if FFNY_PLATFORMS
     A_PLATFORM, A_NEXT_PLATFORM, A_BACK_PLATFORM, A_XBOX_CONNECT, A_XBOX_NEXT, A_XBOX_START, A_STICK_CHANGE, A_STICK_COPY,
 #endif
-    L_DISCORD = 1001, L_GUIDE = 1002, L_DETAILS = 1003, L_FOLDER = 1004, L_USE_OTHER = 1005, L_DEV_MODE = 1006
+    L_DISCORD = 1001, L_GUIDE = 1002, L_DETAILS = 1003, L_FOLDER = 1004, L_USE_OTHER = 1005, L_DEV_MODE = 1006, L_XBOX_ADDRESS = 1007
 };
 
 const Style H1{ANTON, 40}, P16{BODY, 16, DWRITE_FONT_WEIGHT_NORMAL, 0, 1.45f}, LABEL{BODY, 13, DWRITE_FONT_WEIGHT_BOLD, 0.14f};
@@ -1469,6 +1469,7 @@ void act(int id, int arg) {
             break;
         case A_BACK_PLATFORM: st.screen = S_PLATFORM; break;
         case L_DEV_MODE: openUrl(L"https://learn.microsoft.com/en-us/windows/uwp/xbox-apps/devkit-activation"); break;
+        case L_XBOX_ADDRESS: st.xboxTypeAddress = true; st.xboxAddress.clear(); st.xboxConnected = false; break;
         // A_XBOX_CONNECT, A_XBOX_NEXT, A_XBOX_START, A_STICK_CHANGE and A_STICK_COPY do nothing yet: the pages are drawn only.
 #endif
         case L_DISCORD: openUrl(DISCORD); break;
@@ -1849,9 +1850,10 @@ bool sampleState(const std::wstring& name) {
     }
     if (name.rfind(L"xbox-", 0) == 0) {
         st.platform = P_XBOX;
-        if (name == L"xbox-connect" || name == L"xbox-connected") {
+        if (name == L"xbox-connect" || name == L"xbox-connected" || name == L"xbox-address") {
             st.screen = S_XBOX_CONNECT;
-            if (name == L"xbox-connected") { st.xboxAddress = L"192.168.1.50"; st.xboxCode = L"482 915"; st.xboxConnected = true; }
+            if (name != L"xbox-address") { st.xboxFound = L"My Xbox"; st.xboxAddress = L"192.168.1.50"; }
+            if (name == L"xbox-connected") { st.xboxUser = L"player"; st.xboxPassword.assign(10, L'x'); st.xboxConnected = true; }
         } else if (name == L"xbox-building" || name == L"xbox-sending") {
             bool sending = name == L"xbox-sending";
             st.screen = S_XBOX_INSTALL; st.stageKey = sending ? "send" : "build"; st.permille = sending ? 940 : 460;
@@ -1872,7 +1874,7 @@ const wchar_t* SNAPSHOT_STATES[] = {L"game", L"game-searching", L"game-empty", L
     L"wrong-pal", L"wrong-pal-found", L"wrong-ps2", L"wrong-gamecube", L"wrong-generic", L"folder", L"folder-checking",
     L"folder-problem", L"folder-error", L"folder-blocked", L"installing", L"installing-details", L"cancel-confirm", L"done", L"failed", L"failed-blocked", L"cancelled", L"wine",
 #if FFNY_PLATFORMS
-    L"platform", L"platform-xbox", L"platform-linux", L"platform-ready", L"xbox-connect", L"xbox-connected", L"xbox-building",
+    L"platform", L"platform-xbox", L"platform-linux", L"platform-ready", L"xbox-connect", L"xbox-address", L"xbox-connected", L"xbox-building",
     L"xbox-sending", L"xbox-done", L"linux-copy", L"linux-copied",
 #endif
 };

@@ -173,22 +173,47 @@ float field(const wchar_t* label, const std::wstring& value, const wchar_t* hint
 }
 
 // ---- Xbox: connect the console (once) -----------------------------------------------------------
+// The console's remote access (Device Portal): found on the home network or by its address, with the user name and
+// password the player sets in Dev Home.
+bool xboxFilled() { return !st.xboxAddress.empty() && !st.xboxUser.empty() && !st.xboxPassword.empty(); }
+
 void drawXboxConnect() {
     background(false);
     header(0);
     glass(R(40, 104, 620, 476));
-    float x = 76, w = 548, y = 136;
-    y += text(L"CONNECT YOUR XBOX", H1, x, y, w, WHITE) + 6;
-    y += text(L"You do this once. Setup remembers your console.", P16, x, y, w, cream(0.75f)) + 22;
-    y = field(L"ADDRESS", st.xboxAddress, L"192.168.1.50", x, y, w, !st.xboxConnected && st.xboxAddress.empty()) + 20;
-    y = field(L"CODE", st.xboxCode, L"The code from your Xbox", x, y, w, false) + 24;
+    float x = 76, w = 548, y = 132;
+    y += text(L"CONNECT YOUR XBOX", H1, x, y, w, WHITE) + 5;
+    y += text(L"You do this once. Setup remembers your console.", P16, x, y, w, cream(0.75f)) + 24;
+    bool found = !st.xboxFound.empty() && !st.xboxTypeAddress;
+    if (found) {
+        text(L"FOUND ON YOUR NETWORK", LABEL, x, y, w, cream(0.6f));
+        auto r = R(x, y + 26, w, 56);
+        fillRound(r, 12, rgba(255, 205, 60, 0.07f));
+        cv.rt->DrawRoundedRectangle(D2D1::RoundedRect(grow(r, -0.75f), 11.25f, 11.25f), paint(rgba(255, 205, 60, 0.7f)), 1.5f);
+        consoleIcon(Icon(x + 40, y + 53, 38, cream(0.9f), rgba(232, 40, 70), 5.f));
+        Style name{BODY, 18, DWRITE_FONT_WEIGHT_SEMI_BOLD}, address{BODY, 15};
+        text(st.xboxFound, name, x + 76, y + 54 - measure(L"X", name).height / 2, w - 240, WHITE, LEFT, true);
+        auto m = measure(st.xboxAddress, address);
+        text(st.xboxAddress, address, x + w - 20 - m.width, y + 54 - m.height / 2, m.width + 2, cream(0.65f));
+        y += 26 + 56;
+    } else y = field(L"ADDRESS", st.xboxAddress, L"192.168.1.50", x, y, w, st.xboxAddress.empty());
+    y += 8;
+    if (found) rich({{L"Not your console? ", cream(0.65f)}, {L"Type its address", GOLD, L_XBOX_ADDRESS - 1000}}, Style{BODY, 14}, x, y, w);
+    else text(L"Dev Home shows it under Remote Access.", Style{BODY, 14}, x, y, w, cream(0.65f));
+    y += 40;
+    float half = (w - 16) / 2;
+    field(L"USER NAME", st.xboxUser, L"From Dev Home", x, y, half, !st.xboxAddress.empty() && st.xboxUser.empty());
+    float px = x + half + 16, dots = (float)std::min<size_t>(st.xboxPassword.size(), 16);
+    y = field(L"PASSWORD", L"", dots > 0 ? L"" : L"From Dev Home", px, y, half, !st.xboxUser.empty() && dots == 0);
+    for (float i = 0; i < dots; ++i) cv.rt->FillEllipse(D2D1::Ellipse({px + 25 + i * 14, y - 28}, 4, 4), paint(WHITE));
+    y += 22;
     if (st.xboxConnected) {
-        auto row = R(x, y, w, 72);
+        auto row = R(x, y, w, 68);
         fillRound(row, 14, rgba(110, 210, 110, 0.08f));
         cv.rt->DrawRoundedRectangle(D2D1::RoundedRect(grow(row, -0.5f), 13.5f, 13.5f), paint(rgba(110, 210, 110, 0.35f)), 1);
-        checkIcon(x + 18, y + 22, 28, GREEN, 2.6f);
-        text(L"Connected", Style{BODY, 17, DWRITE_FONT_WEIGHT_SEMI_BOLD}, x + 62, y + 14, w - 80, WHITE);
-        text(L"Your Xbox is in Dev Mode and has enough free space.", Style{BODY, 14}, x + 62, y + 39, w - 80, GREEN, LEFT, true);
+        checkIcon(x + 18, y + 20, 28, GREEN, 2.6f);
+        text(L"Connected", Style{BODY, 17, DWRITE_FONT_WEIGHT_SEMI_BOLD}, x + 62, y + 12, w - 80, WHITE);
+        text(L"Your Xbox is in Dev Mode and has enough free space.", Style{BODY, 14}, x + 62, y + 37, w - 80, GREEN, LEFT, true);
     } else text(L"Your Xbox and this PC must be on the same home network.", Style{BODY, 15}, x, y, w, cream(0.65f));
     glass(R(692, 104, 368, 476));
     float sx = 720, sw = 312;
@@ -196,7 +221,7 @@ void drawXboxConnect() {
     float sy = 244;
     sy += text(L"ON YOUR XBOX", Style{ANTON, 22}, sx, sy, sw, WHITE) + 18;
     const wchar_t* steps[] = {L"Start it in Dev Mode. Dev Home opens.", L"Open Remote Access Settings and turn remote access on.",
-                              L"Type the address and the code into this window."};
+                              L"Set a user name and a password there. Type the same ones here."};
     Style item{BODY, 15, DWRITE_FONT_WEIGHT_NORMAL, 0, 1.4f};
     for (int i = 0; i < 3; ++i) {
         float h = measure(steps[i], item, sw - 46).height;
@@ -206,7 +231,7 @@ void drawXboxConnect() {
     }
     rich({{L"New to Dev Mode? ", cream(0.65f)}, {L"How to turn it on", GOLD, L_DEV_MODE - 1000}}, Style{BODY, 14}, sx, 536, sw);
     backButton(A_BACK_PLATFORM);
-    nextButton(st.xboxConnected ? A_XBOX_NEXT : A_XBOX_CONNECT, st.xboxConnected ? L"NEXT" : L"CONNECT", !st.xboxAddress.empty() && !st.xboxCode.empty());
+    nextButton(st.xboxConnected ? A_XBOX_NEXT : A_XBOX_CONNECT, st.xboxConnected ? L"NEXT" : L"CONNECT", xboxFilled());
 }
 
 // ---- Xbox: build on this PC, then send ----------------------------------------------------------
