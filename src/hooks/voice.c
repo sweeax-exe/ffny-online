@@ -39,7 +39,7 @@
 #include "host.h"
 #include "winmm_sdl.h"
 #include <SDL3/SDL.h>
-int host_posix_vk_from_scancode(int scancode);
+int host_posix_key_held(int vk);
 #ifndef VK_LSHIFT              /* the Win32 codes the push-to-talk key names use (host_posix_keys.c gives these) */
 #define VK_LSHIFT   0xA0
 #define VK_RSHIFT   0xA1
@@ -182,13 +182,7 @@ static int key_code(const char *name)
 static int key_held(int vk)
 {
 #if !defined(_WIN32)
-    /* SDL's keyboard state follows the game's window only while it has the focus */
-    int n = 0, sc;
-    const bool *keys = SDL_GetKeyboardState(&n);
-    if (!vk || !keys) return 0;
-    for (sc = 0; sc < n; sc++)
-        if (keys[sc] && host_posix_vk_from_scancode(sc) == vk) return 1;
-    return 0;
+    return host_posix_key_held(vk);
 #else
     HWND fg = GetForegroundWindow();
     DWORD pid = 0;

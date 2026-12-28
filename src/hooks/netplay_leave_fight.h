@@ -141,13 +141,20 @@ static int leave_allowed(void)
            N.report_m.count == 2 && N.relay_caps > 0 && (N.relay_ext & EXT_LEAVE);
 }
 
+#if !defined(_WIN32)
+extern int host_posix_key_held(int vk);     /* src/host_posix_keys.c */
+#endif
 static int leave_key(int vk)
 {
+#if !defined(_WIN32)
+    return host_posix_key_held(vk);
+#else
     HWND fg = GetForegroundWindow();
     DWORD pid = 0;
     if (!fg || !(GetAsyncKeyState(vk) & 0x8000)) return 0;
     GetWindowThreadProcessId(fg, &pid);
     return pid == GetCurrentProcessId();
+#endif
 }
 
 static int leave_down(void)

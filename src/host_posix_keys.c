@@ -6,6 +6,7 @@
 #include <SDL3/SDL.h>
 
 int host_posix_vk_from_scancode(int scancode);
+int host_posix_key_held(int vk);
 
 /* A key by where it is on the keyboard, as the Windows virtual-key code the
  * input layer's bindings are written in; 0 for a key it has no name for.
@@ -39,4 +40,17 @@ int host_posix_vk_from_scancode(int scancode)
     case SDL_SCANCODE_RALT:      return 0xA5;
     default:                     return 0;
     }
+}
+
+/* Whether the key with this virtual-key code is down now. SDL's keyboard state follows the game's window only while it
+ * has the focus. */
+int host_posix_key_held(int vk)
+{
+    int n = 0, sc;
+    const bool *keys = SDL_GetKeyboardState(&n);
+
+    if (!vk || !keys) return 0;
+    for (sc = 0; sc < n; sc++)
+        if (keys[sc] && host_posix_vk_from_scancode(sc) == vk) return 1;
+    return 0;
 }

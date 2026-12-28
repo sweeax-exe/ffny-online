@@ -46,6 +46,12 @@ int pc_ui_button_icons_pick(int setting, int slot_what, const char *slot_name, i
 /* The set to draw now (pc_ui.cpp): the setting, and for auto player 1's pad, looked at twice a second. */
 int pc_ui_button_icons(void);
 
+/* Tests (test_control.c, build 112): press the overlay key as F1 does; and what the overlay shows, as a word:
+ * "" shut, "settings" the panel alone, a screen's name ("online", "exit", "milestones", ...), or that name with
+ * "+settings" while the panel is over it. */
+void pc_ui_test_overlay_key(void);
+void pc_ui_overlay_describe(char *out, size_t size);
+
 #if defined(_WIN32)
 /* ---- the in-game overlay (pc_ui.cpp) ------------------------------------------ */
 
@@ -62,12 +68,6 @@ void pc_ui_overlay(void *device, void *context, void *window_rtv, unsigned width
 int pc_ui_window_message(HWND window, UINT msg, WPARAM wp, LPARAM lp);
 
 int pc_ui_overlay_open(void);
-
-/* Tests (test_control.c, build 112): press the overlay key as F1 does; and what the overlay shows, as a word:
- * "" shut, "settings" the panel alone, a screen's name ("online", "exit", "milestones", ...), or that name with
- * "+settings" while the panel is over it. */
-void pc_ui_test_overlay_key(void);
-void pc_ui_overlay_describe(char *out, size_t size);
 
 /* Read the overlay's hotkeys and size again after a setting changed. */
 void pc_ui_apply_settings(void);

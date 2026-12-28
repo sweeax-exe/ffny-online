@@ -1,6 +1,9 @@
 /* SPDX-License-Identifier: GPL-3.0-or-later */
 /* Copyright (c) 2026 sweeax-exe (FFNY Online) */
 /* New items without a new save layout: the item containers' methods (item_ext.h, item_ext_logic.h). */
+#if !defined(_WIN32)
+#include "host.h"       /* fopen that takes the "game\\assets" way of writing a path */
+#endif
 #include "item_ext.h"
 #include "item_ext_logic.h"
 

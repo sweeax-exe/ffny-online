@@ -166,6 +166,8 @@ extern "C" void online_menu_on_funccall(const char *text)
 #define STB_IMAGE_IMPLEMENTATION
 #include "../../tools/xboxrecomp/src/nv2a/stb/stb_image.h"
 #include <sys/stat.h>
+#include <langinfo.h>
+#include <locale.h>
 // A texture the screens hold: Release() asks the overlay to destroy it and frees it once that is done.
 struct ID3D11ShaderResourceView {
     ImTextureData *td;

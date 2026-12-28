@@ -4728,7 +4728,6 @@ extern "C" void pc_ui_menu_back_pressed(void) { g_exit_view_latch.store(true); }
 
 extern "C" int pc_ui_overlay_open(void) { return g_open.load() || g_note_shown.load() ? 1 : 0; }
 
-#if defined(_WIN32)
 extern "C" void pc_ui_test_overlay_key(void) { g_toggle = true; }
 
 extern "C" void pc_ui_overlay_describe(char *out, size_t size)
@@ -4741,7 +4740,6 @@ extern "C" void pc_ui_overlay_describe(char *out, size_t size)
     else snprintf(out, size, "%s%s", screen, g_settings_over ? "+settings" : "");
     ui_unlock();
 }
-#endif
 
 extern "C" void pc_ui_apply_settings(void)
 {
@@ -4763,6 +4761,44 @@ extern "C" void pc_ui_apply_settings(void)
     if (g_ready) ui_apply_scale(g_window);
     ui_unlock();
 }
+
+#if defined(_WIN32) || DEFJAM_ONLINE_POSIX
+// A newer build published while the game runs: say so in the menus. The launcher checks only at its
+// start, and players stay in the game for hours, so hotfixes went unseen. Checked a minute after start
+// and every five minutes; shown for fifteen seconds when found and again every ten minutes, never over a
+// fight. The online pages keep a badge up meanwhile (online_screen.cpp).
+static bool update_notice(char *out, size_t size)
+{
+    static UiTick next_check, until, again;
+    static int shown_build;
+    UiTick now = ui_ticks();
+    if (!next_check) next_check = now + 60000;
+    if (now >= next_check) {
+        next_check = now + 5 * 60000;
+        UpdaterState st = updater_state();
+        if (st != UPDATER_AVAILABLE && st != UPDATER_DOWNLOADING && st != UPDATER_INSTALLING && st != UPDATER_INSTALLED)
+            updater_check();
+    }
+    if (updater_state() == UPDATER_AVAILABLE && !netplay_in_fight()) {
+        int build = 0;
+        char version[64], notes[8];
+        updater_info(&build, version, sizeof(version), notes, sizeof(notes));
+        if (build > updater_local_build() && (build != shown_build || now >= again)) {
+            shown_build = build;
+            until = now + 15000;
+            again = now + 10 * 60000;
+        }
+    }
+    if (!until || now >= until) return false;
+#if defined(__linux__)
+    updater_message(out, (int)size);        // whether the build is out for Linux too
+#else
+    snprintf(out, size, updater_is_beta() ? "Beta build %d is ready for you: close the game and the launcher installs it."
+                                          : "Build %d is out: close the game and the launcher installs it.", shown_build);
+#endif
+    return true;
+}
+#endif
 
 #if defined(_WIN32)
 // The kind of a window message for the fight chat's routing (rts_chat_route).
@@ -4904,38 +4940,6 @@ extern "C" int pc_ui_window_message(HWND window, UINT msg, WPARAM wp, LPARAM lp)
     }
     ui_unlock();
     return handled;
-}
-
-// A newer build published while the game runs: say so in the menus. The launcher checks only at its
-// start, and players stay in the game for hours, so hotfixes went unseen. Checked a minute after start
-// and every five minutes; shown for fifteen seconds when found and again every ten minutes, never over a
-// fight. The online pages keep a badge up meanwhile (online_screen.cpp).
-static bool update_notice(char *out, size_t size)
-{
-    static UiTick next_check, until, again;
-    static int shown_build;
-    UiTick now = ui_ticks();
-    if (!next_check) next_check = now + 60000;
-    if (now >= next_check) {
-        next_check = now + 5 * 60000;
-        UpdaterState st = updater_state();
-        if (st != UPDATER_AVAILABLE && st != UPDATER_DOWNLOADING && st != UPDATER_INSTALLING && st != UPDATER_INSTALLED)
-            updater_check();
-    }
-    if (updater_state() == UPDATER_AVAILABLE && !netplay_in_fight()) {
-        int build = 0;
-        char version[64], notes[8];
-        updater_info(&build, version, sizeof(version), notes, sizeof(notes));
-        if (build > updater_local_build() && (build != shown_build || now >= again)) {
-            shown_build = build;
-            until = now + 15000;
-            again = now + 10 * 60000;
-        }
-    }
-    if (!until || now >= until) return false;
-    snprintf(out, size, updater_is_beta() ? "Beta build %d is ready for you: close the game and the launcher installs it."
-                                          : "Build %d is out: close the game and the launcher installs it.", shown_build);
-    return true;
 }
 
 extern "C" void pc_ui_overlay(void *device, void *context, void *window_rtv, unsigned width, unsigned height, void *)
@@ -5407,7 +5411,7 @@ std::atomic<unsigned> g_frame_w(0), g_frame_h(0);       // what the overlay was 
 // What the frame draws besides the open overlay (FFNY Online's screens, as pc_ui_overlay decides on Windows;
 // F9's note box and the after-match offer are Windows only so far).
 struct VkWants {
-    bool versus, decor, fightchat, hillhud, hillres, fighthud, mschip, delayhud, rtsworld, towerscard, toast, talking;
+    bool versus, decor, fightchat, hillhud, hillres, fighthud, mschip, delayhud, leavehud, rtsworld, towerscard, toast, talking;
     char notice[160], talk[160];
 };
 VkWants g_vw;
@@ -5477,6 +5481,7 @@ void vk_online_wants()
     w.fighthud = !open && !w.versus && !w.decor && online_screen::fight_hud_wanted();
     w.mschip = !open && !w.versus && !w.decor && online_screen::milestones_wanted();
     w.delayhud = !open && !w.versus && !w.decor && !w.hillhud && online_screen::delay_hud_wanted();
+    w.leavehud = !open && !w.versus && !w.decor && online_screen::leave_hud_wanted();    // in recording mode too: it needs an answer
     w.rtsworld = !open && !w.versus && !w.decor && online_screen::rts_world_wanted();
     w.towerscard = !open && !w.versus && online_screen::towers_card_wanted();
     if (w.towerscard) w.decor = false;
@@ -5488,6 +5493,7 @@ void vk_online_wants()
               (!open && netplay_toast(w.notice, sizeof(w.notice))) ||
               next_song_toast(w.notice, (int)sizeof(w.notice), (unsigned long long)ui_ticks()) ||
               (!open && online_screen::milestone_toast(w.notice, sizeof(w.notice))) ||
+              update_notice(w.notice, sizeof(w.notice)) ||
               content_update_toast(w.notice, sizeof(w.notice), !open && !netplay_in_fight() && !netplay_active()) ||
               content_release_toast(w.notice, sizeof(w.notice), !open && online_screen::exit_wanted());
     w.talking = voice_overlay(w.talk, sizeof(w.talk)) != 0;
@@ -5497,7 +5503,7 @@ void vk_online_wants()
 bool vk_online_any()
 {
     const VkWants &w = g_vw;
-    return w.versus || w.decor || w.fightchat || w.hillhud || w.hillres || w.fighthud || w.mschip || w.delayhud ||
+    return w.versus || w.decor || w.fightchat || w.hillhud || w.hillres || w.fighthud || w.mschip || w.delayhud || w.leavehud ||
            w.rtsworld || w.towerscard || w.toast || w.talking;
 }
 
@@ -5551,6 +5557,7 @@ void vk_online_draw(ImGuiIO &io)
     if (w.fighthud) vk_guarded("fight HUD", [&] { online_screen::draw_fight_hud(fg, io.DisplaySize); });
     if (w.mschip) online_screen::draw_milestones_chip(fg, io.DisplaySize);
     if (w.delayhud) vk_guarded("delay line", [&] { online_screen::draw_delay_hud(fg, io.DisplaySize); });
+    if (w.leavehud) vk_guarded("leaving a fight", [&] { online_screen::draw_leave_hud(fg, io.DisplaySize); });
     if (w.hillhud) vk_guarded("hill HUD", [&] { online_screen::draw_hill_hud(fg, io.DisplaySize); });
     if (w.hillres) vk_guarded("hill results strip", [&] { online_screen::draw_hill_results(fg, io.DisplaySize); });
     if (w.rtsworld) online_screen::draw_rts_world(fg, io.DisplaySize);
@@ -5591,13 +5598,13 @@ int overlay_active(void *)
         configured = true;
         pc_ui_apply_settings();
     }
-    button_glyphs_frame(height);
+    button_glyphs_frame(g_frame_h.load());      // the last picture's height (0 before the first)
     ui_lock();
     bool toggled = g_toggle.exchange(false);
     pad_mark_poll();
     next_song_pad_poll();
     if (!ui_capturing() && !g_chords.empty() && pad_toggle_pressed()) toggled = true;
-    if (toggled) set_open(!g_open.load());
+    if (toggled) overlay_key();
     release_input_when_idle();
 #if DEFJAM_ONLINE_POSIX
     vk_online_requests(toggled);
@@ -5677,9 +5684,22 @@ void overlay_draw(const D3D8VkOverlayFrame *f, void *)
     ImGuiIO &io = ImGui::GetIO();
     bool close_request = false;
 #if DEFJAM_ONLINE_POSIX
+    bool settings_close = false;
+#endif
+#if DEFJAM_ONLINE_POSIX
     bool online_window = g_online || g_ms || g_skin || g_cupd || g_community || g_towers || g_exit;
-    if (g_open.load() && online_window) close_request = vk_online_windows(io);
-    if (g_open.load() && !online_window) {
+    // The settings panel over a screen (F1, build 112): the screen runs on behind it, with no input.
+    bool under = g_settings_over && g_open.load() && online_window;
+    if (g_open.load() && online_window) {
+        std::unique_ptr<InputHidden> hidden;
+        if (under) {
+            hidden.reset(new InputHidden(io));
+            screen_under_begin(io.DisplaySize);
+        }
+        close_request = vk_online_windows(io);
+        if (under) screen_under_end();
+    }
+    if (g_open.load() && (under || !online_window)) {
 #else
     {
 #endif
@@ -5690,18 +5710,24 @@ void overlay_draw(const D3D8VkOverlayFrame *f, void *)
     }
     ImDrawList *bg = ImGui::GetBackgroundDrawList();
     bg->AddRectFilled(ImVec2(0, 0), io.DisplaySize, IM_COL32(0, 0, 0, 150));
+    bool leave = false;
     float pw = io.DisplaySize.x * 0.82f, ph = io.DisplaySize.y * 0.86f;
     if (pw < 560) pw = io.DisplaySize.x;
     if (ph < 420) ph = io.DisplaySize.y;
     {
         ImGui::SetNextWindowBgAlpha(0.96f);
         UiResult r = ui_draw(UI_OVERLAY, (io.DisplaySize.x - pw) / 2, (io.DisplaySize.y - ph) / 2, pw, ph);
-        close_request = r.leave;
+        leave = r.leave;
     }
     // Escape or the pad's cancel button closes the overlay, unless a popup or a capture is open.
     if (!ui_capturing() && !ImGui::IsPopupOpen(nullptr, ImGuiPopupFlags_AnyPopupId | ImGuiPopupFlags_AnyPopupLevel) &&
         (ImGui::IsKeyPressed(ImGuiKey_Escape, false) || ImGui::IsKeyPressed(ImGuiKey_GamepadFaceRight, false)))
-        close_request = true;
+        leave = true;
+#if DEFJAM_ONLINE_POSIX
+    if (leave && under) settings_close = true;      // back to the screen
+    else
+#endif
+    if (leave) close_request = true;
     }
 #if DEFJAM_ONLINE_POSIX
     vk_online_draw(io);
@@ -5722,6 +5748,9 @@ void overlay_draw(const D3D8VkOverlayFrame *f, void *)
         set_open(false);
 #endif
     }
+#if DEFJAM_ONLINE_POSIX
+    else if (settings_close) settings_over(false);
+#endif
     ui_unlock();
 }
 

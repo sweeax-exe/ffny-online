@@ -140,11 +140,20 @@ void tn_text(ImDrawList *dl, const Frame &f, ImFont *font, float size, float lea
 bool tn_clock24()
 {
     static int h24 = -1;
+#if !defined(_WIN32)
+    if (h24 < 0) {      // the desktop's own locale: the program itself runs in the "C" one
+        locale_t loc = newlocale(LC_TIME_MASK, "", (locale_t)0);
+        const char *f = loc ? nl_langinfo_l(T_FMT, loc) : "";
+        h24 = strstr(f, "%r") || strstr(f, "%I") || strstr(f, "%l") || strstr(f, "%p") ? 0 : 1;
+        if (loc) freelocale(loc);
+    }
+#else
     if (h24 < 0) {
         DWORD v = 1;
         GetLocaleInfoEx(LOCALE_NAME_USER_DEFAULT, LOCALE_ITIME | LOCALE_RETURN_NUMBER, (LPWSTR)&v, sizeof(v) / sizeof(wchar_t));
         h24 = v ? 1 : 0;
     }
+#endif
     return h24 != 0;
 }
 
@@ -261,6 +270,18 @@ bool tn_decode_banner(const unsigned char *data, int len, TnPixels &out)
 {
     int hw = 0, hh = 0;
     if (!tb_png_size(data, len, &hw, &hh)) return false;
+#if !defined(_WIN32)
+    int w = 0, h = 0, n = 0;
+    unsigned char *px = stbi_load_from_memory(data, len, &w, &h, &n, 4);
+    bool ok = px && w == hw && h == hh;
+    if (ok) {
+        out.w = hw;
+        out.h = hh;
+        out.px.assign(px, px + (size_t)hw * hh * 4);
+    }
+    if (px) stbi_image_free(px);
+    return ok;
+#else
     HRESULT com = CoInitializeEx(nullptr, COINIT_MULTITHREADED);
     IWICImagingFactory *factory = nullptr;
     IWICStream *stream = nullptr;
@@ -287,6 +308,7 @@ bool tn_decode_banner(const unsigned char *data, int len, TnPixels &out)
     if (factory) factory->Release();
     if (SUCCEEDED(com)) CoUninitialize();
     return ok;
+#endif
 }
 
 // The picture and its halves down to about 100 pixels (a clear pixel's colour does not bleed into the edge).
