@@ -59,7 +59,7 @@ Without JavaScript the button opens the
 [latest release](https://github.com/sweeax-exe/ffny-online/releases/latest). With it, `site.js`
 asks `https://api.github.com/repos/sweeax-exe/ffny-online/releases/latest`, links the asset named
 `DefJamSetup-*-windows-x64.exe` directly and shows the build, version, size and date. A
-`*-macos-arm64.dmg` or `*-linux-x64.tar.gz` in the release appears as a small link below it, as
+`*-macos-arm64.dmg` or `*-linux-x64.AppImage` in the release appears as a small link below it, as
 does the installer's `.sha256` file. The answer is kept in `sessionStorage` for 15 minutes,
 because the API allows 60 requests an hour per address; if the API fails, the fallback link stays.
 Nothing on the page needs changing for a new release.

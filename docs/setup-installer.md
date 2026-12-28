@@ -203,7 +203,7 @@ Every executable, bundle and launcher carries the shield from the game's menus (
 Linux. The Start-menu and desktop shortcuts, the wizard windows and the game window use it
 too, and on macOS and Linux the SDL game window sets it as the Dock and taskbar icon.
 
-On Linux, **Add to Steam** also gives the shortcut library artwork: a portrait and a wide
+On Linux, the entry in Steam also gets library artwork: a portrait and a wide
 capsule, a hero and a logo, from [`branding/fan/steam`](../branding/README.md) -- the title
 with **FAN RECOMP** under it, so the port reads as a fan project (the hero is the plain set's, as
 it carries no title) -- and the plain set in `branding/steam` for anything the fan set lacks. Steam writes the
@@ -211,9 +211,7 @@ shortcut's id into `userdata/<id>/config/shortcuts.vdf`; setup reads it back fro
 copies the four images into `config/grid` under that id (`<id>p.png`, `<id>.png`,
 `<id>_hero.png`, `<id>_logo.png`). It never replaces artwork you chose yourself, and
 uninstalling removes only the files it placed. Steam reads `grid` at start-up, so restart
-Steam or switch to Gaming Mode to see it. If Steam was slow to write the shortcut, or you
-added it by hand later, run `--steam-art` (`DefJamSetup.sh --silent --steam-art --install-dir
-<install>`) once the game shows in your library.
+Steam or switch to Gaming Mode to see it.
 
 The artwork is the game's own, rendered from its textures; it stays the property of its
 rights holders and the MIT licence does not cover it. The owner approved committing exactly
@@ -304,128 +302,53 @@ same `ditto` and `xattr` calls on a quarantined archive).
 
 ## Linux setup
 
-Since 1.0.0 Linux releases attach only the app, `DefJamRecompiled-<version>-linux-x86_64.AppImage`,
-which carries this same payload. The setup archive below was attached to releases up to v0.13.0;
-`scripts/build-setup-linux.sh` still builds it (CI runs its wizard smoke test), but it is not published.
-A v0.13.0 Linux setup lists 1.0.0 and later as having no setup for the platform, so those players
-download the AppImage and open it once; it finds their installation and offers to update the game.
+`DefJamSetup-<version>-linux-x64.AppImage` is one file for x86-64 Linux and the Steam Deck. It needs glibc 2.31 or newer, a
+Vulkan GPU and driver, and 5.6 GB of free space while it builds (4.5 GB stay). It brings its own Python, compiler and
+libraries: no packages, no terminal, no container, no internet connection for the build.
 
-`DefJamSetup-<version>-linux-x64.tar.gz` unpacks to a folder holding `DefJamSetup.sh`,
-"READ ME FIRST" and the third-party licenses. It needs x86-64 Linux with a Vulkan
-GPU, glibc 2.31 or newer and the Vulkan loader -- SteamOS and every current desktop
-distribution have them -- plus about 13 GiB free and room for the dump copy. It brings its
-own Python (with Tk, for the wizard) and its own build toolchain, and needs no compiler,
-packages, Python, CMake or Git of your own, and no internet connection.
+**Start it.** Open the file. On the Steam Deck this works in Desktop Mode; Dolphin asks once, choose **Execute**.
 
-**Start it.** Open `DefJamSetup.sh`; on the Steam Deck, in Desktop Mode, double-click it
-in Dolphin and choose Execute. The wizard has the same controls as the others -- your
-ISO/XISO or extracted dump, separate **Install location** and **Data location**
-(defaults `~/Games/DefJamRecompiled/App` and `.../Data`), menu and desktop shortcuts --
-and one more: **Add to Steam**, which asks the running Steam client to add the game as a
-non-Steam shortcut so it starts from Gaming Mode, with its library artwork (see
-[Icons and artwork](#icons-and-artwork)). **Apply HD texture upscale during install**
-is the Windows option (since v0.7.2): unchecked by default, about 6.2 GB of generated
-textures plus 15 GiB of working headroom, no GPU needed, made with the setup's own
-Python after the game is built ([HD textures](hd-textures.md)). **On the Steam Deck, an
-install with upscaled textures takes about 15 minutes** (about 10 of them for the upscale;
-see [Validation](#validation-1)); keep the Deck plugged in and awake.
+1. **Your game.** Setup looks for a copy of the game in Downloads and similar folders and on SD cards and other drives, and
+   checks it. If it finds none, or the wrong one, choose the file (`.iso`, `.xiso`) or a folder with the files of the disc.
+2. **Install.** One press. Setup copies the game files, builds the game and adds it to the application menu and to Steam with
+   artwork ([Icons and artwork](#icons-and-artwork)). A progress bar shows the step; **Show details** shows the log.
+3. **Play**, or **Back to Gaming Mode** on a Steam Deck.
 
-**The compiler.** Setup builds with the toolchain it carries (since v0.14.0, design §6):
-Zig's clang targeting x86-64 Linux with glibc 2.31 symbols, CMake, Ninja, and SDL3 and
-shaderc built with that compiler and linked into the game statically. Nothing from the
-computer is used for the build, so it is the same on every distribution (the CachyOS
-failure of #83/#90 came from a computer's own toolchain), and the game it builds needs
-only glibc 2.31 or newer and the computer's own Vulkan loader: SDL loads X11 or Wayland,
-PipeWire, PulseAudio or ALSA, D-Bus and udev from the computer when the game starts. Zig
-compiles its C and C++ runtimes once per version, into the version's `zig-cache`. Zig's
-runtime also defines `memcpy`, `memset`, `strlen`, `floor`, `fmod`, `sin` and other functions
-glibc has, and a program's own definition wins over the C library's: the game's scene loads
-on the Steam Deck were 17-20% longer than the container build's until the compilers bound
-those calls to glibc (`setup/linux/glibc-symbols.h`, included by `zig-cc` and `zig-c++`). Two
-developer options remain: `--toolchain host` (the computer's clang, cmake, ninja and the
-SDL3, Vulkan and shaderc development packages; one probe build checks them; the game then
-uses the computer's SDL3 and shaderc) and `--toolchain container` (the pinned Arch Linux
-container of v0.6-v0.13, fetched once with podman, about 1 GB). After the build, setup
-checks with `ldd` that the game's libraries are all present on this computer and says
-which are not.
+Everything else has a default behind **Change**: the folder (`~/Games/FFNY-Online`, or a suitable SD card or drive), the desktop
+icon, Steam, and the [HD textures](hd-textures.md) (more space and time). A drive has to allow programs to run;
+one that does not, such as exFAT, is not offered.
 
-**Afterwards.** Setup writes the launcher, `Def Jam Recompiled`, into the install folder,
-an application-menu entry, a desktop shortcut unless you clear the choice, and asks
-Steam for its shortcut if you chose it. The launcher takes the play lock (an update
-refuses to run while the game does), supplies the data folder and working directory
-and keeps the ten newest play logs in `~/.local/state/DefJamRecompiled/logs`. The game
-opens its launcher window first and has the F1 overlay, as on the other platforms
-([guide](launcher-and-overlay.md)); settings are also in `settings.ini`
-([reference](settings-reference.md)). Setup logs are in `~/.local/state/DefJamSetup/logs`.
+**Steam.** Steam reads its list of games only when it starts and overwrites it when it closes. If it is open, setup says so,
+closes it for the change with your consent and starts it again.
 
-**Silent mode and removal.**
+**Sign-in.** The launcher and the game show a QR code; the phone's camera opens the Discord sign-in. This works
+in Gaming Mode, where no browser opens. On a desktop the browser opens as well.
 
-```bash
-./DefJamSetup.sh --silent --dump ~/Dumps/DefJam.iso \
-    --install-dir ~/Games/DefJamRecompiled/App --data-dir ~/Games/DefJamRecompiled/Data \
-    [--steam-shortcut | --steam-art] [--no-desktop-shortcut | --no-shortcuts] [--hd-textures] \
-    [--toolchain bundled|host|container]
-./DefJamSetup.sh --uninstall --install-dir ~/Games/DefJamRecompiled/App
-```
+**Updates** install from the launcher ([updates.md](updates.md)). **Repair or remove** is in the application menu, and in the
+setup file when it is opened again. Removing asks whether the saves and game files go, too; it also removes the entry in
+Steam and its artwork.
 
-Exit codes as on the other platforms: 0 success; 2 invalid input; 3 prerequisites
-missing (the bundled toolchain does not run here; with `--toolchain host` or
-`container`, no toolchain or no podman, or the container could not be fetched; or the
-game's libraries are missing); 4 failed stage; 5 another setup or the game is
-running; 6 cancelled. `--hd-textures` generates and enables the HD packs. Uninstalling
-removes the application, the launcher and the menu and desktop entries it made, and keeps
-the dump copy, saves, settings, generated HD packs and logs. A
-Steam shortcut stays in Steam until you remove it there (in the Library, the game's
-**Manage** menu, *Remove non-Steam game from your library*), and a build container
-(`--toolchain container` only) stays in podman's store
-(`podman rmi $(podman images -q localhost/defjam-recompiled-build)`).
+**In the folder:** `app/` holds the program (`versions/`, the setup, the launcher `FFNY-Online`), `data/` the game files,
+saves and settings. Logs: `~/.local/state/FFNY-Online/logs`; setup's own: `~/.local/state/DefJamSetup/logs`.
 
-### What the Linux payload carries
+### How the Linux setup works
 
-The source, python-build-standalone's CPython with the `pyxbe` and `capstone` wheels
-and, for the HD upscale, the manylinux `Pillow` and `NumPy` wheels (since v0.7.2),
-the wizard, the engine and the launcher template, each pinned by SHA-256 in
-`setup/dependencies-linux.json` with the build container's image digest, archive
-date and package list. Since v0.14.0 it also carries the game's build toolchain
-(`toolchain` in the same file): `tools/zig` (Zig's release, pruned to what an
-x86_64-linux-gnu build reads) with the `tools/bin/zig-cc`, `zig-c++`, `zig-ar` and
-`zig-ranlib` wrappers and `tools/include/glibc-symbols.h` (made for the pinned Zig by
-`scripts/zig-glibc-symbols.py`: run it again when the pin changes), CMake and Ninja in
-`tools/`, and in `deps/` the static SDL3 (the
-toolkit's pin) and shaderc (the macOS payload's pin), the Vulkan headers and a link-only
-stub of the Vulkan loader's entry points. `scripts/build-toolchain-linux.sh` builds `deps/`
-with the payload's own Zig in the pinned Ubuntu 22.04 image, which supplies only headers.
-Build it with `scripts/build-setup-linux.sh` (`--development` for a local prototype from a
-dirty checkout); `check-setup-assets.py` verifies that the tarball's payload is the
-inspected one, byte for byte, and nothing else, and that its compiler builds and runs a C++
-program linked against glibc 2.31 at most, whose `memcpy`, `strlen`, `floor` and `fmod` calls
-go to glibc even with Zig's runtime linked in.
+- **The window** is `src/app_linux` (Dear ImGui on SDL3), pad and touch included. The work is done by `setup/engine.py`, the same
+  engine as on Windows and macOS; the window runs it with the Python in the AppImage and reads its status file.
+- **The compiler** is Zig's clang for x86-64 Linux with glibc 2.31, CMake and Ninja, plus static SDL3, shaderc, libcurl and
+  OpenSSL. `scripts/build-toolchain-linux.sh` makes these libraries; `setup/dependencies-linux.json` pins every part by SHA-256.
+  `setup/linux/glibc-symbols.h` sends `memcpy`, `floor` and the like to glibc rather than to Zig's slower runtime.
+- **The payload** is source and tools only. `scripts/check-setup-assets.py` unpacks the AppImage, compares it with the inspected
+  payload byte for byte, refuses game data, generated code and a built game, runs the bundled Python, and builds a test
+  program with the bundled compiler.
+- **Build it** with `scripts/build-setup-linux.sh` (`--development` from a changed checkout). CI does it on every run
+  (`linux-setup-assets`) and opens the window once.
 
-### Validation
+**Without the window**, for tests: the engine in the unpacked payload takes `--silent --dump FILE --install-dir DIR
+--data-dir DIR`, `--uninstall --install-dir DIR [--remove-data]` and `--toolchain bundled|host|container`; exit codes as on
+the other platforms.
 
-Checked on a Steam Deck OLED (SteamOS 3.8, no compiler, podman 5.5) from the development
-archive of this branch: a silent install from an XISO took five minutes, including fetching
-the build container (the toolchain probe chose it), extraction, analysis, lift, build and the
-host library check; the launcher started the game with the install's data folder, PipeWire
-sound, the Deck's controls as player 1 and Vulkan at 60 frames a second, and kept its play log;
-the application-menu entry, the desktop shortcut and (with `--steam-shortcut`, Steam running)
-the Steam shortcut were made. A repair with the same folders reused every verified stage and
-took 13 seconds. An update from v0.6.1 to v0.6.2 built Dear ImGui offline in the container, and the
-installed game opened its launcher. `--uninstall` removed the application, the launcher and
-both entries and kept the data folder (exit 0). Also checked: the wizard opens and closes
-(`--ui-smoke`), and a silent run with a missing dump exits 2. Vlad played the installed game
-on the Deck. Not yet checked: the wizard driven by hand from start to finish, the Steam shortcut
-started from Gaming Mode, and a desktop
-Linux distribution with its own toolchain (`--toolchain host`).
-
-The HD option (v0.7.2) was checked on the same Deck from the v0.7.2 development archive: the
-previous install, its Steam shortcut and folders removed, then a silent install from the XISO with
-`--hd-textures --steam-shortcut` took 14 min 48 s, about 9 min 40 s of it the upscale (18,971
-images, 6.57 GB, both packs enabled in `settings.ini`, the Steam shortcut and its artwork placed).
-With the packs on, the fight and Free For All regression checks pass (median 60 and 56.5 frames a
-second) after the v0.7.2 toolkit change; the main menu takes about 3 s to respond the first time
-it is shown while its HD art loads. Running setup again with **Add to Steam** keeps the one shortcut (v0.7.2; before, a repair
-added a second).
+What has been measured and what is still open: [linux-online-port.md, section 16](research/linux-online-port.md).
 
 ## Release selector and clean updates
 

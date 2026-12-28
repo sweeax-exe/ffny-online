@@ -158,13 +158,12 @@ folders, shortcuts, silent mode and removal.
 
 ### Linux and Steam Deck: setup
 
-Unpack `DefJamSetup-<version>-linux-x64.tar.gz` and open `DefJamSetup.sh` (on the
-Steam Deck, in Desktop Mode: double-click it and choose Execute). It has the same
-steps as the other wizards, plus **Add to Steam** so the game starts from Gaming
-Mode. A computer with no compiler of its own, like the Steam Deck, builds in a
-container that setup fetches once (about 1 GB), so the first install needs an
-internet connection; the game then runs on the computer's own SDL3, Vulkan and
-shaderc. See [Linux setup](docs/setup-installer.md#linux-setup).
+Download `DefJamSetup-<version>-linux-x64.AppImage` and open it (on the Steam Deck, in
+Desktop Mode: double-click it and choose Execute). Setup finds the copy of the game in your
+Downloads folder or on an SD card, or you choose it; press **Install**. It brings its own
+compiler, builds the game, and adds it to Steam with artwork. No terminal, no packages, and no
+internet connection while it builds. Updates install from the game's launcher.
+See [Linux setup](docs/setup-installer.md#linux-setup).
 
 ### Windows: build from source
 

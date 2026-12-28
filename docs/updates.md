@@ -46,8 +46,15 @@ sees them (`tests/unit/test_updater_linux_manifest.py`). There is one build numb
 - Upload both setups before the manifest. The server refuses a build older than the published one online, so a manifest without
   the `linux_*` keys locks Linux players out until they come; their game says that the Linux version is not ready.
 - Like the Windows setup it holds source and tools. Never publish a built game.
-- `publish-update.ps1` does not write the keys yet, and the Linux game does not install by itself yet
-  (docs/research/linux-online-port.md, sections 12 and 13).
+- `publish-update.ps1` takes both setups from the same CI run (`windows-setup-assets`, `linux-setup-assets`), checks the Linux
+  one like the Windows one, writes the three keys and uploads both before the manifest. `-NoLinux` leaves the Linux setup out;
+  Linux players then cannot play online until it follows. Betas and `-LocalBuild` carry no Linux setup.
+
+**On the player's computer** (`src/hooks/updater.c`, `src/app_linux/setup.cpp`, `setup/linux/launcher.sh`): "Install now" in the
+launcher downloads the AppImage to `<install>/update/`, checks its size and SHA-256, and runs it without a window
+(`--background-update`). It builds the new version beside the old one, from the installed game files, and refuses a build that is
+not newer. The launcher shows the progress; "Restart" starts the new version. If a new version ends within seconds of its first
+start with an error, `launcher.sh` goes back to the version before, which is kept until the new one has run.
 
 ## Beta updates
 

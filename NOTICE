@@ -25,6 +25,13 @@ Files:
   setup/ffnycontent/sodwrite.py
   setup/ffnycontent/viv.py
   scripts/test-studio-launcher.py
+  src/app_linux/CMakeLists.txt
+  src/app_linux/json.h
+  src/app_linux/main.cpp
+  src/app_linux/setup.cpp
+  src/app_linux/setup.h
+  src/app_linux/ui.cpp
+  src/app_linux/ui.h
   src/hooks/abort_report.cpp
   src/hooks/account.c
   src/hooks/account.h
@@ -95,6 +102,7 @@ Files:
   src/hooks/pc_launcher_saves.h
   src/hooks/pc_launcher_saves.inc
   src/hooks/pc_launcher_studio.inc
+  src/hooks/qr_code.h
   src/hooks/rank_art.inc
   src/hooks/ranked_board.inc
   src/hooks/ranked_ui.inc
@@ -104,6 +112,7 @@ Files:
   src/hooks/save_manager.h
   src/hooks/save_unlock.cpp
   src/hooks/save_unlock.h
+  src/hooks/sign_in_qr.h
   src/hooks/social.cpp
   src/hooks/social.h
   src/hooks/social_ui.inc
@@ -122,6 +131,7 @@ Files:
   src/hooks/updater_guard.h
   src/hooks/voice.c
   src/hooks/voice.h
+  tests/unit/test_qr_code.py
   tests/unit/test_save_unlock.py
   tools/defjam-mcp/README.md
   tools/defjam-mcp/dj.py
