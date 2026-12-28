@@ -49,7 +49,7 @@ int start_countdown_shown(int enabled, uint32_t step, float *t);
 
 /* ---- the game side (start_countdown.c) ---- */
 
-int start_countdown_enabled(void);                  /* RECOMP_START_COUNTDOWN, read once; off off-Windows */
+int start_countdown_enabled(void);                  /* RECOMP_START_COUNTDOWN, read once; off in a build without online play */
 void start_countdown_match_start(void);             /* sub_001A4D90: a fight is set up ([gameplay] read) */
 /* This fight has the countdown (start_countdown_applies). online: the fight is online now; once online
  * a fight stays so until the next setup. */

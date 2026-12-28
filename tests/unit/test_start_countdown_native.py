@@ -3,6 +3,7 @@ fight hold the fighters' input at rest, what the overlay shows at each step, and
 wiring that keeps it deterministic online: the hold is by step number (never the clock), applied to the
 pad words the fighters read after the agreed entry is in place, and to the entries this PC sends.
 Needs MSVC (`cl` on PATH, e.g. after scripts/env.ps1) for the native part; skips without it."""
+import os
 import re
 import shutil
 import subprocess
@@ -130,3 +131,34 @@ def test_wiring_is_by_step_and_in_the_simulated_input():
     assert 'RECOMP_START_COUNTDOWN' in glue
     ui = (ROOT / 'src/hooks/fight_hud_ui.inc').read_text(encoding='utf-8')
     assert 'start_countdown_shown(netplay_countdown_active(), FH.view.step' in ui
+
+
+SWITCH = r'''
+#include <stdio.h>
+#include <stdlib.h>
+#include "start_countdown.h"
+#undef _WIN32
+static int s_enabled = -1;
+%s
+int main(void) { printf("%%d", start_countdown_enabled()); return 0; }
+'''
+
+
+@pytest.mark.parametrize('online', [1, 0])
+def test_every_system_that_plays_online_holds_the_same_steps(tmp_path, online):
+    """The Linux and Mac games of build 130 had no countdown: a press in the first three seconds moved a fighter there and
+    not on Windows, and the match parted (2026-12-28)."""
+    compiler = shutil.which('cl') or shutil.which('cc') or shutil.which('gcc')
+    if not compiler:
+        pytest.skip('needs a C compiler')
+    glue = (ROOT / 'src/hooks/start_countdown.c').read_text(encoding='utf-8')
+    body = re.search(r'^int start_countdown_enabled\(void\)\n\{.*?^\}', glue, re.S | re.M).group(0)
+    (tmp_path / 'switch.c').write_text(SWITCH % body, encoding='utf-8')
+    exe, include, rules = tmp_path / 'switch.exe', str(ROOT / 'src/hooks'), str(ROOT / 'src/hooks/start_countdown_rules.c')
+    define = 'DEFJAM_ONLINE_POSIX=%d' % online
+    args = (['/nologo', '/TC', '/D' + define, '/I' + include, 'switch.c', rules, '/Fe:' + str(exe)]
+            if Path(compiler).stem.lower() == 'cl' else ['-D' + define, '-I' + include, 'switch.c', rules, '-o', str(exe)])
+    built = subprocess.run([compiler] + args, cwd=tmp_path, capture_output=True, text=True)
+    assert built.returncode == 0, built.stdout + built.stderr
+    env = {k: v for k, v in os.environ.items() if k != 'RECOMP_START_COUNTDOWN'}
+    assert subprocess.run([str(exe)], capture_output=True, text=True, env=env).stdout == str(online)

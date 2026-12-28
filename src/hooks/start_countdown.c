@@ -41,13 +41,12 @@ static int s_offline_on, s_online, s_said;   /* [gameplay] offline_countdown at 
 int start_countdown_enabled(void)
 {
     if (s_enabled < 0) {
-#if defined(_WIN32)
+#if defined(_WIN32) || DEFJAM_ONLINE_POSIX    /* every game that plays online: they all hold the same steps */
         const char *v = getenv("RECOMP_START_COUNTDOWN");
         s_enabled = start_countdown_parse(v);
         if (!s_enabled) fprintf(stderr, "[COUNTDOWN] off (RECOMP_START_COUNTDOWN=%s)\n", v);
 #else
-        /* the fight overlays that draw it are Windows only for now (online_screen.cpp): no hold
-         * without the numbers */
+        /* a build without online play has no overlay to draw it: no hold without the numbers */
         s_enabled = 0;
 #endif
     }
