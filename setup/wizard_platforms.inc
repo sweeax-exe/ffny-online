@@ -424,8 +424,8 @@ void drawMac() {
             first = out ? address.c_str() : L"Not out yet";
             second = out ? L"M1 or newer, macOS 11 or later" : L"We are testing the Mac setup";
         } else {
-            first = L"You do this once";
-            second = L"Then it opens like any other app";
+            first = L"Setup does the rest";
+            second = L"It installs what is missing for you";
         }
         float bw = i == 0 && copy ? buttonWidth(L"SHOW", 13, 14) + 10 : 0;
         text(first, strong, x + 16, row.top + 9, w - 24 - bw, i == 1 ? out ? GOLD : ORANGE : WHITE, LEFT, true);
