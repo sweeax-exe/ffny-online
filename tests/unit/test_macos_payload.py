@@ -100,8 +100,8 @@ def test_flatten_links_leaves_only_regular_files(tmp_path):
 
 
 def setup_unpack_commands(archive, destination):
-    """The tool calls Setup.unpack() in setup/macos/Setup/main.swift makes, with its paths filled in."""
-    body = (ROOT / 'setup/macos/Setup/main.swift').read_text(encoding='utf-8').split('func unpack()', 1)[1]
+    """The tool calls Setup.unpack() in setup/macos/Setup/Session.swift makes, with its paths filled in."""
+    body = (ROOT / 'setup/macos/Setup/Session.swift').read_text(encoding='utf-8').split('func unpack()', 1)[1]
     body = body.split('func engineProcess', 1)[0]
     commands = []
     for tool, arguments in re.findall(r'tool\("([^"]+)", \[([^\]]*)\]\)', body):

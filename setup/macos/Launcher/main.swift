@@ -19,7 +19,7 @@ func fail(_ message: String) -> Never {
     NSApplication.shared.setActivationPolicy(.regular)
     NSApp.activate(ignoringOtherApps: true)
     let alert = NSAlert()
-    alert.messageText = "Def Jam Recompiled"
+    alert.messageText = "FFNY Online"
     alert.informativeText = message
     alert.alertStyle = .warning
     alert.runModal()
@@ -51,7 +51,7 @@ func makeAlias(target: String, alias: String) -> Int32 {
 
 /// Keep the ten newest session logs so a problem report always has the last run.
 func openSessionLog() {
-    let logs = FileManager.default.homeDirectoryForCurrentUser.appendingPathComponent("Library/Logs/DefJamRecompiled")
+    let logs = FileManager.default.homeDirectoryForCurrentUser.appendingPathComponent("Library/Logs/FFNY Online")
     try? FileManager.default.createDirectory(at: logs, withIntermediateDirectories: true)
     setenv("DEFJAM_LOG_DIR", logs.path, 1)
     let stamp = DateFormatter()
@@ -75,7 +75,7 @@ if arguments.count == 4 && arguments[1] == "--make-alias" {
     exit(makeAlias(target: arguments[2], alias: arguments[3]))
 }
 // The only options handed on to the game: show or skip its launcher window for this start
-// (`open "Def Jam Recompiled.app" --args --launcher`). Nothing else is passed through.
+// (`open "FFNY Online.app" --args --launcher`). Nothing else is passed through.
 let gameFlags = ["--launcher", "--no-launcher"]
 if arguments.count > 1 && arguments[1] != "--launch" && !gameFlags.contains(arguments[1])
     && !arguments[1].hasPrefix("-psn") && !arguments[1].hasPrefix("-NS") {
@@ -89,19 +89,19 @@ if lock < 0 || flock(lock, LOCK_EX | LOCK_NB) != 0 {
     fail("The game or an update is already running.")
 }
 if FileManager.default.fileExists(atPath: root.appendingPathComponent(".setup-transaction").path) {
-    fail("An update was interrupted. Run setup again to recover the installation.")
+    fail("An update was interrupted. Open FFNY Online Setup again to recover the installation.")
 }
 guard let bytes = try? Data(contentsOf: root.appendingPathComponent("installed.json")),
       let receipt = try? JSONDecoder().decode(Receipt.self, from: bytes),
       FileManager.default.isExecutableFile(atPath: receipt.executable) else {
-    fail("No completed installation was found. Run Def Jam Setup to install or repair it.")
+    fail("No completed installation was found. Open FFNY Online Setup to install or repair it.")
 }
 
 setenv("DEFJAM_DATA", receipt.data, 1)
 setenv("DEFJAM_INSTALL_DIR", root.path, 1)
-guard chdir(receipt.source) == 0 else { fail("The installed game folder is missing. Run Def Jam Setup to repair it.") }
+guard chdir(receipt.source) == 0 else { fail("The installed game folder is missing. Open FFNY Online Setup to repair it.") }
 openSessionLog()
 let program = strdup(receipt.executable)
 var argv: [UnsafeMutablePointer<CChar>?] = [program] + arguments.dropFirst().filter { gameFlags.contains($0) }.map { strdup($0) } + [nil]
 execv(receipt.executable, &argv)
-fail("The game could not be started (\(String(cString: strerror(errno)))). Run Def Jam Setup to repair it.")
+fail("The game could not be started (\(String(cString: strerror(errno)))). Open FFNY Online Setup to repair it.")

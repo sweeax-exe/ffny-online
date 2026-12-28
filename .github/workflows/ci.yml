@@ -92,7 +92,12 @@ jobs:
         with: { python-version: '3.13' }
       - run: python -m pip install pytest pyxbe capstone Pillow==12.3.0 numpy==2.5.2
       - name: Installer recovery, input boundaries and payload builder
-        run: python -m pytest -q --junitxml=build/setup-unit-results.xml tests/unit/test_setup_updates.py tests/unit/test_setup_engine.py tests/unit/test_setup_status.py tests/unit/test_hd_setup.py tests/unit/test_macos_payload.py
+        run: python -m pytest -q --junitxml=build/setup-unit-results.xml tests/unit/test_setup_updates.py tests/unit/test_setup_engine.py tests/unit/test_setup_status.py tests/unit/test_hd_setup.py tests/unit/test_macos_payload.py tests/unit/test_mac_setup.py tests/unit/test_mac_setup_app.py
+      - name: The setup app and the launcher compile (quick, before the payload)
+        run: |
+          echo 'let payloadSHA256 = ""' > "$RUNNER_TEMP/PayloadDigest.swift"
+          swiftc -typecheck -target arm64-apple-macos11.0 setup/macos/Setup/*.swift "$RUNNER_TEMP/PayloadDigest.swift"
+          swiftc -typecheck -target arm64-apple-macos11.0 setup/macos/Launcher/main.swift
       # SDL3 and shaderc are built from pinned source; keep them between runs.
       - uses: actions/cache@v4
         with:
@@ -107,8 +112,9 @@ jobs:
           python scripts/test-setup-updates-macos.py --payload build/native-update-payload --work "$RUNNER_TEMP/setup-update-native"
       - name: Wizard smoke and invalid input exit safely
         run: |
-          app="build/setup-macos/image/Def Jam Setup.app/Contents/MacOS/DefJamSetup"
+          app="build/setup-macos/image/FFNY Online Setup.app/Contents/MacOS/DefJamSetup"
           "$app" --ui-smoke
+          "$app" --ui-snapshot all build/mac-setup-pictures
           "$app" --ui-preparation-smoke
           set +e
           "$app" --silent --dump missing.iso --install-dir "$RUNNER_TEMP/defjam-test-app" --data-dir "$RUNNER_TEMP/defjam-test-data"
@@ -123,6 +129,12 @@ jobs:
             ${{ runner.temp }}/setup-update-native/*.json
             ${{ runner.temp }}/setup-update-native/*.log
             ${{ runner.temp }}/setup-update-native/*.out
+          if-no-files-found: warn
+      - uses: actions/upload-artifact@v4
+        if: always()
+        with:
+          name: macos-setup-pictures
+          path: build/mac-setup-pictures/*.png
           if-no-files-found: warn
       - uses: actions/upload-artifact@v4
         with:
