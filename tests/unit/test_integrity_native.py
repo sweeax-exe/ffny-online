@@ -34,6 +34,15 @@ int main(void)
     integrity_trap_set(&t, R, 99);
     CHECK(t.slots == INTEGRITY_SLOTS);
 
+    /* the set-up of a fight: neither what was kept before it nor what was found counts */
+    integrity_trap_set(&t, R, 2);
+    integrity_trap_setup(&t);
+    memset(rec, 0, sizeof rec);
+    CHECK(!integrity_trap_check(&t, R, 2) && !t.writes && !t.fields);
+    integrity_trap_set(&t, R, 2);
+    rec[0][0] = 1;
+    CHECK(integrity_trap_check(&t, R, 2) && t.writes == 1);     /* and from then on it looks again */
+
     for (i = 0; i < (int)sizeof code; i++) code[i] = (uint8_t)(i * 7);
     h = integrity_hash(code, sizeof code);
     CHECK(h == integrity_hash(code, sizeof code));
@@ -70,6 +79,8 @@ def test_wiring():
     # looked at after the wait for the next frame, before a step runs; kept at both ways the gate says stop
     assert gate.index('step_gate_check();') < gate.index('integrity_frame_begin();') < gate.index('sub_000D75E0_gen();')
     assert gate.count('integrity_frame_done();') == 2
+    # an 8-Way fight's set-up clears the further slots: not a change from outside
+    assert 'integrity_fight_setup();' in manual[:manual.index('    eightway_fight_setup();')][-200:]
     ac = (ROOT / 'src/hooks/anticheat.c').read_text(encoding='utf-8')
     assert 'integrity_match_begin();' in ac and 'integrity_json(json' in ac and 'integrity_tools(add_tool);' in ac
 

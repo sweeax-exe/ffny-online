@@ -305,9 +305,11 @@ void sub_00079B60_enter(void) { if (s_ws_hud_live) ws_hud_heartbeat(); }
 void sub_0007A8F0_enter(void) { if (s_ws_hud_live) ws_hud_heartbeat(); }
 static void crowd_guard_match_start(void);
 void ow_match_start(void);
+void integrity_fight_setup(void);  /* src/hooks/integrity.c */
 void eightway_fight_setup(void);   /* 8-way (src/hooks/eightway.c) */
 void sub_001A4D90_enter(void)
 {
+    integrity_fight_setup();    /* what the set-up writes is no change from outside */
     eightway_fight_setup();     /* 8-way: slots 4.. as copies of the filled slots, CPU */
     new_fighters_fight_setup();     /* a new fighter's style combination (src/hooks/new_fighters.c) */
     defjam_test_match_start();

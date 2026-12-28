@@ -430,6 +430,12 @@ static DWORD WINAPI watch(LPVOID unused)
     }
 }
 
+void integrity_fight_setup(void)
+{
+    integrity_trap_setup(&g_trap);
+    g_bait_on = 0;
+}
+
 void integrity_match_begin(void)
 {
     if (off()) return;
@@ -478,6 +484,7 @@ int integrity_json(char *json, int size, int n)
 
 void integrity_match_begin(void) {}
 void integrity_frame_done(void) {}
+void integrity_fight_setup(void) {}
 void integrity_frame_begin(void) {}
 unsigned integrity_findings(void) { return 0; }
 int integrity_json(char *json, int size, int n) { (void)json; (void)size; return n; }
