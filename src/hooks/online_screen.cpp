@@ -981,7 +981,7 @@ void door_panel(ImDrawList *dl, const Frame &f)
 
 // ---- input --------------------------------------------------------------------------------------
 
-struct Pad { bool up, down, left, right, a, b, x, y, lb, rb, lb_once, lb_down, r3, lt, rt, keys; };     // keys: the page has the keyboard (false in a cleared Pad: chat, wheel, gallery)
+struct Pad { bool up, down, left, right, a, b, x, y, lb, rb, lb_once, lb_down, r3, lt, rt, keys, start; };     // keys: the page has the keyboard (false in a cleared Pad: chat, wheel, gallery)
 
 // Mouse: hovering a box picks it, a click chooses it.
 bool gallery_on();
@@ -1720,8 +1720,9 @@ Pad read_pad()
     p.r3 = any({ ImGuiKey_GamepadR3, key(ImGuiKey_V) }, false);      // TURF WAR: watch the turf battle under way
     p.lt = any({ ImGuiKey_GamepadL2, key(ImGuiKey_Z) }, false);     // FIGHTERS (build 90): the previous tab
     p.rt = any({ ImGuiKey_GamepadR2, key(ImGuiKey_C) }, false);     // FIGHTERS: the next tab
+    p.start = any({ ImGuiKey_GamepadStart, key(ImGuiKey_P) }, false);     // YOUR MATCH IS READY: into it (tn_press)
     p.keys = true;
-    {   // tests: RECOMP_TEST_OVERLAY_PAD="r,r,a,..." presses these (u d l r a b x y; < > LT RT; [ ] LB RB) one at a time, 0.7 s apart,
+    {   // tests: RECOMP_TEST_OVERLAY_PAD="r,r,a,..." presses these (u d l r a b x y; < > LT RT; [ ] LB RB; s START) one at a time, 0.7 s apart,
         // from 3 s after the first read: the online screens driven like a pad (Run the Streets' menu test)
         static const char *script = (const char *)-1;
         static unsigned long long t0, next;
@@ -1739,6 +1740,7 @@ Pad read_pad()
                     p.a |= c == 'a'; p.b |= c == 'b'; p.x |= c == 'x'; p.y |= c == 'y';
                     p.lt |= c == '<'; p.rt |= c == '>';     // build 90: CHOOSE FIGHTER's tabs
                     p.lb |= c == '['; p.rb |= c == ']';     // build 110: the VENUES checklist's presets
+                    p.start |= c == 's';
                     fprintf(stderr, "[UI] test pad: %c (page %d)\n", c, (int)S.page);
                 }
             }
@@ -7113,7 +7115,7 @@ void gallery_step()
                                          "tourn-list-off", "tourn-open", "tourn-startgg", "tourn-checkin", "tourn-checkedin",
                                          "tourn-4", "tourn-20", "tourn-20-banner", "tourn-20-mine", "tourn-20-far", "tourn-32",
                                          "tourn-64", "tourn-single", "tourn-robin", "tourn-robin-table", "tourn-done",
-                                         "tourn-done-places", "tourn-games", "tourn-players", "tourn-rules", "tourn-stale",
+                                         "tourn-done-places", "hub-tourn-late", "hub-tourn-line", "hub-tourn-line-long", "tourn-games", "tourn-players", "tourn-rules", "tourn-stale",
                                          // build 64: the relay's restart countdown (it holds new fights)
                                          "maint-hub", "maint-room", "maint-vote",
                                          // build 79: MILESTONES (milestones_ui.inc; the sample profile RICO)
@@ -8642,7 +8644,11 @@ void draw_decor(ImDrawList *dl, ImVec2 display)
 {
     if (!decor_wanted()) return;
     Frame f = menu_frame(display);
-    if (exit_wanted()) draw_exit_chip(dl, f);
+    if (exit_wanted()) {
+        draw_exit_chip(dl, f);
+        tn_tick(NetRoom(), 0, true);        // a tournament match became ready: said here too
+        tn_ready_banner(dl, f, NetRoom(), true);
+    }
     bool focused = g_focus.load() == ONLINE_SLOT;
     // The poster itself is painted into the menu's wall textures (scripts/apt-patch.py v3), so it
     // slides and lights with its neighbours; only the door's text is drawn here.
@@ -9162,6 +9168,7 @@ bool draw_pages(ImVec2 display)
         rings_tick(room);       // F0: a ring JOIN's READY, the crown's refresh
         fw_match_tick(room);    // build 108: the faction match's room legs
         tn_tick(room, moved);   // build 129: tournaments: what is due, the way into a match, the notice
+        if (pad.start) tn_press(room);
     }
     {   // tests: RECOMP_TEST_OPEN_ONLINE=rts opens RUN THE STREETS itself (with access), connected or not
         static int once;

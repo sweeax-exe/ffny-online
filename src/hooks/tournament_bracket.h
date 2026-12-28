@@ -73,8 +73,29 @@ typedef struct TbMine {
     long long match, tournament;
     int state, best_of;             /* TB_READY, TB_LIVE or TB_WAITING (none) */
     char relay[12], name[TB_NAME], round[28], opponent[TB_NAME];
+    int noshow;                     /* "noshow=": seconds this player has left to enter, 0 not said (no timer, an older service) */
 } TbMine;
 int tb_parse_mine(const char *text, TbMine *out);
+
+/* YOUR MATCH IS READY: when the notice shows, as a box or as the line that stays. Asked once a frame while a menu is
+ * drawn (never in a fight: nothing asks then, so a match that became ready meanwhile has its box after it). */
+#define TB_NOTE_MS     12000        /* the box is up this long, then the line */
+#define TB_NOTE_LATE_S 120          /* the reminder: this long before the no-show timer runs out */
+#define TB_NOTE_OPEN_MS 120000      /* ... or, when that is not known, this long after the match's room opened */
+enum TbNoteShow { TB_NOTE_NONE = 0, TB_NOTE_LINE, TB_NOTE_BOX };
+typedef struct TbNote {
+    long long match;                /* the match it is about, 0 none */
+    int told, reminded, entered;    /* entered: this player has been in its room */
+    unsigned long long until;       /* the box goes */
+    unsigned long long open_at;     /* since when the match has a room this player is not in, 0 not */
+} TbNote;
+/* now: milliseconds. mine: the service's last answer. left_ms: until the no-show deadline, -1 not known. inside: the
+ * match whose room this player is in, 0 none. hidden: nothing may show now (the match's own page has it, on the way
+ * into it): a box not shown yet waits. *rang: 1 when a box comes up with this call. Returns TB_NOTE_*. */
+int tb_note_step(TbNote *n, unsigned long long now, const TbMine *mine, long long left_ms, long long inside, int hidden, int *rang);
+/* How often GET /api/me/tournament is due with this list: milliseconds, 0 not at all (in no tournament). *soon: 1 when
+ * one of theirs runs, checks in or starts within half an hour of `now` (unix seconds). */
+int tb_mine_every(const TbDoc *list, long long now, int *soon);
 /* A refusal's {"error": "sentence"}: the sentence, "" none. */
 void tb_error(const char *text, char *out, int size);
 

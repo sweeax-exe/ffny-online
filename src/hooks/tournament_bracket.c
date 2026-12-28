@@ -239,10 +239,59 @@ int tb_parse_mine(const char *text, TbMine *out)
             else if (is(k, "round")) put_text(out->round, sizeof(out->round), v);
             else if (is(k, "opponent")) put_text(out->opponent, sizeof(out->opponent), v);
             else if (is(k, "bestof")) out->best_of = num_in(v, 0, 99);
+            else if (is(k, "noshow")) out->noshow = num_in(v, 0, 7200);
         }
         p = nl ? nl + 1 : NULL;
     }
     return out->match > 0;
+}
+
+int tb_note_step(TbNote *n, unsigned long long now, const TbMine *mine, long long left_ms, long long inside, int hidden, int *rang)
+{
+    int late;
+    *rang = 0;
+    if (mine->match <= 0 || (mine->state != TB_READY && mine->state != TB_LIVE)) {     /* decided, or none */
+        memset(n, 0, sizeof(*n));
+        return TB_NOTE_NONE;
+    }
+    if (n->match != mine->match) {
+        memset(n, 0, sizeof(*n));
+        n->match = mine->match;
+    }
+    if (inside == n->match) {       /* in it. Out of its room again before it is decided: the line, and one reminder */
+        n->told = n->entered = 1;
+        n->reminded = 0;
+        n->until = n->open_at = 0;
+        return TB_NOTE_NONE;
+    }
+    if (mine->state != TB_LIVE) n->open_at = 0;
+    else if (!n->open_at) n->open_at = now;
+    late = left_ms >= 0 ? left_ms <= TB_NOTE_LATE_S * 1000LL : n->open_at && now - n->open_at >= TB_NOTE_OPEN_MS;
+    if (hidden) return TB_NOTE_NONE;
+    if (!n->told || (late && !n->reminded && now >= n->until)) {
+        n->told = 1;
+        if (late) n->reminded = 1;  /* a first notice this late is the reminder too */
+        n->until = now + TB_NOTE_MS;
+        *rang = 1;
+    }
+    return now < n->until ? TB_NOTE_BOX : TB_NOTE_LINE;
+}
+
+int tb_mine_every(const TbDoc *list, long long now, int *soon)
+{
+    int i, every = 0;
+    *soon = 0;
+    for (i = 0; i < list->tourneys; i++) {
+        const TbTourney *t = &list->t[i];
+        int runs = t->status == TB_RUNNING || t->status == TB_CHECKIN;
+        int in = t->me == TB_ME_ACCEPTED || t->me == TB_ME_CHECKEDIN || t->me == TB_ME_IN;
+        if (t->status == TB_FINISHED || t->me == TB_ME_NONE || t->me == TB_ME_DECLINED) continue;
+        if (runs || t->start - now < 1800) *soon = 1;
+        if (in && runs) every = 10000;
+        /* before the start, and out of the bracket: the host may still make them a match by hand */
+        else if ((in || t->me == TB_ME_OUT) && !every) every = 30000;
+    }
+    return every;
 }
 
 void tb_error(const char *text, char *out, int size)

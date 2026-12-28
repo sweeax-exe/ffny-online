@@ -15,6 +15,9 @@
 //
 // Gallery pages (RECOMP_TEST_ONLINE_GALLERY with RECOMP_TEST_ONLINE_GALLERY_ONLY=hub-tourn,tourn): see tn_gallery.
 // RECOMP_TEST_TOURNAMENT_BANNER=<a PNG>: the sample banner's picture instead of the one made in code.
+//
+// YOUR MATCH IS READY (tb_note_step says when): a box over any online page, a room's too, and over the main menu, then a
+// line at the foot until the match is entered or decided. START (P on the keyboard) goes into the match.
 
 enum TnTab { TN_BRACKET, TN_PLAYERS, TN_RULES, TN_TABS };
 enum TnGoStep { TNGO_IDLE, TNGO_ASK, TNGO_MOVE, TNGO_JOIN };
@@ -74,10 +77,14 @@ struct TnUi {
     bool room_live = false;
     unsigned long long room_word_at = 0;
     // YOUR MATCH IS READY
-    long long told_match = 0;
-    unsigned long long told_at = 0, banner_until = 0;
+    TbNote note = {};
+    int note_show = TB_NOTE_NONE;           // this frame's
+    unsigned note_seq = 0;                  // answers up to this one are from before the match's room was left
+    unsigned long long noshow_at = 0;       // the no-show deadline (GetTickCount64), 0 not known
+    unsigned long long press_at = 0;        // START pressed once where it leaves something
     // the gallery
-    bool sample = false, sample_banner = false, sample_note = false, sample_ready = false;
+    bool sample = false, sample_banner = false, sample_ready = false;
+    int sample_note = TB_NOTE_NONE;
     long long sample_me = 0;
 } TN;
 
@@ -761,8 +768,7 @@ void tn_open(long long id)
 void open_tournaments()
 {
     TN.list_at = 0;
-    TN.told_at = GetTickCount64();
-    TN.banner_until = 0;
+    TN.note.until = 0;
     long long at = tn_playable() ? TN.mine.tournament : 0;
     if (at > 0) tn_open(at);
     else S.page = TOURNAMENTS;
@@ -886,13 +892,14 @@ void tn_forget()
     TN.mine = TbMine();
     TN.offers = TN.mine_known = false;
     TN.list_at = TN.doc_at = TN.mine_at = 0;
-    TN.told_match = 0;
-    TN.banner_until = 0;
+    TN.note = TbNote();
+    TN.note_show = TB_NOTE_NONE;
+    TN.noshow_at = 0;
 }
 
-// Every frame of the online screens (never during a fight: they are closed then): what is due is asked, answers are
-// taken over, a match that became ready is announced.
-void tn_tick(const NetRoom &room, int moved)
+// Every frame of the online screens, and of the main menu (`menu`: no page is up). Never during a fight: neither is drawn
+// then. What is due is asked, answers are taken over, a match that became ready is announced.
+void tn_tick(const NetRoom &room, int moved, bool menu = false)
 {
     if (gallery_on()) return;
     tn_banners_update();
@@ -909,6 +916,7 @@ void tn_tick(const NetRoom &room, int moved)
     }
     NetTSet set;
     bool in_set = tset_room(room, &set);
+    const bool my_set = in_set && room.you != NETPLAY_SLOT_SPECTATOR;     // who only watches a match still waits for the own one
     // take over the answers
     int list_status, doc_status;
     bool fresh = false;
@@ -950,6 +958,7 @@ void tn_tick(const NetRoom &room, int moved)
             if (TNN.mine_status == 200 || TNN.mine_status == 404) {
                 TN.mine = TNN.mine_status == 200 ? TNN.mine : TbMine();
                 TN.mine_known = TNN.mine_status == 200;
+                TN.noshow_at = TN.mine.noshow > 0 ? now + TN.mine.noshow * 1000ull : 0;
             }
         }
         if (TNN.post_seq != TN.post_seq) {
@@ -959,24 +968,25 @@ void tn_tick(const NetRoom &room, int moved)
         }
     }
     // ask what is due
-    bool playing = false;
-    if (TN.list)
-        for (int i = 0; i < TN.list->tourneys; i++) {
-            const TbTourney &t = TN.list->t[i];
-            if ((t.status == TB_RUNNING || t.status == TB_CHECKIN) && (t.me == TB_ME_ACCEPTED || t.me == TB_ME_CHECKEDIN || t.me == TB_ME_IN)) playing = true;
-        }
+    // the own match: only for who is in a tournament; without a list (a service older than it) as before
+    int soon = 0, mine_every = TN.list ? tb_mine_every(TN.list.get(), tn_now(), &soon) : list_status < 0 ? 0 : 30000;
     auto due = [&](unsigned long long at, unsigned every) { return !at || now - at > every; };
-    if (due(TN.list_at, S.page == TOURNAMENTS && !room.in_room ? 15000 : list_status == 200 || list_status < 0 ? 60000 : 120000)) tn_fetch_list();
-    if (!in_set && TN.go == TNGO_IDLE && due(TN.mine_at, playing ? 10000 : 30000)) tn_fetch_mine();
-    if (S.page == TOURNAMENT && !room.in_room && due(TN.doc_at, 5000)) tn_fetch_doc(TN.open_id);
-    tn_go_tick(room, moved);
-    tn_watch_tick(room, moved);
+    // on the main menu the list is asked once, and again only while a tournament of theirs is near
+    if (menu ? !TN.list_at || (list_status == 200 ? soon && due(TN.list_at, 60000) : list_status != 404 && due(TN.list_at, 120000))
+             : due(TN.list_at, S.page == TOURNAMENTS && !room.in_room ? 15000 : list_status == 200 || list_status < 0 ? 60000 : 120000)) tn_fetch_list();
+    if (mine_every && !my_set && TN.go == TNGO_IDLE && due(TN.mine_at, mine_every)) tn_fetch_mine();
+    if (!mine_every && TN.list && TN.go == TNGO_IDLE) TN.mine = TbMine();      // nobody asks any more: no old match stays
+    if (!menu && S.page == TOURNAMENT && !room.in_room && due(TN.doc_at, 5000)) tn_fetch_doc(TN.open_id);
+    if (!menu) {
+        tn_go_tick(room, moved);
+        tn_watch_tick(room, moved);
+    } else if (TN.go == TNGO_ASK) tn_go_stop();     // the screens were closed on the way: no seat is taken behind the main menu
     {   // tests: RECOMP_TEST_TOURNAMENT_WATCH=<match, 0: the first live one> opens the first running tournament and
         // watches as WATCH LIVE does; once per match. "late": only while a game is being played (the room then says from
         // when this PC is in); "gone": asks for the room of a match that is over by then
         static const char *want = getenv("RECOMP_TEST_TOURNAMENT_WATCH");
         static std::vector<long long> seen;
-        if (want && *want && !room.in_room && net_in_lobby() && TN.go == TNGO_IDLE && !TN.watch) {
+        if (want && *want && !menu && !room.in_room && net_in_lobby() && TN.go == TNGO_IDLE && !TN.watch) {
             if (S.page == HUB && TN.list) {
                 for (int i = 0; i < TN.list->tourneys; i++) if (TN.list->t[i].status == TB_RUNNING) { tn_open(TN.list->t[i].id); break; }
                 if (S.page == HUB) TN.list_at = std::min(TN.list_at, now > 55000 ? now - 55000 : 0);     // asked again in 5 s
@@ -1010,17 +1020,14 @@ void tn_tick(const NetRoom &room, int moved)
         if (automatic < 0) { const char *v = getenv("RECOMP_TEST_TOURNAMENT_AUTO"); automatic = v && *v == '1'; }
         static const char *skip = getenv("RECOMP_TEST_TOURNAMENT_SKIP");    // a match this player never comes to
         if (skip && tn_playable() == atoll(skip)) next = now + 1000;
-        if (automatic && TN.go == TNGO_IDLE && !room.in_room && net_in_lobby() && tn_playable() && now > next) { next = now + 6000; tn_go(); }
+        if (automatic && !menu && TN.go == TNGO_IDLE && !room.in_room && net_in_lobby() && tn_playable() && now > next) { next = now + 6000; tn_go(); }
     }
     // the room of a match: where to go once it is left
     if (TN.watch_in) TN.was_in_room = true;
     else if (in_set) {
         TN.was_in_room = true;
-        TN.told_match = set.match;
-        TN.told_at = now;
-        TN.banner_until = 0;
         if (TN.mine_known && TN.mine.match == (long long)set.match && TN.mine.tournament) TN.room_tournament = TN.mine.tournament;
-    } else if (TN.was_in_room && !room.in_room && net_in_lobby() && netplay_state() == NETPLAY_LOBBY) {
+    } else if (!menu && TN.was_in_room && !room.in_room && net_in_lobby() && netplay_state() == NETPLAY_LOBBY) {
         if (S.page == HUB) tn_back();
         else TN.was_in_room = false;
     }
@@ -1031,33 +1038,140 @@ void tn_tick(const NetRoom &room, int moved)
         if (automatic < 0) { const char *v = getenv("RECOMP_TEST_TOURNAMENT_AUTO"); automatic = v && *v == '1'; }
         if (automatic && in_set && TN.room_word && now - TN.room_word_at > 8000) { TN.room_word_at = now; netplay_lobby_leave(); }
     }
-    // a match became ready: said once, and again every minute until it is entered
-    long long ready = tn_playable();
-    if (ready && !in_set && TN.go == TNGO_IDLE && S.page != TOURNAMENT && (ready != TN.told_match || now - TN.told_at > 60000)) {
-        if (ready != TN.told_match) fprintf(stderr, "[TOURNAMENT] match %lld is ready: told the player\n", ready);
-        TN.told_match = ready;
-        TN.told_at = now;
-        TN.banner_until = now + 10000;
-    }
-    if (!ready || S.page == TOURNAMENT) TN.banner_until = 0;
+    // a match became ready: tb_note_step says what shows. Its own page has PLAY MY MATCH already
+    if (my_set) TN.note_seq = TN.mine_seq + (TNN.mine_busy ? 1 : 0);
+    const bool own_page = !menu && S.page == TOURNAMENT && !room.in_room && (!TN.mine.tournament || TN.open_id == TN.mine.tournament);
+    TbMine none = {};
+    int rang = 0, was = TN.note.match != 0;
+    TN.note_show = tb_note_step(&TN.note, now, TN.mine_known ? &TN.mine : &none, TN.noshow_at ? std::max(0ll, (long long)(TN.noshow_at - now)) : -1,
+                                my_set ? (long long)set.match : 0,
+                                own_page || my_set || TN.go != TNGO_IDLE || TN.mine_seq <= TN.note_seq, &rang);
+    if (rang) {
+        fprintf(stderr, "[TOURNAMENT] match %lld is ready: told the player (%s%s)\n", TN.note.match, TN.note.reminded ? "late" : "first",
+                menu ? ", main menu" : room.in_room ? ", in a room" : "");
+        if (!room.in_room && !netplay_active()) towers_play_sfx(1);       // the front end's own landing hit, as FACTION WAR has it
+    } else if (was && !TN.note.match) fprintf(stderr, "[TOURNAMENT] no match is ready any more: the notice is gone\n");
 }
 
-// YOUR MATCH IS READY, over the page's top for ten seconds: no button of its own, the hub's entry is marked.
-void tn_ready_banner(ImDrawList *dl, const Frame &f, const NetRoom &room)
+// ---- YOUR MATCH IS READY ----
+
+bool fw_searching();        // faction_ui.inc
+bool fw_seated();
+void fw_queue_stop();
+
+// START may leave this room for the match. Not a room whose leaving costs something (a ranked set, a crew battle, a
+// faction match) or whose fight is about to start: there the player decides with B.
+bool tn_room_free(const NetRoom &r)
 {
+    NetRankInfo ri;
+    NetCrew crew;
+    if (!r.in_room || r.you == NETPLAY_SLOT_SPECTATOR) return true;
+    return r.phase != 1 && !ranked_room(r, &ri) && !crew_room(r, &crew) && !fw_seated();
+}
+
+// START on any online page while the notice is up: into the match. Twice where it ends something.
+void tn_press(const NetRoom &room)
+{
+    if (gallery_on() || TN.note_show == TB_NOTE_NONE || net_state() != NETPLAY_LOBBY || netservers_moving() || !tn_room_free(room)) return;
     unsigned long long now = GetTickCount64();
-    if (!(gallery_on() ? TN.sample && TN.sample_note : now < TN.banner_until)) return;
-    float in = gallery_on() ? 1.0f : std::min(1.0f, std::min((TN.banner_until - now) / 250.0f, (10000 - (TN.banner_until - now)) / 250.0f));
-    const float w = 320, h = 46, x = 160, y = -h + (h + 6) * in;
-    rect(dl, f, x, y, w, h, IM_COL32(64, 40, 4, 250), 8);
-    glass(dl, f, x, y, w, h, 8, IM_COL32(120, 76, 6, 255), 0.5f);
-    dl->AddRect(f.p(x, y), f.p(x + w, y + h), TSET_GOLD, 8 * f.s(), 0, 1.4f * f.s());
-    text(dl, f, g_title, 17, x + w / 2, y + 4, WHITE, tn_own_words(), CENTER, 1.2f);
-    std::string who = std::string(TN.mine.opponent[0] ? "AGAINST " + tn_upper(TN.mine.opponent) : "") +
-                      (TN.mine.opponent[0] && TN.mine.round[0] ? "  -  " : "") + tn_upper(TN.mine.round);
-    tn_text(dl, f, g_title, 10, 7.5f, x + w / 2, y + 22, w - 20, CREAM, who, CENTER, 0.8f);
-    const char *how = room.in_room ? "Leave this room and open TOURNAMENTS to play it." : "Open TOURNAMENTS to play it.";
-    text(dl, f, g_hand, 9.5f, x + w / 2, y + 33, TSET_GOLD, how, CENTER, 0.7f);
+    bool ends = room.in_room || S.page == RANKED || fw_searching();
+    if (ends && (!TN.press_at || now - TN.press_at > 4000)) {
+        TN.press_at = now;
+        say(std::string("Press ") + start_button_name() + " (P) again to leave this and play your match.", 4000);
+        return;
+    }
+    TN.press_at = 0;
+    if (fw_searching()) fw_queue_stop();
+    if (TN.watch) tn_watch_stop();
+    netplay_lobby_leave();          // the room, or a search
+    S.quick_wanted = S.ranked_pick = S.rts_pick = S.eight_pick = S.towers_pick = false;
+    fprintf(stderr, "[TOURNAMENT] match %lld: opened from the notice\n", TN.mine.match);
+    if (TN.mine.tournament > 0) tn_open(TN.mine.tournament);
+    else S.page = HUB;
+    tn_go();
+}
+
+// The no-show timer in words, "" while none runs. `brief`: the line's.
+std::string tn_noshow_words(bool brief, bool *late)
+{
+    long long left = -1;
+    if (gallery_on()) left = TN.mine.noshow > 0 ? TN.mine.noshow : -1;
+    else if (TN.noshow_at) left = std::max(0ll, (long long)(TN.noshow_at - GetTickCount64())) / 1000;
+    *late = left >= 0 && left <= TB_NOTE_LATE_S;
+    if (left >= 0) {
+        char b[48];
+        snprintf(b, sizeof(b), brief ? "%lld:%02lld LEFT" : "%lld:%02lld left, then you lose by no-show", left / 60, left % 60);
+        return b;
+    }
+    if (TN.mine.state != TB_LIVE) return "";
+    return brief ? "THE NO-SHOW TIMER RUNS" : "The match room is open: the no-show timer runs.";
+}
+
+// A key's plate; its width.
+float tn_plate(ImDrawList *dl, const Frame &f, float x, float y, float size, const char *key)
+{
+    float w = text_width(f, g_body, size, key) + 7;
+    rect(dl, f, x, y, w, size + 2, IM_COL32(70, 70, 70, 255), 3);
+    text(dl, f, g_body, size, x + w / 2, y + 0.8f, WHITE, key, CENTER, 0);
+    return w;
+}
+
+// The box over the page's top, then the line at the foot (under every page's hints and status). `menu`: over the main menu.
+void tn_ready_banner(ImDrawList *dl, const Frame &f, const NetRoom &room, bool menu = false)
+{
+    int show = gallery_on() ? (TN.sample ? TN.sample_note : TB_NOTE_NONE) : TN.note_show;
+    if (show == TB_NOTE_NONE) return;
+    const char *head = TN.note.entered ? "YOUR MATCH IS LIVE" : "YOUR MATCH IS READY";
+    bool late = false;
+    const bool box = show == TB_NOTE_BOX;
+    std::string timer = tn_noshow_words(!box, &late), who = TN.mine.opponent[0] ? (box ? "AGAINST " : "VS ") + tn_upper(TN.mine.opponent) : "";
+    // what opens it: the button, or why not from here
+    const char *how = menu ? "Choose ONLINE to play it."
+                    : !gallery_on() && net_state() != NETPLAY_LOBBY ? "Play it once you are connected."
+                    : !gallery_on() && !tn_room_free(room) ? "Leave this room to play it."
+                    : C.open ? "Close the chat to play it." : nullptr;
+    const char *what = room.in_room ? "LEAVE AND PLAY" : "PLAY IT NOW";
+    const ImU32 alarm = IM_COL32(255, 120, 96, 255);
+    auto button = [&](float x, float y, float size) {     // START / P and the word; drawn at x, or measured only (x < 0)
+        const char *start = start_button_name();
+        float w = text_width(f, g_body, size, start) + 7 + 3 + text_width(f, g_body, size, "P") + 7 + 5 + text_width(f, g_title, size + 1, what);
+        if (x < 0) return w;
+        x += tn_plate(dl, f, x, y, size, start) + 3;
+        x += tn_plate(dl, f, x, y, size, "P") + 5;
+        text(dl, f, g_title, size + 1, x, y, WHITE, what, LEFT, 0.8f);
+        return w;
+    };
+    if (box) {
+        unsigned long long now = GetTickCount64();
+        float left = (float)(long long)(TN.note.until - now), in = gallery_on() ? 1.0f : std::max(0.0f, std::min(1.0f, std::min(left, TB_NOTE_MS - left) / 250.0f));
+        std::string cup = tn_upper(TN.mine.name), round = tn_upper(TN.mine.round);
+        if (!round.empty()) cup += (cup.empty() ? "" : "  -  ") + round;
+        const float w = 340, h = timer.empty() ? 64.0f : 77.0f, x = 150, y = -h + (h + 6) * in, cx = x + w / 2;
+        rect(dl, f, x, y, w, h, IM_COL32(64, 40, 4, 250), 8);
+        glass(dl, f, x, y, w, h, 8, IM_COL32(120, 76, 6, 255), 0.5f);
+        dl->AddRect(f.p(x, y), f.p(x + w, y + h), late ? alarm : TSET_GOLD, 8 * f.s(), 0, 1.4f * f.s());
+        text(dl, f, g_title, 17, cx, y + 4, WHITE, head, CENTER, 1.2f);
+        tn_text(dl, f, g_title, 12, 8, cx, y + 23, w - 20, CREAM, who, CENTER, 0.8f);
+        tn_text(dl, f, g_title, 9.5f, 7, cx, y + 37, w - 20, with_alpha(CREAM, 0.8f), cup, CENTER, 0.7f);
+        if (!timer.empty()) text(dl, f, g_hand, 10.5f, cx, y + 48, late ? alarm : TSET_GOLD, timer.c_str(), CENTER, 0.7f);
+        if (how) text(dl, f, g_hand, 10, cx, y + h - 15, TSET_GOLD, how, CENTER, 0.7f);
+        else button(cx - button(-1, 0, 9) / 2, y + h - 15, 9);
+        return;
+    }
+    const float size = 8, y = 467, h = 12, most = 560;
+    float tail = how ? text_width(f, g_hand, 9, how) : button(-1, 0, size - 1);
+    std::string line = head;
+    if (!timer.empty()) line += "  -  " + timer;
+    if (!who.empty()) {     // the name takes what is left: cut before the timer or the button would go
+        float at = size, room_for = most - 24 - tail - text_width(f, g_title, size, (line + "  -  ").c_str());
+        if (room_for > 40) line = std::string(head) + "  -  " + tn_fit(f, g_title, at, size, who, room_for) + (timer.empty() ? "" : "  -  " + timer);
+    }
+    float tw = text_width(f, g_title, size, line.c_str()), w = tw + tail + 24, x = 320 - w / 2;
+    rect(dl, f, x, y, w, h, IM_COL32(64, 40, 4, 235), 4);
+    dl->AddRect(f.p(x, y), f.p(x + w, y + h), late ? alarm : TSET_GOLD, 4 * f.s(), 0, 0.8f * f.s());
+    text(dl, f, g_title, size, x + 7, y + 1.5f, late ? alarm : TSET_GOLD, line.c_str(), LEFT, 0.6f);
+    if (how) text(dl, f, g_hand, 9, x + tw + 17, y + 1, CREAM, how, LEFT, 0.6f);
+    else button(x + tw + 17, y + 1.5f, size - 1);
 }
 
 // ---- drawing: shared pieces ----
@@ -1759,7 +1873,7 @@ void tn_state(std::string &s)
     put("tn_offers", TN.offers); put("tn_list", TN.list ? TN.list->tourneys : 0); put("tn_open", TN.open_id);
     put("tn_matches", TN.doc ? TN.doc->matches : 0); put("tn_sel", TN.sel_match); put("tn_mine", tn_playable()); put("tn_go", TN.go);
     put("tn_status", tn_tourney() ? tn_tourney()->status : 0); put("tn_me", tn_tourney() ? tn_tourney()->me : 0);
-    put("tn_stale", TN.doc_stale || TN.list_stale);
+    put("tn_stale", TN.doc_stale || TN.list_stale); put("tn_note", TN.note_show);
 }
 
 // ---- gallery samples ----
@@ -1943,7 +2057,7 @@ void tn_sample(const std::string &txt)
     TN.clock_now = TN.doc->now;
 }
 
-// hub-tourn, hub-tourn-ready (the notice too), tourn-list, tourn-list-banner, tourn-list-empty, tourn-list-off;
+// hub-tourn, hub-tourn-ready (the notice too), hub-tourn-late, hub-tourn-line, hub-tourn-line-long, tourn-list, tourn-list-banner, tourn-list-empty, tourn-list-off;
 // tourn-open, tourn-startgg, tourn-checkin, tourn-checkedin (before the start); tourn-4, tourn-20, tourn-20-banner,
 // tourn-20-mine (the own match is ready), tourn-20-far (zoomed out), tourn-32, tourn-64 (names repeat), tourn-single,
 // tourn-robin, tourn-robin-table, tourn-done, tourn-games (a match's games), tourn-players, tourn-rules, tourn-stale.
@@ -1969,9 +2083,14 @@ bool tn_gallery(const std::string &p)
     TS.sample_on = false;
     const long long H = 3600;
     if (hub || p.compare(0, 10, "tourn-list") == 0) {
-        TN.sample_ready = TN.sample_note = p == "hub-tourn-ready";
-        snprintf(TN.mine.opponent, sizeof(TN.mine.opponent), "xX_ShadowStriker_Xx");
+        // the notice: as it comes, late with the longest names, and the line that stays (with a timer, and long)
+        const bool longest = p == "hub-tourn-late" || p == "hub-tourn-line-long";
+        TN.sample_ready = hub && p != "hub-tourn";
+        TN.sample_note = p == "hub-tourn-ready" || p == "hub-tourn-late" ? TB_NOTE_BOX : TN.sample_ready ? TB_NOTE_LINE : TB_NOTE_NONE;
+        snprintf(TN.mine.opponent, sizeof(TN.mine.opponent), "%s", longest ? "WWWWWWWWWWWWWWWWWWWWWWWWWWWWWWWW" : "xX_ShadowStriker_Xx");
+        snprintf(TN.mine.name, sizeof(TN.mine.name), "%s", longest ? "The Five Boroughs Invitational Winter Edition 2027 of New York City" : "Harlem Night Cup");
         snprintf(TN.mine.round, sizeof(TN.mine.round), "Winners round 2");
+        TN.mine.noshow = longest ? 83 : p == "hub-tourn-line" ? 412 : 0;
         TN.list = std::make_shared<TbDoc>();
         long long now = 1798398000;
         auto row = [&](int id, const char *st, long long in, int acc, int max, const char *fmt, const char *me, int live, const char *su, const char *name, const char *host, const char *ban) {

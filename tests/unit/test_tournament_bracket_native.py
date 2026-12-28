@@ -32,6 +32,22 @@ int main(int argc, char **argv)
     if (!strcmp(argv[1], "mine")) {
         TbMine m; tb_parse_mine(buf, &m);
         printf("%lld %d %s|%lld|%s|%s|%s|%d\n", m.match, m.state, m.relay, m.tournament, m.name, m.round, m.opponent, m.best_of);
+        if (m.noshow) printf("noshow %d\n", m.noshow);
+        return 0;
+    }
+    if (!strcmp(argv[1], "note")) {     /* a line a call: second, match, state, seconds left (-1 unknown), inside, hidden */
+        TbNote k = {0}; char *p = buf; long long at, match, left, inside; int state, hidden, used, rang;
+        while (sscanf(p, "%lld %lld %d %lld %lld %d%n", &at, &match, &state, &left, &inside, &hidden, &used) == 6) {
+            TbMine m = {0}; m.match = match; m.state = state;
+            i = tb_note_step(&k, (unsigned long long)(at + 1000) * 1000, &m, left < 0 ? -1 : left * 1000, inside, hidden, &rang);
+            printf("%d%s\n", i, rang ? "!" : "");
+            p += used;
+        }
+        return 0;
+    }
+    if (!strcmp(argv[1], "every")) {
+        int soon = 7; tb_parse(buf, n, &d); i = tb_mine_every(&d, me, &soon);
+        printf("%d %d\n", i, soon);
         return 0;
     }
     if (!strcmp(argv[1], "error")) { char e[64]; tb_error(buf, e, sizeof(e)); printf("%s\n", e); return 0; }
@@ -240,6 +256,97 @@ def test_mine_and_errors(run):
     assert run('match=9\nstate=ready\nrelay=../../x\n', what='mine') == ['9 1 |0||||0']
     assert run('{"error":"sign-up is \\"closed\\" \\u003cnow\\u003e"}', what='error') == ['Sign-up is "closed" <now>']
     assert run('nothing', what='error') == ['']
+
+
+def test_mine_noshow(run):
+    assert run('match=7\nstate=live\nnoshow=312\n', what='mine')[1:] == ['noshow 312']
+    for odd in ('0', '', 'soon', '-5'):
+        assert run('match=7\nstate=live\nnoshow=%s\n' % odd, what='mine')[1:] == []
+
+
+NONE, READY, LIVE = 0, 1, 2
+
+
+def note(run, *calls):
+    """Each call: (second, match, state, seconds left, inside, hidden); what shows: '' nothing, 'line', 'box', '!' as it comes."""
+    rows = [tuple(c) + (-1, 0, 0)[len(c) - 3:] for c in calls]
+    got = run('\n'.join(' '.join(str(v) for v in r) for r in rows), what='note')
+    assert len(got) == len(calls)
+    return [{'0': '', '1': 'line', '2': 'box'}[g[0]] + g[1:] for g in got]
+
+
+def test_notice_shows_once_then_stays_as_a_line(run):
+    # nobody has entered: no timer runs, so there is no second box however long it takes
+    assert note(run, (0, 0, NONE), (1, 7, READY), (2, 7, READY), (12, 7, READY), (13, 7, READY), (3000, 7, READY)) == \
+        ['', 'box!', 'box', 'box', 'line', 'line']
+
+
+def test_notice_goes_with_the_match(run):
+    assert note(run, (1, 7, READY), (2, 0, NONE), (3, 0, NONE)) == ['box!', '', '']
+    assert note(run, (1, 7, READY), (2, 7, NONE)) == ['box!', '']            # known, not to be played now
+    # the next match is a new notice, and so is the same one called again after it was away
+    assert note(run, (1, 7, READY), (2, 8, READY), (20, 8, READY)) == ['box!', 'box!', 'line']
+    assert note(run, (1, 7, READY), (20, 0, NONE), (30, 7, READY)) == ['box!', '', 'box!']
+
+
+def test_reminder_by_the_deadline(run):
+    got = note(run, (0, 7, READY), (60, 7, LIVE, 600), (539, 7, LIVE, 121), (540, 7, LIVE, 120), (551, 7, LIVE, 109),
+               (552, 7, LIVE, 108), (655, 7, LIVE, 5), (670, 7, LIVE, 0))
+    assert got == ['box!', 'line', 'line', 'box!', 'box', 'line', 'line', 'line']
+
+
+def test_reminder_without_a_deadline(run):
+    # the service does not say it: two minutes after the room opened
+    assert note(run, (0, 7, READY), (300, 7, LIVE), (419, 7, LIVE), (420, 7, LIVE), (433, 7, LIVE), (999, 7, LIVE)) == \
+        ['box!', 'line', 'line', 'box!', 'line', 'line']
+    # the room closed again meanwhile: the wait starts afresh; one reminder a match
+    assert note(run, (0, 7, READY), (300, 7, LIVE), (350, 7, READY), (400, 7, LIVE), (450, 7, LIVE), (520, 7, LIVE), (600, 7, READY),
+                (700, 7, LIVE), (900, 7, LIVE)) == ['box!', 'line', 'line', 'line', 'line', 'box!', 'line', 'line', 'line']
+
+
+def test_a_first_notice_that_is_late_is_the_only_one(run):
+    assert note(run, (0, 7, LIVE, 90), (13, 7, LIVE, 77), (60, 7, LIVE, 30)) == ['box!', 'line', 'line']
+
+
+def test_notice_waits_while_nothing_may_show(run):
+    # no call at all is a fight: the match became ready during it, the box comes with the first menu
+    assert note(run, (0, 0, NONE), (400, 7, READY)) == ['', 'box!']
+    # the match's own page, or on the way in
+    assert note(run, (0, 7, READY, -1, 0, 1), (30, 7, READY, -1, 0, 1), (31, 7, READY), (32, 7, READY, -1, 0, 1), (60, 7, READY)) == \
+        ['', '', 'box!', '', 'line']
+    # the reminder too
+    assert note(run, (0, 7, READY), (60, 7, LIVE, 100, 0, 1), (61, 7, LIVE, 99)) == ['box!', '', 'box!']
+
+
+def test_entering_ends_it_and_leaving_brings_the_line(run):
+    assert note(run, (0, 7, READY), (5, 7, LIVE, -1, 7), (6, 7, LIVE, 60, 7), (900, 0, NONE)) == ['box!', '', '', '']
+    # out again before it is decided: the line, and a reminder of its own
+    assert note(run, (0, 7, READY), (5, 7, LIVE, -1, 7), (100, 7, LIVE, 300), (285, 7, LIVE, 115), (300, 7, LIVE, 100)) == \
+        ['box!', '', 'line', 'box!', 'line']
+    # in another match's room (a watcher is told; a player of it passes hidden)
+    assert note(run, (0, 7, READY, -1, 9), (1, 7, READY, -1, 9, 1)) == ['box!', '']
+
+
+def test_who_is_asked_about(run):
+    now = 1798398000
+
+    def every(*rows):
+        txt = 'V\t1\t%d\n' % now
+        for i, (status, start, me) in enumerate(rows):
+            txt += 'T\t%d\t%s\t%d\t8\t16\tdouble\t%s\t0\tnone\t0\tCup\tMo\t\n' % (i + 1, status, now + start, me)
+        ms, soon = run(txt, me=now, what='every')[0].split()
+        return int(ms), int(soon)
+    assert every() == (0, 0)
+    assert every(('running', -60, ''), ('open', 600, ''), ('running', -60, 'declined')) == (0, 0)     # in none: never asked
+    assert every(('finished', -9000, 'accepted')) == (0, 0)
+    for me in ('accepted', 'checkedin', 'in'):
+        assert every(('running', -60, me)) == (10000, 1)
+        assert every(('checkin', 600, me)) == (10000, 1)
+        assert every(('open', 7200, me)) == (30000, 0)
+        assert every(('closed', 1799, me)) == (30000, 1)
+    assert every(('running', -60, 'out')) == (30000, 1)
+    assert every(('open', 7200, 'waitlist')) == (0, 0)
+    assert every(('running', -60, 'in'), ('running', -60, 'out')) == every(('running', -60, 'out'), ('running', -60, 'in')) == (10000, 1)
 
 
 def test_banner_field(run):

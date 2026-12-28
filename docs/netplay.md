@@ -106,7 +106,11 @@ sign-up, running or lately finished, with its start in your PC's time, its playe
   host's own words.
 - **SIGN UP**, **WITHDRAW** and **CHECK IN** are at the bottom while they are possible. When the sign-up is on
   start.gg, the page shows the web address instead.
-- **PLAY MY MATCH**: when your match is ready the hub says so (also on other pages, never during a fight). You are
+- **YOUR MATCH IS READY** comes up on every online page, in a room and on the main menu, never during a fight (then it
+  comes after it): the opponent, the tournament and, when the server says it, the time left before you lose by no-show.
+  A line at the bottom stays until you enter the match or it is decided, and one reminder comes when time gets short.
+  START (OPTIONS; P on the keyboard) goes into the match; in a room it asks for a second press, since you leave the room.
+- **PLAY MY MATCH** on the tournament's page does the same. You are
   taken to the server the match is on and into its room. If you lose the connection, choose it again: you get your
   place back and the set goes on. After the set you are back on the tournament's page.
 - **WATCH LIVE** on a live match takes you into its room as a spectator. While a fight is under way the room shows the
