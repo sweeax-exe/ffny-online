@@ -146,11 +146,10 @@ generation, silent mode, repair and removal.
 
 Download `DefJamSetup-<version>-macos-arm64.dmg` from the
 [latest release](https://github.com/sweeax-exe/ffny-online/releases/latest)
-and open `Def Jam Setup`. It has the same steps as the Windows wizard, needs no
-Terminal, Homebrew or build tools of your own, and works without an internet
-connection. It does need Apple's free **Xcode Command Line Tools**; if they are
-missing, setup stops and links Apple's
-[installation instructions](https://developer.apple.com/documentation/xcode/installing-the-command-line-tools/).
+and open `FFNY Online Setup`. It has the same steps as the Windows wizard and needs no
+Terminal or Homebrew. Apple's free build tools (the Command Line Tools) are needed once;
+if they are missing, setup opens Apple's installer for them and waits. The Mac plays
+offline; online play on Mac is coming later.
 The setup is unsigned, so macOS blocks it the first time: choose **Done**, then
 open System Settings, Privacy & Security, scroll to Security and choose **Open
 Anyway**. See [macOS setup](docs/setup-installer.md#macos-setup-apple-silicon) for
