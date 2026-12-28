@@ -18,3 +18,8 @@ def test_no_direct_texture_casts_in_the_online_screens():
             if re.search(r'\(ImTextureID\)\s*\(intptr_t\)', line) and '#define OS_TEX' not in line:
                 bad.append('%s:%d' % (path.name, number))
     assert not bad, bad
+
+
+def test_the_linux_reference_keeps_the_texture_data():
+    text = (HOOKS / 'online_screen.cpp').read_text(encoding='utf-8', errors='replace')
+    assert '#define OS_TEX(srv) ((srv)->td->GetTexRef())' in text

@@ -175,7 +175,8 @@ struct ID3D11ShaderResourceView {
     void Release();
 };
 typedef void ID3D11Device;
-#define OS_TEX(srv) ImTextureRef((srv)->td)
+// GetTexRef, not ImTextureRef(td): that takes the pointer as a void * texture ID (a driver crash).
+#define OS_TEX(srv) ((srv)->td->GetTexRef())
 static std::vector<ImTextureData *> s_dying;
 void ID3D11ShaderResourceView::Release()
 {
