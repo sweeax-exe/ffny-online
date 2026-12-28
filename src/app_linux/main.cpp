@@ -436,12 +436,16 @@ void draw_working()
     float y = 268;
     if (st.details) {
         fill({x, y - 8, w, 236}, 12, rgba(0, 0, 0, 0.35f));
-        text(setup::log_tail(12), {BODY, 13, 0, 1.3f}, x + 16, y + 2, w - 32, cream(0.7f));
+        const Style small{BODY, 13, 0, 1.3f};
+        std::string log = setup::log_tail(12);          // the latest lines that fit: long ones take two
+        while (measure(log, small, w - 32).h > 218 && log.find('\n') != std::string::npos) log.erase(0, log.find('\n') + 1);
+        text(log, small, x + 16, y + 2, w - 32, cream(0.7f));
     } else {
         struct Step { const char *name, *keys; };
         std::vector<Step> steps = {{"Getting the files ready", "source"},
-                                   {st.update ? "Checking your game files" : "Reading your game", "extract toolchain analysis lift"},
-                                   {"Building the game (the longest part)", "build"}};
+                                   {st.update ? "Checking your game files" : "Reading your game", "extract toolchain"},
+                                   {"Translating the game's code (the longest part)", "analysis lift"},
+                                   {"Building the game", "build"}};
         if (setup::run.request.hd) steps.push_back({"Making the HD textures", "hd"});
         steps.push_back({"Finishing up", "activate"});
         int current = -1;

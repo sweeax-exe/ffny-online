@@ -2,6 +2,7 @@
 // Copyright (c) 2026 sweeax-exe (FFNY Online)
 #include "setup.h"
 
+#include <math.h>
 #include <signal.h>
 #include <stdio.h>
 #include <stdlib.h>
@@ -48,8 +49,50 @@ int g_number;
 
 os::Process g_engine;
 fs::path g_status, g_cancel;
-double g_rate_time = 0;
-float g_rate = 0;                               // permille per second, smoothed
+
+// How long each of the engine's stages takes, in seconds on the reference computer (8 threads, 2026-12-28). The
+// engine's own numbers (<status>.progress) count steps in two stages only; in the others the bar goes by time, at the
+// pace of the stages done so far, so it never stands still.
+struct Stage { const char *key; double seconds; int from, to; };         // from, to: its counted steps (engine.py)
+const Stage k_stages[] = {{"source", 10, 0, 0}, {"extract", 10, 0, 0}, {"toolchain", 14, 0, 0}, {"analysis", 97, 0, 0},
+                          {"lift", 61, 0, 0}, {"build", 47, 260, 950}, {"hd", 250, 800, 960}, {"activate", 3, 0, 0}};
+struct Pace
+{
+    std::string stage;
+    double entered = 0, spent = 0, planned = 0, left = -1;               // spent on, planned for the stages behind us; seconds left, -1 unknown
+} g_pace;
+
+void advance(int counted)
+{
+    if (run.stage != g_pace.stage) {
+        for (const Stage &s : k_stages)
+            if (g_pace.stage == s.key) { g_pace.spent += run.now - g_pace.entered; g_pace.planned += s.seconds; }
+        fprintf(stderr, "[SETUP] %.0f s: %s\n", run.now - run.started, run.stage.c_str());
+        g_pace.stage = run.stage;
+        g_pace.entered = run.now;
+    }
+    double all = 0, behind = 0, ahead = 0, here = 0, part = 0, t = run.now - g_pace.entered, left = 0;
+    double pace = g_pace.planned > 10 ? std::clamp(g_pace.spent / g_pace.planned, 0.3, 30.0) : 1;
+    bool passed = false;
+    for (const Stage &s : k_stages) {
+        if (!run.request.hd && !strcmp(s.key, "hd")) continue;
+        all += s.seconds;
+        if (run.stage != s.key) { (passed ? ahead : behind) += s.seconds; continue; }
+        passed = true;
+        here = s.seconds;
+        int to = run.request.hd && s.from == 260 ? 800 : s.to;
+        if (s.to) part = std::clamp((counted - s.from) / (double)(to - s.from), 0.0, 1.0);
+        double planned = here * pace;
+        if (s.to && part > 0.04) left = t * (1 - part) / part;
+        else {
+            if (!s.to) part = t < planned ? 0.9 * t / planned : 1 - 0.1 * exp((planned - t) / planned);
+            left = std::max(planned - t, planned * 0.1);
+        }
+    }
+    if (!passed) return;
+    run.permille = std::clamp((int)(1000 * (behind + part * here) / all), run.permille, 995);
+    g_pace.left = g_pace.planned > 100 ? left + ahead * pace : -1;
+}
 
 fs::path environment_folder(const char *name, const char *fallback)
 {
@@ -269,8 +312,7 @@ bool begin(const Request &request)
     if (!os::start(engine(a), &g_environment, &g_engine, &run.error)) return false;
     run.active = true;
     run.started = 0;
-    g_rate = 0;
-    g_rate_time = 0;
+    g_pace = Pace();
     return true;
 }
 
@@ -295,25 +337,17 @@ void poll(double seconds)
     }
     run.now = seconds;
     if (!run.active) return;
-    if (!run.started) { run.started = seconds; g_rate_time = seconds; }
+    if (!run.started) run.started = g_pace.entered = seconds;
     int code = os::finished(g_engine);
     std::string status = file_text(g_status, 4096), stage = file_text(g_status.string() + ".stage", 256);
     while (!status.empty() && status.back() == '\n') status.pop_back();
     if (!status.empty()) run.status = status;
-    int permille = atoi(file_text(g_status.string() + ".progress", 32).c_str());
-    if (permille > run.permille) {
-        double span = seconds - g_rate_time;
-        if (span >= 1) {
-            float rate = (float)((permille - run.permille) / span);
-            g_rate = g_rate > 0 ? g_rate * 0.92f + rate * 0.08f : rate;
-            g_rate_time = seconds;
-            run.permille = permille;
-        }
-    }
+    int counted = atoi(file_text(g_status.string() + ".progress", 32).c_str());
     std::istringstream in(stage);
     int i, n;
     std::string key;
     if (in >> i >> n >> key) run.stage = key;
+    advance(counted);
     if (code < 0) return;
     run.active = false;
     run.exit_code = code;
@@ -353,11 +387,9 @@ int background_update()
 
 std::string time_left()
 {
-    double spent = run.now - run.started;
-    if (run.stage != "build" || run.permille < 285 || spent < 30 || g_rate <= 0) return "";
-    // The build's own speed so far (its share of the bar starts at 26 %), blended with the latest.
-    double left = (1000 - run.permille) / std::max(0.01f, g_rate);
-    int minutes = (int)(left / 60 + 0.5);
+    // A repair or an update skips most of the work, so a guess would be far off.
+    if (run.request.operation != "install" || run.now - run.started < 20 || g_pace.left < 0) return "";
+    int minutes = (int)(g_pace.left / 60 + 0.7);
     if (minutes > 180) return "";
     return minutes < 1 ? "Less than a minute left" : minutes == 1 ? "About 1 minute left" : "About " + std::to_string(minutes) + " minutes left";
 }
