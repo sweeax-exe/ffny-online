@@ -20,6 +20,9 @@
  * reference content, which it still had then. Host file reads write guest memory from kernel
  * mode, where no exception comes: the toolkit calls xbox_guest_write_notify before each one. */
 #define _CRT_SECURE_NO_WARNINGS
+#if defined(__linux__) && !defined(_GNU_SOURCE)
+#define _GNU_SOURCE             /* REG_ERR; before the first system header */
+#endif
 #include "rollback.h"
 #include "recomp_settings.h"
 #include "pc_settings.h"
@@ -34,9 +37,6 @@
 #endif
 
 #if ROLLBACK_BUILT
-#if !defined(_WIN32) && !defined(_GNU_SOURCE)
-#define _GNU_SOURCE             /* REG_ERR */
-#endif
 #include "host.h"
 #if defined(_WIN32)
 #include <intrin.h>
