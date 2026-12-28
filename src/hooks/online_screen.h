@@ -115,6 +115,13 @@ bool delay_hud_wanted();
 void draw_delay_hud(ImDrawList *dl, ImVec2 display);
 bool hill_hud_wanted();
 void draw_hill_hud(ImDrawList *dl, ImVec2 display);
+/* The spectator overlay over a watched fight (spectate_ui.inc), a spectator's PC only: spectate_wanted() once a frame,
+ * before fight_chat_wanted; draw_spectate draws it and reads its own keys (hide, leave), so it is called while it is
+ * hidden too. spectate_hidden: the watcher switched it off; nothing else is to be drawn over the fight then. `toast`:
+ * a notice is up this frame. */
+bool spectate_wanted();
+bool spectate_hidden();
+void draw_spectate(ImDrawList *dl, ImVec2 display, bool toast);
 /* Build 73: over this PC's own hill fight's results, what START does there (the room menu; held, leave the
  * room): hill_results_wanted() once a frame; draw_hill_results draws it (no input). */
 bool hill_results_wanted();

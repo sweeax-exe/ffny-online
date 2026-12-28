@@ -136,8 +136,8 @@ derives the delay from the pings as the players do.
   (`P_HASH`), whichever comes first; the players' are kept 64 checkpoints back, so a spectator a
   minute behind still compares. Log lines as the players' (`in step: N checksums compared and
   equal`, `desync in match ...`), so the test tools read a spectator's log like a player's.
-- **What it shows:** the players' versus screen (with SPECTATING on it), then the fight with a
-  "SPECTATING: A vs B" notice; its pause is closed (as for players during a room match).
+- **What it shows:** the players' versus screen (with SPECTATING on it), then the fight with the
+  spectator overlay (docs/netplay.md; an 8-way fight: a "SPECTATING: A vs B" notice); its pause is closed (as for players during a room match).
 - **After the KO:** the winner's scene runs on the players' entries as long as they come; then the
   spectator's game goes through the summary and the results by itself (it taps A on player 1's port
   until the game is back in the main menu, and a Rematch on its results goes back to the room as in

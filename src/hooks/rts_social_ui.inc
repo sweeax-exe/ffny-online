@@ -651,7 +651,7 @@ bool rts_dock_live() { return !gallery_on() && fight_chat_live() && rts_social_o
 int fight_chat_keys_impl()
 {
     if (rts_dock_live()) return RTS_CHAT_DOCK;
-    if (!fight_chat_live() || room_chat_state() != 1) return RTS_CHAT_NONE;
+    if (!fight_chat_live() || (room_chat_state() != 1 && !spec_up())) return RTS_CHAT_NONE;    // the overlay has a key too (H)
     NetRoom r;
     lobby_room(&r);
     return fight_spectator(r) ? RTS_CHAT_BAR : RTS_CHAT_NONE;
