@@ -269,3 +269,22 @@ Results:
 
 Still open: the step hashes against Windows for build 130, a Windows against Linux match, rollback in full, a real
 Steam Deck, the AppImage (section 13).
+
+### Windows against Linux online, and rollback (2026-12-28)
+
+All with the build 130 source, the Windows game as player 2 against the Linux game (software rendering in WSL2),
+through a local relay on the Linux side.
+
+| Run | Matches | Checksums compared | Result |
+|---|---|---|---|
+| Linux - Linux, rollback, 35 ms added lag each | 3 | 110 | in step, KO in each, no crash |
+| Windows - Linux, lockstep | 2 | 20 a match | in step, KO in each, no problem reported |
+| Windows - Linux, rollback, 35 ms added lag each | 2 | 30 and 40 | in step, KO in each, no problem reported |
+| the same offline fight on both | 1 | 80 of 80 state records equal | to step 1771 |
+
+The Windows log of the rollback run shows states being loaded back during the fight, so rollback did work there and
+was not only switched on. The per-step comparison (`compare_step_hashes.py`) was not possible: the release build of
+the Windows game has no `RECOMP_TEST_STEP_HASH`. The game's own checksums are the evidence.
+
+Not covered: a real Linux PC or Steam Deck with a real graphics driver, more than two players, content packs,
+a real internet connection, long sessions. Until those are done Linux players meet only Linux players.
