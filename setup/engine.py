@@ -1467,6 +1467,7 @@ class Engine:
         if not (IS_WINDOWS or copy.parent.is_dir()):
             return False
         built = self.source / 'build' / PRESET / name
+        filecmp.clear_cache()           # it goes by size and time stamp, and a quick change keeps both
         return not copy.is_file() or not filecmp.cmp(built, copy, shallow=False)
 
     def place_executable(self):
