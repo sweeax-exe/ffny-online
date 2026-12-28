@@ -233,6 +233,8 @@ def test_corrupt_linked_pack_edit_survives_corpus_resume_and_is_rejected(tmp_pat
 
 
 def test_long_pack_lists_fit_what_the_game_reads(tmp_path):
+    if not (ROOT / 'tools/xboxrecomp/src/settings/recomp_settings.h').is_file():
+        pytest.skip('needs the toolkit submodule')
     # Two generated Faithful HD packs plus custom ones pass the old 95-character
     # setting limit; setup writes the whole list, and its cap is the game's.
     import re
