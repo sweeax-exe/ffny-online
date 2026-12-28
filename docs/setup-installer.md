@@ -52,6 +52,15 @@ mode exits 3). Review images of every screen: `DefJamSetup.exe --ui-snapshot all
 state, e.g. `--ui-snapshot folder-problem out.png`); `--ui-demo <dump> <folder>` runs the real
 search, identification and folder check offscreen and pictures each step, installing nothing.
 
+### Choice of platform (off)
+
+With `-DFFNY_PLATFORMS=ON` (setup/CMakeLists.txt) the wizard starts with **Where do you want to play?**: Windows PC
+(preselected: Enter, **NEXT** or a click on it goes on), Xbox (Dev Mode) and Linux / Steam Deck. `PLATFORM_READY` in
+`setup/wizard_platforms.inc` says which of them run; the others show **In development** and stop there. The pages after
+the choice for Xbox and Linux are drawn with sample values and do nothing yet (`--ui-snapshot xbox-connect`,
+`xbox-connected`, `xbox-building`, `xbox-sending`, `xbox-done`, `linux-copy`, `linux-copied`). The same option in the main
+CMakeLists.txt makes the launcher name its platform beside the build. Both are off until those versions work.
+
 ## Optional HD textures (v0.6.0)
 
 On Windows the wizard's **HD textures** switch is off by default (see above; a faster first install); they can also be made later in the launcher, on its
