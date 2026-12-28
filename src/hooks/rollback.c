@@ -24,15 +24,53 @@
 #include "recomp_settings.h"
 #include "pc_settings.h"
 
-#ifdef _WIN32
+/* Linux on x86-64 runs the same code: VirtualProtect is mprotect (the toolkit's win32_compat), and the first write
+ * to a read-only page arrives as SIGSEGV instead of a vectored exception (posix_fault below). Not on macOS yet: Apple
+ * Silicon's 16 KB pages are not the 4 KB the save states are made of. */
+#if defined(_WIN32) || (defined(__linux__) && defined(__x86_64__) && DEFJAM_ONLINE_POSIX)
+#define ROLLBACK_BUILT 1
+#else
+#define ROLLBACK_BUILT 0
+#endif
+
+#if ROLLBACK_BUILT
+#if !defined(_WIN32) && !defined(_GNU_SOURCE)
+#define _GNU_SOURCE             /* REG_ERR */
+#endif
 #include "host.h"
+#if defined(_WIN32)
 #include <intrin.h>
+#else
+#include <errno.h>
+#include <signal.h>
+#include <ucontext.h>
+#endif
 #include <stdio.h>
 #include <stdlib.h>
 #include <string.h>
 #include "recomp/gen/recomp_types.h"
 #include "guest_window.h"
 #include "eightway.h"
+
+#if defined(_WIN32)
+#define ROLLBACK_TLS __declspec(thread)
+#else
+#define ROLLBACK_TLS __thread
+/* XBOX_PTR is an integer, which this file passes as a pointer throughout; both compilers here make that an error. */
+#pragma GCC diagnostic ignored "-Wint-conversion"
+#ifndef PAGE_GUARD
+#define PAGE_GUARD 0x100u
+#endif
+#define InterlockedExchange8(p, v) __atomic_exchange_n((p), (char)(v), __ATOMIC_SEQ_CST)
+/* Only the mixer watch reads these, a diagnosis that stays off here (mixer_watch_on): it tells who wrote by Windows'
+ * thread cycle counts and by the one CPU the guest threads share there. */
+#define GetCurrentProcessorNumber() 0u
+#define OpenThread(access, inherit, tid) ((HANDLE)(uintptr_t)1u)
+#define QueryThreadCycleTime(thread, out) ((void)(thread), (void)(out))
+#define __rdtsc() 0ull
+#endif
+extern int netplay_catching_up(void);
+static int arena_free_now(uint32_t a);
 
 #define PAGE        4096u
 /* The game's heap: the one big block it takes from the contiguous window at start (all that
@@ -154,7 +192,7 @@ static volatile LONG s_tracking;
 static CRITICAL_SECTION s_track_cs;
 static DWORD s_game_tid;
 static PVOID s_veh;
-static __declspec(thread) int t_in_sound;   /* this thread is inside a sound engine command */
+static ROLLBACK_TLS int t_in_sound;   /* this thread is inside a sound engine command */
 static volatile LONG s_foreign;
 extern void (*xbox_guest_write_notify)(void *host, size_t length);
 static int s_audio_state;               /* 0 before, 1 during, 2 after the audio start-up */
@@ -334,6 +372,12 @@ int rollback_opted_in(void)
 int rollback_enabled(void)
 {
     static int on = -1;
+#if !defined(_WIN32)
+    /* Built, but not proven on a Linux PC yet: only where a test asks for it. Off, a match with this copy runs in
+     * lockstep on every PC (netplay.c asks each player's). Take this out once the soak has passed there
+     * (docs/research/linux-online-port.md, section 11). */
+    if (on < 0 && !getenv("RECOMP_ROLLBACK")) on = 0;
+#endif
     if (on < 0) {
         const char *v = getenv("RECOMP_ROLLBACK");
         on = v ? !strcmp(v, "on") || !strcmp(v, "server") : recomp_settings_get("online", "rollback", 0) != 0;
@@ -555,35 +599,83 @@ void (*rollback_crash_cb)(void);
 
 static int arena_watch_fault(uintptr_t host);
 
-static LONG CALLBACK track_fault(PEXCEPTION_POINTERS e)
+/* A write to the read-only host address a: 1 when the page is writable now and the write goes on, 0 when the page is
+ * none of ours. In the exception handler (Windows) or the signal handler (Linux) of the thread that wrote. */
+static int write_fault(uintptr_t a)
 {
-    const EXCEPTION_RECORD *r = e->ExceptionRecord;
-    uintptr_t lo = (uintptr_t)page_host(0), a;
+    uintptr_t lo = (uintptr_t)page_host(0);
     uint32_t p;
-    if (r->ExceptionCode != EXCEPTION_ACCESS_VIOLATION || r->NumberParameters < 2) return EXCEPTION_CONTINUE_SEARCH;
-    if (r->ExceptionInformation[0] != 1) return EXCEPTION_CONTINUE_SEARCH;
-    a = (uintptr_t)r->ExceptionInformation[1];
-    if (arena_watch_fault(a)) return EXCEPTION_CONTINUE_EXECUTION;
-    if (a < lo || a >= lo + (uintptr_t)HEAP_PAGES * PAGE) return EXCEPTION_CONTINUE_SEARCH;
+    if (arena_watch_fault(a)) return 1;
+    if (a < lo || a >= lo + (uintptr_t)HEAP_PAGES * PAGE) return 0;
     p = (uint32_t)((a - lo) / PAGE);
     if (s_mixguard[p] && InterlockedExchange8((volatile char *)&s_mixguard[p], 0)) {
         DWORD old;
         VirtualProtect(page_host(p), PAGE, PAGE_READWRITE, &old);
         writer_seen(HEAP_LO + (uint32_t)(a - lo), GetCurrentThreadId());
-        return EXCEPTION_CONTINUE_EXECUTION;
+        return 1;
     }
     /* a page still guarded counts even while tracking starts or stops (the flag and the
      * protection change one after the other while other threads run) */
-    if (!s_tracking && !s_guard[p]) return EXCEPTION_CONTINUE_SEARCH;
+    if (!s_tracking && !s_guard[p]) return 0;
     /* the game thread inside a sound command writes the engine's memory, not the fight's */
     first_write(p, GetCurrentThreadId() == s_game_tid && !t_in_sound);
-    {   /* writable now (by this thread or another a moment ago): write again */
+    /* writable now (by this thread or another a moment ago): write again */
+#if defined(_WIN32)
+    {
         MEMORY_BASIC_INFORMATION mbi;
-        if (VirtualQuery((void *)a, &mbi, sizeof(mbi)) && (mbi.Protect & (PAGE_READWRITE | PAGE_EXECUTE_READWRITE)))
-            return EXCEPTION_CONTINUE_EXECUTION;
+        return VirtualQuery((void *)a, &mbi, sizeof(mbi)) && (mbi.Protect & (PAGE_READWRITE | PAGE_EXECUTE_READWRITE));
     }
-    return EXCEPTION_CONTINUE_SEARCH;
+#else
+    /* The compat layer's VirtualQuery takes a lock, which a signal handler may not, and does not know a page's
+     * protection. The change itself answers: asked once more, it fails only where the system refused it. */
+    {
+        DWORD old;
+        return VirtualProtect(page_host(p), PAGE, PAGE_READWRITE, &old) != 0;
+    }
+#endif
 }
+
+#if defined(_WIN32)
+static LONG CALLBACK track_fault(PEXCEPTION_POINTERS e)
+{
+    const EXCEPTION_RECORD *r = e->ExceptionRecord;
+    if (r->ExceptionCode != EXCEPTION_ACCESS_VIOLATION || r->NumberParameters < 2) return EXCEPTION_CONTINUE_SEARCH;
+    if (r->ExceptionInformation[0] != 1) return EXCEPTION_CONTINUE_SEARCH;
+    return write_fault((uintptr_t)r->ExceptionInformation[1]) ? EXCEPTION_CONTINUE_EXECUTION : EXCEPTION_CONTINUE_SEARCH;
+}
+#else
+/* In front of the handlers installed before it (the APU's registers, main.c's crash report), which get every fault
+ * that is no write to a tracked page. */
+static struct sigaction s_prev_segv;
+static void posix_fault(int sig, siginfo_t *si, void *uctx)
+{
+    int saved = errno;
+    /* bit 1 of the page fault's error code: a write */
+    if ((((ucontext_t *)uctx)->uc_mcontext.gregs[REG_ERR] & 2) && write_fault((uintptr_t)si->si_addr)) {
+        errno = saved;
+        return;
+    }
+    errno = saved;
+    if (s_prev_segv.sa_flags & SA_SIGINFO) {
+        if (s_prev_segv.sa_sigaction) { s_prev_segv.sa_sigaction(sig, si, uctx); return; }
+    } else if (s_prev_segv.sa_handler != SIG_DFL && s_prev_segv.sa_handler != SIG_IGN) {
+        s_prev_segv.sa_handler(sig);
+        return;
+    }
+    signal(sig, SIG_DFL);       /* the default: let the instruction fault again */
+}
+
+static PVOID posix_fault_install(void)
+{
+    struct sigaction sa;
+    memset(&sa, 0, sizeof(sa));
+    sa.sa_sigaction = posix_fault;
+    sa.sa_flags = SA_SIGINFO | SA_NODEFER;
+    sigemptyset(&sa.sa_mask);
+    sigaddset(&sa.sa_mask, SIGUSR2);        /* no guest-CPU hand-over inside a fault, as in the toolkit's mmio_trap.c */
+    return sigaction(SIGSEGV, &sa, &s_prev_segv) ? NULL : (PVOID)&s_prev_segv;
+}
+#endif
 
 static void track_read(void *host, size_t length)
 {
@@ -694,7 +786,11 @@ static int track_start(void)
     static int init;
     if (!init) {
         InitializeCriticalSection(&s_track_cs);
+#if defined(_WIN32)
         s_veh = AddVectoredExceptionHandler(1, track_fault);
+#else
+        s_veh = posix_fault_install();
+#endif
         init = 1;
     }
     if (!s_veh) return -1;
@@ -2717,6 +2813,9 @@ static void mixer_stats(void)
 static int mixer_watch_on(void)
 {
     static int on = -1;
+#if !defined(_WIN32)
+    on = 0;
+#endif
     if (on < 0) {
         const char *v = getenv("RECOMP_ROLLBACK_MIXWATCH");
         on = v && *v ? *v != '0' : mixmask_keep() || getenv("RECOMP_ROLLBACK_WRITERS") || rollback_soak_diff_on();
@@ -2980,8 +3079,7 @@ void rollback_check_emitters(const char *where)
 }
 
 #else
-/* Rollback needs the page-protection save/load of the guest's memory, which is Windows only so far:
- * off on other systems (rollback_enabled() 0, so a room there runs lockstep). */
+/* No save states in this build (macOS, or online play left out): rollback_enabled() is 0, so a room runs lockstep. */
 void (*rollback_crash_cb)(void);
 void rollback_keep_sound_globals_once(void) {}
 void rollback_check_emitters(const char *where) { (void)where; }
@@ -3010,6 +3108,7 @@ unsigned rollback_dynamic_loads(void) { return 0; }
 void rollback_check_alloc(uint32_t caller, uint32_t size, uint32_t block) { (void)caller; (void)size; (void)block; }
 void rollback_check_tables(const char *where) { (void)where; }
 void rollback_sound_context(int on) { (void)on; }
+extern int netplay_catching_up(void);
 int rollback_on_game_thread(void) { return netplay_catching_up(); }
 /* These stand in for game functions (recomp_lookup_manual): with rollback off they are those functions.
  * Empty, the sound engine's allocator handed out nothing and the boot crashed in the audio library
