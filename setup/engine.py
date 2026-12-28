@@ -35,15 +35,17 @@ HOST_PLATFORM = 'windows-x64' if IS_WINDOWS else 'macos-arm64' if IS_MACOS else 
 PRESET = 'win-x64-release' if IS_WINDOWS else 'posix-release'
 HD_SUPPORTED = IS_WINDOWS or IS_MACOS or IS_LINUX  # Direct3D 11 on Windows; Vulkan on macOS (v0.6.1) and Linux (v0.7.2)
 LAUNCHER_BUNDLE = 'Def Jam Recompiled.app'
-RUNTIME_FOLDERS = ('source/', 'python/') if IS_WINDOWS or IS_LINUX else ('source/', 'python/', 'tools/', 'deps/')
+RUNTIME_FOLDERS = ('source/', 'python/') if IS_WINDOWS else ('source/', 'python/', 'tools/', 'deps/')
 # Linux: the launcher script setup writes into the install folder, and the
 # desktop entries and Steam shortcut that point at it.
-LINUX_LAUNCHER = 'Def Jam Recompiled'
-LINUX_DESKTOP_ID = 'defjam-recompiled'
-LINUX_MARKER = 'X-DefJamRecompiled-Install'
+LINUX_LAUNCHER = 'FFNY-Online'
+LINUX_DESKTOP_ID = 'ffny-online'
+LINUX_MARKER = 'X-FFNY-Online-Install'
+# The AppImage the installation came from, kept in the install folder: the menu entry's Repair or remove, and
+# what an update of the game replaces (setup/linux/launcher.sh, src/app_linux).
+LINUX_SETUP_APP = 'FFNY-Online-Setup.AppImage'
 # Steam artwork for the non-Steam shortcut: grid file suffix -> file name. The "Fan Recomp" set in
 # branding/fan/steam comes first; whatever it lacks (hero) comes from branding/steam.
-STEAM_ART = {'p': 'portrait.png', '': 'wide.png', '_hero': 'hero.png', '_logo': 'logo.png'}
 APPLE_COMMAND_LINE_TOOLS_URL = 'https://developer.apple.com/documentation/xcode/installing-the-command-line-tools/'
 
 
@@ -353,6 +355,13 @@ def nearest_existing(path):
 # with less the build stopped part-way), so it is asked for up front. HD textures need 15 GB more
 # while they are made. The Windows wizard's folder check uses the same numbers (plan_folder).
 BUILD_SPACE = 16 * 1024**3
+# Linux with the compiler setup brings, measured on 2026-12-28: a new installation without the game files wrote 1.7 GB
+# (the source, Python, the compiler, the setup itself, 0.45 GB of objects); all of it stays, so an update compiles
+# only what changed. An update writes a second version beside the first, sharing the files that are the same.
+LINUX_BUILD_SPACE = 5 * 1024**3 // 2
+LINUX_UPDATE_SPACE = 3 * 1024**3 // 2
+LINUX_KEPT = 1700 * 1024**2
+USUAL_DUMP = 29 * 1024**3 // 10       # before the player has chosen one
 HD_SPACE = 15 * 1024**3
 # The Build Tools always go to the Windows drive, whatever folder the player chose for the game: the Visual Studio
 # Installer asked for 6.72 GB there and stopped on a player's full C: (ticket #333).
@@ -366,6 +375,9 @@ def dump_bytes(dump):
 
 def space_needed(dump_size, hd, same_drive):
     """(free space the install drive needs, free space the data drive needs)."""
+    if IS_LINUX:
+        build = LINUX_BUILD_SPACE if dump_size else LINUX_UPDATE_SPACE
+        return build, dump_size + 1024**3 // 4 + (HD_SPACE if hd else 0) + (build if same_drive else 0)
     data = dump_size + 1024**3 + (HD_SPACE if hd else 0) + (BUILD_SPACE if same_drive else 0)
     return BUILD_SPACE, data
 
@@ -506,6 +518,7 @@ class Engine:
                 [str(self.version_root / 'python/bin'), str(self.version_root / 'tools/bin'),
                  '/usr/bin', '/bin', '/usr/sbin', '/sbin'])
             self.python = self.version_root / 'python/bin/python3'
+        self.bundled = False            # Linux: the payload's own compiler and libraries (the default)
         self.container_image = None     # Linux: the build container, when the host has no toolchain
         self.log = None
 
@@ -638,8 +651,14 @@ class Engine:
             destination = self.version_root / safe_relative(name)
             if not destination.is_file() or digest(destination) != sha:
                 destination.parent.mkdir(parents=True, exist_ok=True)
-                # copy, not copyfile: the bundled interpreter and tools keep their execute bit.
+                if self.link_unchanged(name, sha, destination):
+                    continue
+                # A new file, never written through a link another version shares. copy, not copyfile: the
+                # bundled interpreter and tools keep their execute bit.
+                destination.unlink(missing_ok=True)
                 shutil.copy(self.payload / name, destination)
+                if not IS_WINDOWS:
+                    destination.chmod(destination.stat().st_mode | 0o200)   # the AppImage's files are read-only
         previous = self.install / 'installed.json'
         if previous.is_file():
             old = Path(json.loads(previous.read_text(encoding='utf-8'))['source']).resolve()
@@ -677,9 +696,30 @@ class Engine:
                 self.event('Earlier ' + relative + ' not reused: ' + str(ex))
         self.keep_unchanged_times(old.parent)
 
+    def link_unchanged(self, name, sha, destination):
+        """Linux: Python, the compiler and the libraries (0.5 GB) are the same files from version to version;
+        the new version gets them as hard links to the installed one's, which also keeps their times."""
+        if not IS_LINUX or not name.startswith(('python/', 'tools/', 'deps/')):
+            return False
+        if not hasattr(self, 'installed_root'):
+            self.installed_root = None
+            with contextlib.suppress(OSError, ValueError, KeyError, TypeError):
+                root = Path(json.loads((self.install / 'installed.json').read_text(encoding='utf-8'))['source']).parent
+                if root != self.version_root and (self.install / 'versions') in root.parents:
+                    self.installed_root = root
+        old = self.installed_root / safe_relative(name) if self.installed_root else None
+        try:
+            if old is None or not old.is_file() or digest(old) != sha:
+                return False
+            destination.unlink(missing_ok=True)
+            os.link(old, destination)
+            return True
+        except OSError:                     # another file system, or links refused: copied as usual
+            return False
+
     def keep_unchanged_times(self, old_root):
         """A file the new version ships byte for byte as the old one had it takes the old
-        file's modification time. Windows builds share one build folder across versions
+        file's modification time. Builds share one build folder across versions
         (pipeline): Ninja then recompiles only what really changed -- usually a few
         files, where every update used to rebuild all 92 MB of generated code."""
         kept = 0
@@ -915,12 +955,67 @@ class Engine:
                 ' && pacman -Scc --noconfirm\n'
                 'ENV CC=clang CXX=clang++\n')
 
+    def bundled_toolchain(self):
+        """The payload's Zig, CMake, Ninja and libraries or None if it carries none. Reached through
+        <install>/work once that link is there: the same paths for every version, so an update compiles only
+        what changed."""
+        root = self.stable_root()
+        tools, deps = root / 'tools', root / 'deps'
+        needed = [tools / 'bin' / name for name in ('zig-cc', 'zig-c++', 'zig-ar', 'zig-ranlib', 'cmake', 'ninja')]
+        needed += [tools / 'zig/zig', deps / 'lib/libSDL3.a', deps / 'lib/libshaderc_combined.a',
+                   deps / 'lib/libcurl.a', deps / 'lib/libcrypto.a', deps / 'link/libvulkan.so']
+        return (tools, deps) if all(path.is_file() for path in needed) else None
+
+    def bundled_overrides(self):
+        """Everything from the payload, nothing from the computer: Zig's clang for glibc 2.31, static SDL3,
+        shaderc, curl and OpenSSL, the Vulkan headers, and a stub loader to link against. The game names libvulkan.so.1 and has
+        no run path, so the computer's own loader is the one it opens."""
+        tools, deps = self.bundled_toolchain()
+        return [f'-DCMAKE_C_COMPILER={tools}/bin/zig-cc', f'-DCMAKE_CXX_COMPILER={tools}/bin/zig-c++',
+                f'-DCMAKE_AR={tools}/bin/zig-ar', f'-DCMAKE_RANLIB={tools}/bin/zig-ranlib',
+                f'-DCMAKE_MAKE_PROGRAM={tools}/bin/ninja', f'-DCMAKE_PREFIX_PATH={deps}',
+                '-DCMAKE_FIND_USE_CMAKE_SYSTEM_PATH=OFF', '-DCMAKE_FIND_USE_SYSTEM_ENVIRONMENT_PATH=OFF',
+                f'-DVulkan_LIBRARY={deps}/link/libvulkan.so', f'-DVulkan_INCLUDE_DIR={deps}/include',
+                f'-DCURL_DIR={deps}/lib/cmake/CURL', f'-DOPENSSL_ROOT_DIR={deps}', '-DOPENSSL_USE_STATIC_LIBS=ON',
+                f'-DOPENSSL_INCLUDE_DIR={deps}/include', f'-DOPENSSL_CRYPTO_LIBRARY={deps}/lib/libcrypto.a',
+                f'-DOPENSSL_SSL_LIBRARY={deps}/lib/libssl.a',
+                f'-DSHADERC_LIBRARY={deps}/lib/libshaderc_combined.a', f'-DSHADERC_INCLUDE_DIR={deps}/include',
+                '-DCMAKE_SKIP_RPATH=ON']
+
+    def toolchain_bundled(self):
+        self.link_work()
+        tools, _ = self.bundled_toolchain()
+        # Zig compiles its C and C++ runtimes and the glibc 2.31 symbol stubs once, into this folder.
+        cache = self.install / 'build-cache/zig'
+        cache.mkdir(parents=True, exist_ok=True)
+        self.env['ZIG_GLOBAL_CACHE_DIR'] = self.env['ZIG_LOCAL_CACHE_DIR'] = str(cache)
+        probe = self.version_root / 'toolchain-check'
+        probe.mkdir(parents=True, exist_ok=True)
+        (probe / 'check.cpp').write_text('#include <string>\nint main() { return std::string("ok").size() != 2; }\n',
+                                         encoding='utf-8')
+        try:
+            self.run([tools / 'bin/zig-c++', '-o', probe / 'check', probe / 'check.cpp'])
+            self.run([probe / 'check'])
+        except SetupError as ex:
+            if ex.code == 6:
+                raise
+            raise SetupError('The build tools that came with setup do not work on this computer; see the setup log', 3) from ex
+        shutil.rmtree(probe, ignore_errors=True)
+        self.bundled = True
+        version = self.run([tools / 'zig/zig', 'version'], capture=True).strip()
+        self.event('Building with the compiler that came with setup (Zig ' + version + ')')
+        self.record_toolchain('bundled:zig-' + version)
+
     def toolchain_linux(self):
         choice = getattr(self.args, 'toolchain', 'auto') or 'auto'
         self.event('Checking the build toolchain')
         if platform.machine() not in ('x86_64', 'AMD64'):
             raise SetupError('This setup supports x86-64 Linux only', 3)
         problem = None
+        if choice == 'bundled' or (choice == 'auto' and self.bundled_toolchain()):
+            if not self.bundled_toolchain():
+                raise SetupError('This setup carries no build tools of its own; run it with --toolchain auto', 3)
+            return self.toolchain_bundled()
         if choice in ('auto', 'host'):
             problem = self.host_toolchain_problem()
             if problem is None:
@@ -957,11 +1052,29 @@ class Engine:
         self.record_toolchain('container:' + self.container_image)
 
     def record_toolchain(self, identity):
-        """A build tree belongs to one compiler: switching between host and container starts it afresh."""
-        note = self.version_root / 'toolchain.txt'
-        if note.is_file() and note.read_text(encoding='utf-8') != identity:
-            shutil.rmtree(self.source / 'build' / PRESET, ignore_errors=True)
-        note.write_text(identity, encoding='utf-8')
+        """A build tree belongs to one compiler: another one (or another version of it) starts it afresh. The
+        note lies beside the build folder, which with the bundled compiler every version shares."""
+        shared = self.install / 'build-cache'
+        for note, tree in ((self.version_root / 'toolchain.txt', self.source / 'build' / PRESET),
+                           (shared / 'toolchain.txt', shared / PRESET)):
+            if note.parent == shared and not self.bundled:
+                continue
+            if note.is_file() and note.read_text(encoding='utf-8') != identity:
+                shutil.rmtree(tree, ignore_errors=True)
+            note.parent.mkdir(parents=True, exist_ok=True)
+            note.write_text(identity, encoding='utf-8')
+
+    def stable_root(self):
+        """Linux: <install>/work while it points at this version, else this version's own folder."""
+        work = self.install / 'work'
+        return work if work.is_symlink() and work.resolve() == self.version_root.resolve() else self.version_root
+
+    def link_work(self):
+        """Linux: <install>/work -> this version, replaced in one step."""
+        pending = self.install / 'work.new'
+        pending.unlink(missing_ok=True)
+        pending.symlink_to(self.version_root, target_is_directory=True)
+        os.replace(pending, self.install / 'work')
 
     def in_container(self, argv, cwd):
         """argv run in the build container, with the install and data folders at their own paths."""
@@ -975,8 +1088,9 @@ class Engine:
                 *map(str, argv)]
 
     def check_host_runtime(self):
-        """The game runs on this computer's own SDL3, Vulkan loader and shaderc: say so now if one is missing."""
-        executable = self.source / 'build' / PRESET / 'defjam_recomp'
+        """The game runs on this computer's C library and Vulkan loader (and, built with the computer's own
+        compiler or in the container, its SDL3 and shaderc): say so now if one is missing."""
+        executable = self.executable()
         result = subprocess.run(['ldd', '-r', str(executable)], capture_output=True, text=True, env=self.env)
         problems = sorted({line.strip() for line in (result.stdout + result.stderr).splitlines()
                            if 'not found' in line or 'undefined symbol' in line})
@@ -985,7 +1099,8 @@ class Engine:
                 self.log.write('Runtime check:\n' + result.stdout + result.stderr)
             raise SetupError('The game was built but cannot run on this computer: ' +
                              '; '.join(problems[:4] or ['ldd failed']) +
-                             '. It needs SDL3 3.2 or newer, the Vulkan loader and shaderc.', 3)
+                             ('. It needs the Vulkan loader (libvulkan.so.1), which comes with the graphics driver.' if self.bundled else
+                              '. It needs SDL3 3.2 or newer, the Vulkan loader and shaderc.'), 3)
 
     def toolchain(self, provisioned=False):
         if IS_LINUX:
@@ -1164,13 +1279,13 @@ class Engine:
         self.run(['powershell.exe', '-NoProfile', '-Command',
                   "New-Item -ItemType Junction -Path $env:DEFJAM_SETUP_LINK -Target $env:DEFJAM_SETUP_TARGET -ErrorAction Stop | Out-Null"])
 
-    def imgui_override(self):
+    def imgui_override(self, source=None):
         """Dear ImGui (the launcher and overlay) built from the payload's inventoried source."""
         deps = json.loads((self.payload / 'dependencies.json').read_text())
         imgui = [d for d in deps if '/imgui/' in d.get('source_dir', '').replace('\\', '/') + '/']
         if len(imgui) != 1:
             raise SetupError('The setup payload has no Dear ImGui source', 2)
-        return f'-DFETCHCONTENT_SOURCE_DIR_IMGUI={self.source / imgui[0]["source_dir"]}'
+        return f'-DFETCHCONTENT_SOURCE_DIR_IMGUI={(source or self.source) / imgui[0]["source_dir"]}'
 
     def pipeline(self):
         state = load_module('setup_pipeline_state', self.source / 'scripts/pipeline-state.py')
@@ -1192,7 +1307,20 @@ class Engine:
             if action == 'analyze':
                 argv += ['--data', self.data]
             elif action == 'build':
-                if IS_WINDOWS:
+                if IS_LINUX and self.bundled:
+                    # One build folder for every version, reached through one stable path (<install>/work,
+                    # as on Windows below), so an update compiles only what changed.
+                    cache = self.install / 'build-cache'
+                    link = self.source / 'build'
+                    if os.path.lexists(link) and not link.is_symlink():
+                        os.replace(link, self.source / ('build.old-' + str(int(time.time()))))
+                    if not link.is_symlink():
+                        link.symlink_to(cache, target_is_directory=True)
+                    self.link_work()
+                    build_dir = self.install / 'work/source'
+                    # The logical path, not the one the link leads to, is what CMake writes everywhere.
+                    self.env['PWD'] = str(build_dir)
+                elif IS_WINDOWS:
                     # The shared build folder must be in place before anything writes into
                     # <source>\build (begin-build below creates it otherwise).
                     cache = self.install / 'build-cache'
@@ -1211,6 +1339,8 @@ class Engine:
                     # The system's (or the build container's) SDL3, Vulkan and shaderc; Dear
                     # ImGui from the payload, since the container builds without a network.
                     overrides = [self.imgui_override()]
+                    if self.bundled:
+                        overrides = [self.imgui_override(build_dir), *self.bundled_overrides()]
                 elif IS_WINDOWS:
                     # One build folder for every version, reached through one stable path, so CMake
                     # and Ninja see the same tree from update to update and rebuild only what
@@ -1240,18 +1370,19 @@ class Engine:
                                  f'-DCMAKE_PREFIX_PATH={prefix}', f'-DVulkan_LIBRARY={prefix}/lib/libMoltenVK.dylib',
                                  f'-DVulkan_INCLUDE_DIR={prefix}/include', '-DCMAKE_FIND_USE_CMAKE_SYSTEM_PATH=OFF',
                                  '-DCMAKE_OSX_ARCHITECTURES=arm64']
-                build_cwd = build_dir if IS_WINDOWS else self.source
+                shared = IS_WINDOWS or (IS_LINUX and self.bundled)
+                build_cwd = build_dir if shared else self.source
                 self.run(self.in_container(['cmake', '--preset', PRESET, '-DDEFJAM_BUILD_GAME=ON', *overrides],
                                            self.source), cwd=build_cwd)
                 build = self.in_container(['cmake', '--build', '--preset', PRESET, '--target', 'defjam_recomp'], self.source)
-                if IS_WINDOWS:
+                if shared:
                     self.build_shared(build, build_cwd, cache)
                 else:
                     self.run(build, cwd=build_cwd, progress=True)
                 self.run([self.python, self.source / 'scripts/pipeline-state.py', 'record-build',
                           '--preset', PRESET], cwd=self.source)
                 verify()
-                if IS_WINDOWS:
+                if shared:
                     self.place_executable()
                 if IS_LINUX:
                     self.check_host_runtime()
@@ -1262,13 +1393,13 @@ class Engine:
                 self.keep_generated_times()
 
     def build_shared(self, build, cwd, cache):
-        """Windows: the build in the folder every version shares. Ninja goes by file times, so what an
+        """Windows, and Linux with the bundled compiler: the build in the folder every version shares. Ninja goes by file times, so what an
         earlier build left is good for the version it was made from and for the one that follows it
         (keep_unchanged_times). After a step back to an older version, or a failed attempt with another
         one, old objects look newer than the source: 213 missing functions at the link, and every later
         setup failed too. Then everything is compiled again."""
         clean = ['cmake', '--build', '--preset', PRESET, '--target', 'clean']
-        reused = any((cache / PRESET).glob('CMakeFiles/defjam_recomp.dir/**/*.obj'))
+        reused = any((cache / PRESET).glob('CMakeFiles/defjam_recomp.dir/**/*' + ('.obj' if IS_WINDOWS else '.o')))
         note = cache / (PRESET + '.versions')           # the versions built here, the latest last
         try:
             built = note.read_text(encoding='utf-8').split()
@@ -1315,26 +1446,27 @@ class Engine:
         self.event('Generated code: ' + str(kept) + ' files unchanged since the previous version')
 
     def place_executable(self):
-        """Windows: this version's own copy of the game, <source>\\bin, which the receipt names.
+        """This version's own copy of the game, <source>/bin, which the receipt names.
         The shared build folder's executable is overwritten by the next update's build; a copy
         per version lets the old version keep running (an update from its launcher) and stay
         playable if the new build fails."""
         built = self.source / 'build' / PRESET
         bin_dir = self.source / 'bin'
         bin_dir.mkdir(parents=True, exist_ok=True)
-        for name in ('defjam_recomp.exe', 'defjam_recomp.pdb'):
+        names = ('defjam_recomp.exe', 'defjam_recomp.pdb') if IS_WINDOWS else ('defjam_recomp',)
+        for name in names:
             if (built / name).is_file():
                 pending = bin_dir / (name + '.new')
                 shutil.copy2(built / name, pending)
                 os.replace(pending, bin_dir / name)
-        if not (bin_dir / 'defjam_recomp.exe').is_file():
+        if not (bin_dir / names[0]).is_file():
             raise SetupError('The build produced no game executable', 4)
 
     def executable(self):
-        """The receipt's executable: this version's own copy when the build placed one (Windows),
+        """The receipt's executable: this version's own copy when the build placed one (place_executable),
         otherwise the build folder's, as before."""
         name = 'defjam_recomp.exe' if IS_WINDOWS else 'defjam_recomp'
-        if IS_WINDOWS and (self.source / 'bin' / name).is_file():
+        if (self.source / 'bin' / name).is_file():
             return self.source / 'bin' / name
         return self.source / 'build' / PRESET / name
 
@@ -1409,7 +1541,7 @@ class Engine:
         return bundle
 
     def install_launcher_linux(self, receipt):
-        """The launcher script, a menu entry, a desktop shortcut and, if asked, a Steam shortcut."""
+        """The script that starts the game, a menu entry and a desktop icon (Steam: steam_shortcuts.py, on request)."""
         template = (self.payload / 'launcher/launcher.sh').read_text(encoding='utf-8')
         script = template
         for key in ('source', 'data', 'executable'):
@@ -1422,7 +1554,7 @@ class Engine:
         pending.chmod(0o755)
         os.replace(pending, launcher)
         icon = self.install / (LINUX_LAUNCHER + '.png')
-        icon_source = self.source / 'branding/icon/png/defjam-256.png'
+        icon_source = self.source / 'ffny-branding/icon-256.png'
         if icon_source.is_file():
             shutil.copyfile(icon_source, icon)
         else:
@@ -1445,36 +1577,8 @@ class Engine:
                     shortcuts.append(str(place))
                 except OSError as ex:
                     self.event('Could not create ' + str(place) + ' (' + str(ex) + ')')
-        if getattr(self.args, 'steam_shortcut', False):
-            self.add_to_steam(launcher, receipt)
         receipt['shortcuts'] = shortcuts
         return launcher
-
-    def add_to_steam(self, launcher, receipt):
-        """Steam's own Add a Non-Steam Game, through the same steam:// request SteamOS's Dolphin uses."""
-        helper = shutil.which('steamos-add-to-steam')
-        steam = shutil.which('steam')
-        if not (helper or steam) or subprocess.run(['pgrep', '-x', 'steam'], stdout=subprocess.DEVNULL).returncode:
-            self.event('Steam is not running; add ' + str(launcher) + ' to Steam with "Add a Non-Steam Game"')
-            return
-        try:
-            if find_steam_shortcut(launcher)[0] is not None:
-                # A repair or update: Steam would add a second entry for the same launcher.
-                self.event('The game is already in your Steam library')
-            elif helper:
-                self.run([helper, launcher])
-                self.event('Asked Steam to add the game to your library')
-            else:
-                Path('/tmp/addnonsteamgamefile').touch()
-                self.run([steam, 'steam://addnonsteamgame/' + urllib.parse.quote(str(launcher), safe='')])
-                self.event('Asked Steam to add the game to your library')
-            previous = self.install / 'installed.json'
-            owned = json.loads(previous.read_text(encoding='utf-8')).get('steam_art', []) if previous.is_file() else []
-            receipt['steam_art'] = place_steam_art(self.source, launcher, owned, self.event)
-        except SetupError as ex:
-            if ex.code == 6:
-                raise
-            self.event('Steam did not take the shortcut; add ' + str(launcher) + ' with "Add a Non-Steam Game"')
 
     def activate(self):
         self.event('Creating launch shortcuts and install receipt')
@@ -1556,9 +1660,9 @@ class Engine:
         if getattr(self.args, 'hd_textures', False) and not HD_SUPPORTED:
             raise SetupError('HD textures are not supported on this platform yet', 2)
         self.data.mkdir(parents=True, exist_ok=True)
-        # From the running game's launcher (--allow-running, Windows) the game holds play.lock; the
+        # From the running game's launcher (--allow-running) the game holds play.lock; the
         # update builds a new version beside it and touches nothing the running one uses.
-        playing = (contextlib.nullcontext() if IS_WINDOWS and getattr(self.args, 'allow_running', False)
+        playing = (contextlib.nullcontext() if (IS_WINDOWS or IS_LINUX) and getattr(self.args, 'allow_running', False)
                    else game_lock(self.install))
         with install_lock(self.install), install_lock(self.data), playing:
             log_path = Path(self.args.log) if self.args.log else self.install / 'logs' / time.strftime('setup-%Y%m%d-%H%M%S.log')
@@ -1591,7 +1695,7 @@ class Engine:
                     same_drive = os.stat(nearest_existing(self.install)).st_dev == os.stat(nearest_existing(self.data)).st_dev
                 required, data_required = space_needed(dump_size, getattr(self.args, 'hd_textures', False), same_drive)
                 if shutil.disk_usage(nearest_existing(self.install)).free < required:
-                    raise SetupError('At least 16 GB free space is required on the install drive (the game is compiled on your PC); free some space and run setup again', 2)
+                    raise SetupError(f'At least {format_bytes(required)} free space is required on the install drive (the game is compiled on your PC); free some space and run setup again', 2)
                 if shutil.disk_usage(nearest_existing(self.data)).free < data_required:
                     raise SetupError('Insufficient free space on the data drive', 2)
                 self.stage('source')
@@ -1672,126 +1776,18 @@ def desktop_entry(launcher, install, icon=None):
     def quoted(path):
         # Desktop Entry Exec quoting: a double-quoted argument with " ` $ \ escaped.
         return '"' + re.sub(r'(["`$\\])', r'\\\1', str(path)) + '"'
-    return ('[Desktop Entry]\nType=Application\nName=Def Jam Recompiled\n'
-            'Comment=Def Jam: Fight for NY, built on this computer from your own copy\n'
+    manage = quoted(Path(install) / LINUX_SETUP_APP)
+    return ('[Desktop Entry]\nType=Application\nName=FFNY Online\n'
+            'Comment=Def Jam: Fight for NY online, built on this computer from your own copy\n'
             'Exec=' + quoted(launcher) + '\nIcon=' + (str(icon) if icon else 'applications-games')
             + '\nTerminal=false\nCategories=Game;\nStartupWMClass=' + LINUX_DESKTOP_ID + '\n'
-            + LINUX_MARKER + '=' + str(install) + '\n')
+            + LINUX_MARKER + '=' + str(install) + '\n'
+            + 'Actions=manage;\n\n[Desktop Action manage]\nName=Repair or remove\nExec=' + manage + ' --manage\n')
 
 
-def parse_binary_vdf(data):
-    """Steam's binary VDF (shortcuts.vdf): nested maps of strings and integers."""
-    def node(pos):
-        out = {}
-        while pos < len(data):
-            kind = data[pos]
-            pos += 1
-            if kind == 8:
-                return out, pos
-            end = data.index(b'\0', pos)
-            key = data[pos:end].decode('utf-8', 'replace')
-            pos = end + 1
-            if kind == 0:
-                out[key], pos = node(pos)
-            elif kind == 1:
-                end = data.index(b'\0', pos)
-                out[key] = data[pos:end].decode('utf-8', 'replace')
-                pos = end + 1
-            elif kind == 2:
-                out[key] = struct.unpack_from('<I', data, pos)[0]
-                pos += 4
-            elif kind == 7:
-                out[key] = struct.unpack_from('<Q', data, pos)[0]
-                pos += 8
-            else:
-                raise ValueError('unsupported VDF value type %d' % kind)
-        raise ValueError('unterminated VDF map')
-    parsed, _ = node(0)
-    return parsed
-
-
-def steam_userdata_folders():
-    """Every Steam user's folder on this account: the native install, the symlink and Flatpak Steam."""
-    data_home = Path(os.environ.get('XDG_DATA_HOME') or Path.home() / '.local/share')
-    found = []
-    for root in (data_home / 'Steam', Path.home() / '.steam/steam',
-                 Path.home() / '.var/app/com.valvesoftware.Steam/.local/share/Steam'):
-        with contextlib.suppress(OSError):
-            for entry in sorted((root / 'userdata').iterdir()):
-                if entry.name.isdigit() and entry.name != '0' and entry.resolve() not in [f.resolve() for f in found]:
-                    found.append(entry)
-    return found
-
-
-def find_steam_shortcut(launcher, folders=None):
-    """(appid, user folder) of the non-Steam shortcut that runs `launcher`, or (None, None).
-    The appid is read back from Steam's own file: sources disagree on how it is computed."""
-    best = (None, None, -1)
-    for folder in steam_userdata_folders() if folders is None else folders:
-        vdf = Path(folder) / 'config/shortcuts.vdf'
-        try:
-            entries = parse_binary_vdf(vdf.read_bytes()).get('shortcuts', {})
-            stamp = vdf.stat().st_mtime
-        except (OSError, ValueError, struct.error):
-            continue
-        for entry in entries.values():
-            exe = next((v for k, v in entry.items() if k.lower() == 'exe'), '')
-            appid = next((v for k, v in entry.items() if k.lower() == 'appid'), None)
-            if isinstance(exe, str) and exe.strip('"') == str(launcher) and isinstance(appid, int) and stamp > best[2]:
-                best = (appid & 0xFFFFFFFF, Path(folder), stamp)
-    return best[0], best[1]
-
-
-def place_steam_art(source, launcher, owned=(), event=print, timeout=20.0, folders=None):
-    """Copy the portrait and wide capsules, the hero and the logo into the shortcut's grid folder,
-    named by its appid. Waits for Steam to write the shortcut; never overwrites art the player chose.
-    Returns the files placed (or already ours)."""
-    art_folders = [Path(source) / 'branding/fan/steam', Path(source) / 'branding/steam']
-    deadline = time.monotonic() + timeout
-    while True:
-        appid, folder = find_steam_shortcut(launcher, folders)
-        if appid is not None:
-            break
-        if time.monotonic() >= deadline:
-            event('Steam has not written the shortcut yet, so its artwork was not placed; '
-                  'run setup again with --steam-art once it shows in your library')
-            return []
-        time.sleep(1)
-    grid = folder / 'config/grid'
-    grid.mkdir(parents=True, exist_ok=True)
-    placed = []
-    for suffix, name in STEAM_ART.items():
-        origin = next((f / name for f in art_folders if (f / name).is_file()), None)
-        target = grid / (str(appid) + suffix + '.png')
-        if origin is None:
-            continue
-        if target.exists() and str(target) not in owned and digest(target) != digest(origin):
-            event('Left ' + str(target) + ' alone: it is your own artwork')
-            continue
-        pending = target.with_name(target.name + '.new')
-        shutil.copyfile(origin, pending)
-        os.replace(pending, target)
-        placed.append(str(target))
-    event('Steam artwork placed in ' + str(grid) + '; restart Steam, or switch to Gaming Mode, to see it')
-    return placed
-
-
-def apply_steam_art(install):
-    """--steam-art: the artwork for a shortcut that was added after setup finished."""
-    root = Path(install).resolve()
-    receipt_file = root / 'installed.json'
-    if not IS_LINUX or not receipt_file.is_file():
-        raise SetupError('Steam artwork needs an installation made by the Linux setup', 2)
-    receipt = json.loads(receipt_file.read_text(encoding='utf-8'))
-    placed = place_steam_art(receipt['source'], root / LINUX_LAUNCHER, receipt.get('steam_art', []), timeout=3.0)
-    if not placed:
-        raise SetupError('No Steam shortcut for ' + str(root / LINUX_LAUNCHER) + ' was found; add it to Steam first', 2)
-    receipt['steam_art'] = placed
-    write_json(receipt_file, receipt)
-    return 0
-
-
-def uninstall(install):
+def uninstall(install, remove_data=False):
+    """remove_data (Linux): the extracted game files, saves and settings go too, but only from a data folder
+    this setup filled (extraction-state.json); the player's own disc image lies outside it by contract."""
     root = Path(install).resolve()
     receipt_file = root / 'installed.json'
     if not receipt_file.is_file() or root == Path(root.anchor):
@@ -1808,20 +1804,26 @@ def uninstall(install):
         for name in ('installed.ini', 'installed.json', 'DefJamLauncher.exe'):
             (root / name).unlink(missing_ok=True)
         if IS_LINUX:
-            (root / LINUX_LAUNCHER).unlink(missing_ok=True)
-            (root / (LINUX_LAUNCHER + '.png')).unlink(missing_ok=True)
-            for name in receipt.get('steam_art', []):
-                art = Path(name)
-                if art.parent.name == 'grid' and art.is_file() and not art.is_symlink():
-                    art.unlink()   # the artwork this setup placed for its Steam shortcut
+            for name in (LINUX_LAUNCHER, LINUX_LAUNCHER + '.png', LINUX_SETUP_APP, 'update-trial', 'restart',
+                         'beta-auto.txt', 'steam.json', 'work'):
+                (root / name).unlink(missing_ok=True)
+            for name in ('build-cache', 'rollback', 'update'):
+                if (root / name).is_dir() and not (root / name).is_symlink():
+                    shutil.rmtree(root / name)
             # Only entries this installation made and recorded, and only if they still name it.
             for name in receipt.get('shortcuts', []):
                 shortcut = Path(name)
                 if shortcut.is_file() and not shortcut.is_symlink() and \
                         (LINUX_MARKER + '=' + str(root)) in shortcut.read_text(encoding='utf-8', errors='replace'):
                     shortcut.unlink()
-            print('Application removed. Dump, saves, settings and logs were preserved. A Steam shortcut, '
-                  'if you added one, stays in Steam until you remove it there.', flush=True)
+            data = Path(receipt['data'])
+            if remove_data and (data / 'extraction-state.json').is_file() and not data.is_symlink():
+                shutil.rmtree(data)
+                print('Application, game files, saves and settings removed.', flush=True)
+            else:
+                print('Application removed. Dump, saves, settings and logs were preserved.', flush=True)
+            if not any(p.name not in {'logs', 'setup.lock', 'play.lock', 'setup-owner.json'} for p in root.iterdir()):
+                shutil.rmtree(root)
             return
         if not IS_WINDOWS:
             bundle = root / LAUNCHER_BUNDLE
@@ -2191,11 +2193,46 @@ def fixed_drives():
     return drives
 
 
+def linux_media():
+    """SD cards, USB sticks and other drives, where Linux desktops and SteamOS mount them:
+    /run/media/<user>/<name> (SteamOS's SD card also as /run/media/<name>), /media/<user>/<name>, /mnt/<name>."""
+    places = []
+    for top in (Path('/run/media'), Path('/media'), Path('/mnt')):
+        with contextlib.suppress(OSError):
+            for entry in sorted(top.iterdir()):
+                if not entry.is_dir() or entry.is_symlink():
+                    continue
+                inner = []
+                if not os.path.ismount(entry):          # the user's folder: the drives are in it
+                    with contextlib.suppress(OSError):
+                        inner = [p for p in sorted(entry.iterdir()) if p.is_dir() and os.path.ismount(p)]
+                places += inner or [entry]
+    return places
+
+
+def xdg_folder(name, fallback):
+    """The player's own Downloads, Desktop or Documents folder, which carries its name in their language."""
+    with contextlib.suppress(OSError, subprocess.SubprocessError):
+        answer = subprocess.run(['xdg-user-dir', name], capture_output=True, text=True, timeout=5)
+        folder = Path(answer.stdout.strip() or '/')
+        if answer.returncode == 0 and folder.is_absolute() and folder not in (Path('/'), Path.home()):
+            return folder
+    return Path.home() / fallback
+
+
 def default_search_roots():
     """(folder, depth) pairs: the player's own folders deep, each fixed drive's top shallow, and
     the usual game folders on each drive deep. xemu's last disc is looked at too."""
     roots = []
     home = Path.home()
+    if IS_LINUX:
+        roots = [(xdg_folder(n, f), 3) for n, f in (('DOWNLOAD', 'Downloads'), ('DESKTOP', 'Desktop'), ('DOCUMENTS', 'Documents'))]
+        media = linux_media()
+        for place in media:
+            roots.append((place, 1))
+        for place in [home, *media]:
+            roots += [(place / name, 3) for name in GAME_FOLDER_NAMES]
+        return roots + [(home, 1)]
     for guid, fallback in (('374DE290-123F-4565-9164-39C4925E467B', 'Downloads'),
                            ('B4BFCC3A-DB2C-424C-B029-7FE99A87C641', 'Desktop'),
                            ('FDD39AD0-238F-46AF-ADB4-6C85480369C7', 'Documents')):
@@ -2315,6 +2352,7 @@ def folder_location_problem(folder):
     return None
 
 
+OWN_FOLDER = 'FFNY-Online' if IS_LINUX else 'FFNY Online'
 UNSAFE_PATH_CHARACTERS = set(';%!^&\'`')
 
 
@@ -2356,6 +2394,8 @@ def drive_free(path):
 def suggest_folder(needed):
     """An earlier installation's folder, or <the fixed NTFS drive with the most free space>:/Games/FFNY Online.
     A drive that cannot be read (Windows error 1450 and the like) is skipped and logged."""
+    if IS_LINUX:
+        return suggest_folder_linux(needed)
     places = [Path(os.environ['LOCALAPPDATA']) / 'DefJamRecompiled'] if os.environ.get('LOCALAPPDATA') else []
     drives = fixed_drives()
     places += [d / 'Games/FFNY Online' for d in drives] + [d / 'FFNY Online' for d in drives]
@@ -2389,6 +2429,26 @@ def suggest_folder(needed):
     return folder
 
 
+def suggest_folder_linux(needed):
+    """An earlier installation's folder (location.json, written by the setup's window), else ~/Games/FFNY-Online,
+    or an SD card or other drive when only that has the room."""
+    data_home = Path(os.environ.get('XDG_DATA_HOME') or Path.home() / '.local/share')
+    with contextlib.suppress(OSError, ValueError, KeyError, TypeError):
+        base = Path(json.loads((data_home / 'FFNY-Online/location.json').read_text(encoding='utf-8'))['base'])
+        if existing_install(base):
+            return base
+    folder = Path.home() / 'Games' / OWN_FOLDER
+    if drive_free(folder) < needed:
+        drives = linux_drives(folder, needed)
+        if drives:
+            folder = Path(drives[0]['folder'])
+    number = 2
+    while folder.exists() and not is_ffny_folder(folder):
+        folder = folder.with_name(OWN_FOLDER + '-' + str(number))
+        number += 1
+    return folder
+
+
 def writable(folder):
     """Whether this user can create folders where the game goes, without admin rights. Leaves nothing behind."""
     try:
@@ -2400,6 +2460,47 @@ def writable(folder):
     return True
 
 
+def linux_drives(folder, needed):
+    """SD cards and other drives with room for the game that can run programs, the largest first; not the
+    one `folder` is on: [{folder, name, free}]."""
+    cards = set()
+    with contextlib.suppress(OSError):
+        for line in Path('/proc/mounts').read_text(encoding='utf-8').splitlines():
+            device, where = line.split(' ')[:2]
+            if device.startswith('/dev/mmcblk'):
+                cards.add(re.sub(r'\\([0-7]{3})', lambda m: chr(int(m.group(1), 8)), where))
+    found = []
+    for place in linux_media():
+        with contextlib.suppress(OSError):
+            free = shutil.disk_usage(place).free
+            if (free < needed or place.stat().st_dev == os.stat(nearest_existing(folder)).st_dev
+                    or not writable(place) or linux_folder_problem(place) or path_problem(place / OWN_FOLDER)):
+                continue
+            found.append({'folder': str(place / OWN_FOLDER), 'name': 'SD card' if str(place) in cards else place.name, 'free': free})
+    return sorted(found, key=lambda x: -x['free'])
+
+
+def linux_folder_problem(folder):
+    """(problem, fix) when a folder's drive cannot hold a built program: no links or no programs (a FAT or
+    exFAT stick, a drive mounted noexec). Tried out in the nearest folder that exists; leaves nothing behind."""
+    fix = 'Choose a folder in your home folder, or on a drive formatted by SteamOS'
+    try:
+        probe = Path(tempfile.mkdtemp(prefix='ffny-check-', dir=nearest_existing(folder)))
+    except OSError:
+        return None                         # the write check says so
+    try:
+        script = probe / 'run'
+        script.write_text('#!/bin/sh\nexit 0\n', encoding='utf-8')
+        script.chmod(0o755)
+        (probe / 'link').symlink_to('run')
+        subprocess.run([str(probe / 'link')], check=True, timeout=10)
+    except (OSError, subprocess.SubprocessError):
+        return 'This drive cannot run programs', fix
+    finally:
+        shutil.rmtree(probe, ignore_errors=True)
+    return None
+
+
 def plan_folder(folder=None, dump=None, hd=False):
     """Where the wizard installs: the folder (suggested when None), its install and data folders,
     and each check with a plain reason and fix when it fails. Nothing is created."""
@@ -2408,6 +2509,8 @@ def plan_folder(folder=None, dump=None, hd=False):
     if dump is not None:
         with contextlib.suppress(OSError):
             dump_size = dump_bytes(dump)
+    if IS_LINUX and not dump_size:
+        dump_size = USUAL_DUMP
     needed = space_needed(dump_size, hd, True)[1]
     suggested = folder is None
     folder = suggest_folder(needed) if folder is None else Path(folder)
@@ -2417,7 +2520,7 @@ def plan_folder(folder=None, dump=None, hd=False):
     if folder.name.casefold() == 'app' and (folder / 'installed.json').is_file():
         folder = folder.parent              # the app folder of an installation: the installation
     elif not suggested and folder.is_dir() and not is_ffny_folder(folder):
-        folder, adjusted = folder / 'FFNY Online', True     # a folder with other things in it: a new one inside
+        folder, adjusted = folder / OWN_FOLDER, True     # a folder with other things in it: a new one inside
     existing = existing_install(folder)
     install, data = existing if existing else (folder / 'app', folder / 'data')
     fallback = suggest_folder(needed)
@@ -2428,7 +2531,7 @@ def plan_folder(folder=None, dump=None, hd=False):
         checks.append({'id': key, 'ok': bool(ok), 'text': text, 'fix': '' if ok else fix})
 
     free = drive_free(folder)
-    drive = folder.anchor.rstrip('\\/') or str(folder)
+    drive = folder.anchor.rstrip('\\/') or ('this drive' if IS_LINUX else str(folder))
     if free >= needed:
         check('space', True, f'Enough free space on this drive ({format_bytes(free)} free, needs about {format_bytes(needed)})')
     else:
@@ -2440,9 +2543,10 @@ def plan_folder(folder=None, dump=None, hd=False):
     can_write = writable(folder)
     check('write', can_write, 'Setup can write here, no admin rights needed' if can_write else
           'Setup cannot write to this folder without admin rights', 'Choose a folder of your own' + hint + '.')
-    location = folder_location_problem(folder)
-    check('place', location is None, location or 'Not in OneDrive, Program Files or a system folder',
-          'Choose a folder outside it' + hint + '.')
+    if not IS_LINUX:
+        location = folder_location_problem(folder)
+        check('place', location is None, location or 'Not in OneDrive, Program Files or a system folder',
+              'Choose a folder outside it' + hint + '.')
     if dump is not None:
         dump_inside = inside_path(dump, folder)
         nested = dump_inside or (dump.is_dir() and inside_path(folder, dump))
@@ -2453,6 +2557,10 @@ def plan_folder(folder=None, dump=None, hd=False):
     if filesystem and filesystem.upper() not in ('NTFS', 'REFS'):
         check('drive', False, f'{drive} uses {filesystem}, which cannot hold the folder link the game needs',
               'Choose a folder on an NTFS drive' + hint + '.')
+    if IS_LINUX and can_write:
+        trouble = linux_folder_problem(folder)
+        if trouble:
+            check('drive', False, trouble[0], trouble[1] + '.')
     problem = path_problem(folder)
     if problem:
         check('path', False, problem, 'Choose a folder with a shorter, plain path' + hint + '.')
@@ -2462,7 +2570,7 @@ def plan_folder(folder=None, dump=None, hd=False):
         check('existing', True, 'FFNY Online is already here: setup updates it and keeps your saves')
     return {'folder': str(folder), 'install_dir': str(install), 'data_dir': str(data), 'existing': bool(existing),
             'adjusted': adjusted, 'suggested': suggested, 'ok': all(c['ok'] for c in checks), 'checks': checks,
-            'free': free, 'needed': needed}
+            'free': free, 'needed': needed, **({'kept': dump_size + LINUX_KEPT, 'drives': linux_drives(folder, needed)} if IS_LINUX else {})}
 
 
 def wizard_question(args):
@@ -2485,7 +2593,7 @@ def wizard_question(args):
         try:
             result = plan_folder(args.folder, args.dump, args.hd_textures)
         except (OSError, ValueError) as ex:
-            message = 'Windows could not read this folder: ' + str(ex)
+            message = ('Windows' if IS_WINDOWS else 'Setup') + ' could not read this folder: ' + str(ex)
             print('Setup stopped: ' + message, file=sys.stderr, flush=True)
             write_json(args.out, {'error': message})
             return 4
@@ -2501,7 +2609,7 @@ def main(argv=None):
     parser.add_argument('--reuse-extracted', action='store_true',
                         help='Update: build from the game files the installation already extracted (no --dump)')
     parser.add_argument('--allow-running', action='store_true',
-                        help='Update from the running game\'s launcher (Windows; the old version keeps its own copy)')
+                        help='Update from the running game\'s launcher (Windows, Linux; the old version keeps its own copy)')
     parser.add_argument('--install-dir')
     parser.add_argument('--data-dir')
     # The Windows wizard's questions (wizard_question); each answers into --out and installs nothing.
@@ -2517,12 +2625,16 @@ def main(argv=None):
     parser.add_argument('--no-desktop-shortcut', action='store_true', help='Create only the Start-menu shortcut')
     parser.add_argument('--install-prerequisites', action='store_true')
     parser.add_argument('--hd-textures', action='store_true', help='Generate and enable Lanczos 4x HD textures locally (extra time/space)')
-    parser.add_argument('--toolchain', choices=['auto', 'host', 'container'], default='auto',
-                        help='Linux: build with this computer\'s compiler, in the pinned build container, '
-                             'or whichever works (the default)')
-    parser.add_argument('--steam-shortcut', action='store_true', help='Linux: add the game to Steam')
-    parser.add_argument('--steam-art', action='store_true',
-                        help="Linux: place the Steam artwork for the installed game's existing shortcut")
+    parser.add_argument('--toolchain', choices=['auto', 'bundled', 'host', 'container'], default='auto',
+                        help='Linux: build with the compiler and libraries that came with setup (bundled; what auto '
+                             'does when the setup carries them), this computer\'s, or the pinned build container')
+    # Steam (setup/steam_shortcuts.py): exit 0, 2 (the answer says why) or 4 (Steam is running).
+    parser.add_argument('--steam', choices=['status', 'add', 'remove'], help="Linux: the game's entry in Steam")
+    parser.add_argument('--app-program', help='--steam: the program the entry starts')
+    parser.add_argument('--steam-record', help='--steam: where to note which artwork was placed')
+    parser.add_argument('--steam-result', help='--steam: write the answer (JSON) here')
+    parser.add_argument('--close-steam', action='store_true', help='--steam: close Steam for the change and start it again')
+    parser.add_argument('--remove-data', action='store_true', help='Linux, with --uninstall: saves and game files, too')
     parser.add_argument('--log')
     parser.add_argument('--status-file')
     parser.add_argument('--cancel-file')
@@ -2541,6 +2653,10 @@ def main(argv=None):
     try:
         if args.identify or args.find_games or args.plan_folder:
             return wizard_question(args)
+        if args.steam:
+            shortcuts = load_module('setup_steam_shortcuts', Path(__file__).resolve().parent / 'steam_shortcuts.py')
+            return shortcuts.command(args.steam, args.payload, args.app_program, args.steam_record,
+                                     args.steam_result, args.close_steam)
         if args.list_releases:
             listing = {'bundled': verify_payload(Path(args.payload))['version'], 'releases': []}
             if args.releases_file:
@@ -2564,10 +2680,8 @@ def main(argv=None):
                 args.reuse_extracted = True     # the game files this installation already extracted
         if args.uninstall:
             verify_payload(Path(args.payload))
-            uninstall(args.install_dir)
+            uninstall(args.install_dir, args.remove_data)
             return 0
-        if args.steam_art:
-            return apply_steam_art(args.install_dir)
         if (not args.dump and not args.reuse_extracted) or not args.data_dir:
             raise SetupError('--dump (or --reuse-extracted) and --data-dir are required for installation', 2)
         engine = Engine(args)

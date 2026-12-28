@@ -34,10 +34,10 @@ def test_the_toolchain_is_pinned_by_hash_and_commit():
     assert toolchain['ninja']['url'].startswith('https://github.com/ninja-build/ninja/releases/download/')
     for name in ('zig', 'cmake', 'ninja'):
         assert re.fullmatch('[0-9a-f]{64}', toolchain[name]['sha256'])
-    for name in ('shaderc', 'vulkan_headers'):
-        assert re.fullmatch('[0-9a-f]{40}', toolchain[name]['commit']) and toolchain[name]['tag']
-    # The same shaderc as the macOS payload's.
-    assert toolchain['shaderc'] == json.loads((ROOT / 'setup/dependencies-macos.json').read_text())['shaderc']
+    # The libraries' sources come as archives, each with its hash.
+    assert {'shaderc', 'curl', 'openssl'} <= {name.lower() for name in toolchain['sources']}
+    for pin in toolchain['sources'].values():
+        assert pin['url'].startswith('https://') and re.fullmatch('[0-9a-f]{64}', pin['sha256'])
 
 
 def zig_archive(path):
@@ -75,8 +75,9 @@ def test_zig_is_pruned_to_linux_glibc_and_wrapped_for_glibc_2_31(tmp_path, monke
         wrapper = tools / 'bin' / name
         assert os.name == 'nt' or wrapper.stat().st_mode & 0o111
         text = wrapper.read_text()
-        # Found next to itself wherever setup copied it, never by an absolute path.
-        assert 'here=$(dirname "$(readlink -f "$0")")' in text and '"$here/../zig/zig" ' in text
+        # Found next to itself wherever setup copied it, never by an absolute path; not resolved, so a build
+        # through <install>/work names the same compiler after an update.
+        assert 'here=${0%/*}' in text and '"$here/../zig/zig" ' in text
         assert str(tmp_path) not in text
     for name in ('zig-cc', 'zig-c++'):
         assert ('-target x86_64-linux-gnu.2.31 -fno-sanitize=all -include "$here/../include/glibc-symbols.h" "$@"'
@@ -101,8 +102,8 @@ def test_the_glibc_symbol_header_matches_the_pinned_zig():
 
 def bundled_payload(setup):
     for name in ('tools/bin/zig-cc', 'tools/bin/zig-c++', 'tools/bin/zig-ar', 'tools/bin/zig-ranlib',
-                 'tools/bin/cmake', 'tools/bin/ninja', 'tools/zig/zig', 'deps/lib/libSDL3.a',
-                 'deps/lib/libshaderc_combined.a', 'deps/link/libvulkan.so'):
+                 'tools/bin/cmake', 'tools/bin/ninja', 'tools/zig/zig', 'deps/lib/libSDL3.a', 'deps/lib/libcurl.a',
+                 'deps/lib/libcrypto.a', 'deps/lib/libshaderc_combined.a', 'deps/link/libvulkan.so'):
         path = setup.version_root / name
         path.parent.mkdir(parents=True, exist_ok=True)
         path.write_bytes(b'x')
@@ -127,10 +128,13 @@ def test_setup_builds_with_the_payloads_toolchain_by_default(tmp_path, monkeypat
     setup.toolchain_linux()
     assert setup.bundled and setup.container_image is None
     assert (setup.version_root / 'toolchain.txt').read_text() == 'bundled:zig-0.17.0'
-    # The C++ runtime is compiled once into the version's own cache, and the result must run.
-    assert setup.env['ZIG_GLOBAL_CACHE_DIR'] == setup.env['ZIG_LOCAL_CACHE_DIR'] == str(setup.version_root / 'zig-cache')
-    assert calls[0][0] == str(setup.version_root / 'tools/bin/zig-c++')
+    # The C++ runtime is compiled once into a cache every version shares, and the result must run.
+    assert setup.env['ZIG_GLOBAL_CACHE_DIR'] == setup.env['ZIG_LOCAL_CACHE_DIR'] == str(setup.install / 'build-cache/zig')
+    # Through the link every version is built at, so an update compiles only what changed.
+    assert (setup.install / 'work').resolve() == setup.version_root.resolve()
+    assert calls[0][0] == str(setup.install / 'work/tools/bin/zig-c++')
     assert calls[1] == [str(setup.version_root / 'toolchain-check/check')]
+    assert not (setup.version_root / 'toolchain-check').exists()
 
 
 @linux_only

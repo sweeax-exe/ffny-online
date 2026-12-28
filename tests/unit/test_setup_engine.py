@@ -875,18 +875,20 @@ def test_plan_folder_checks_and_fixes_in_plain_words(tmp_path, monkeypatch):
     target = tmp_path / 'Games/FFNY Online'
     plan = engine.plan_folder(target, dump, hd=True)
     assert plan['ok'] and plan['install_dir'] == str(target / 'app') and plan['data_dir'] == str(target / 'data')
-    assert [c['id'] for c in plan['checks']] == ['space', 'write', 'place', 'dump']
+    assert [c['id'] for c in plan['checks']] == ['space', 'write'] + ([] if engine.IS_LINUX else ['place']) + ['dump']
     assert not target.exists()                                         # nothing is created
     # The game file inside the folder.
     inside = engine.plan_folder(tmp_path, dump)
-    assert inside['folder'] == str(tmp_path / 'FFNY Online') and inside['adjusted']   # a busy folder gets its own
+    assert inside['folder'] == str(tmp_path / engine.OWN_FOLDER) and inside['adjusted']   # a busy folder gets its own
     nested = engine.plan_folder(tmp_path / 'Games', tmp_path / 'Games/FFNY Online/x.iso')
     assert nested['ok'] is False and any(c['id'] == 'dump' and not c['ok'] and c['fix'] for c in nested['checks'])
     # Too little space: HD textures are named as the thing to turn off when that is enough.
-    monkeypatch.setattr(engine, 'drive_free', lambda path: 20 * 1024**3)
+    monkeypatch.setattr(engine, 'drive_free', lambda path: (10 if engine.IS_LINUX else 20) * 1024**3)
     short = engine.plan_folder(target, dump, hd=True)
     space = next(c for c in short['checks'] if c['id'] == 'space')
     assert not short['ok'] and not space['ok'] and 'HD textures' in space['fix']
+    if engine.IS_LINUX:
+        return
     # OneDrive.
     monkeypatch.setattr(engine, 'drive_free', lambda path: 500 * 1024**3)
     monkeypatch.setenv('OneDrive', str(tmp_path / 'OneDrive'))
@@ -970,7 +972,7 @@ def test_a_shared_build_starts_afresh_when_old_parts_do_not_fit(tmp_path, built,
     setup.previous_source = tmp_path / 'versions/v126/source'
     setup.event = lambda text: None
     if objects:
-        obj = tmp_path / engine.PRESET / 'CMakeFiles/defjam_recomp.dir/src/main.c.obj'
+        obj = tmp_path / engine.PRESET / ('CMakeFiles/defjam_recomp.dir/src/main.c' + ('.obj' if engine.IS_WINDOWS else '.o'))
         obj.parent.mkdir(parents=True)
         obj.write_bytes(b'')
     if built:
@@ -1038,6 +1040,7 @@ def _bad_drive_setup(tmp_path, monkeypatch, capsys):
     return good, bad
 
 
+@pytest.mark.skipif(engine.IS_LINUX, reason='Linux suggests a folder in the home folder')
 def test_suggest_folder_skips_a_drive_that_raises_error_1450(tmp_path, monkeypatch, capsys):
     good, bad = _bad_drive_setup(tmp_path, monkeypatch, capsys)
     assert engine.suggest_folder(1) == good / 'Games' / 'FFNY Online'
@@ -1062,6 +1065,7 @@ def test_search_skips_a_bad_drive_and_logs_it(tmp_path, monkeypatch, capsys):
     assert '1450' in capsys.readouterr().err
 
 
+@pytest.mark.skipif(engine.IS_LINUX, reason='Linux suggests a folder in the home folder')
 def test_plan_folder_for_a_chosen_folder_ignores_a_bad_other_drive(tmp_path, monkeypatch, capsys):
     good, bad = _bad_drive_setup(tmp_path, monkeypatch, capsys)
     plan = engine.plan_folder(good / 'Mine' / 'FFNY Online')

@@ -12,6 +12,105 @@
     "cffi-2.0.0-cp313-cp313-manylinux2014_x86_64.manylinux_2_17_x86_64.whl": "c8d3b5532fc71b7a77c09192b4a5a200ea992702734a2e9279a37f2478236f26",
     "pycparser-2.23-py3-none-any.whl": "e5c6e8d3fbad53479cab09ac03729e0a9faf2bee3db8208a550daf5af81a5934"
   },
+  "toolchain": {
+    "comment": "The game's build toolchain, carried in the setup: Zig's clang for x86_64-linux-gnu with glibc 2.31 symbols, CMake and Ninja, and the libraries the game links, built from the sources below with that compiler by scripts/build-toolchain-linux.sh (SDL3, shaderc, OpenSSL's libcrypto and libssl, and curl, all static; a link-only Vulkan loader stub, since the game uses the player's own loader). The game it builds needs only glibc 2.31 or newer and the Vulkan loader. The setup program itself is built with the same tools.",
+    "glibc": "2.31",
+    "zig": {
+      "url": "https://ziglang.org/download/0.17.0/zig-x86_64-linux-0.17.0.tar.xz",
+      "sha256": "1cbe9df9f27e6b78d14ccbca43b6703a404ef79ef1c463de901d7f088d4e2026"
+    },
+    "cmake": {
+      "url": "https://github.com/Kitware/CMake/releases/download/v4.4.4/cmake-4.4.4-linux-x86_64.tar.gz",
+      "sha256": "e5bb807f7728cb60cd8b27ebc97a2edb469b68655f21e844a600c3575b76f5bb"
+    },
+    "ninja": {
+      "url": "https://github.com/ninja-build/ninja/releases/download/v1.13.2/ninja-linux.zip",
+      "sha256": "5749cbc4e668273514150a80e387a957f933c6ed3f5f11e03fb30955e2bbead6"
+    },
+    "sources": {
+      "openssl": {
+        "url": "https://github.com/openssl/openssl/releases/download/openssl-3.5.9/openssl-3.5.9.tar.gz",
+        "sha256": "603f5602e2eef00d77fbd429d34dcd5822bb301757a1bc9cdb24c670f1eb859a"
+      },
+      "curl": {
+        "url": "https://curl.se/download/curl-8.21.0.tar.xz",
+        "sha256": "aa1b66a70eace83dc624508745646c08ae561de512ab403adffb93ac87fc72e6"
+      },
+      "shaderc": {
+        "url": "https://github.com/google/shaderc/archive/b64fd42c4a2a9d501c47aca5d3571f7673a5e9cc.tar.gz",
+        "sha256": "b0f73c2f50df5f24e78fae6d04f1e95131c65ea3ea13fd8998a317a5d632a51f"
+      },
+      "glslang": {
+        "url": "https://github.com/KhronosGroup/glslang/archive/vulkan-sdk-1.4.363.0.tar.gz",
+        "sha256": "cda24ec765e6d2845d106b7caa593f34127195a88524cf87821ff0088fb6edec"
+      },
+      "spirv-tools": {
+        "url": "https://github.com/KhronosGroup/SPIRV-Tools/archive/vulkan-sdk-1.4.363.0.tar.gz",
+        "sha256": "e6c83a215538fbfd265ccf398d3877985055df1273dbed73912bd05307664688"
+      },
+      "spirv-headers": {
+        "url": "https://github.com/KhronosGroup/SPIRV-Headers/archive/04fd3caa1e8267e4d95c806cad901181728e1006.tar.gz",
+        "sha256": "392f4801409aad9c4f1b77745f179952fd6264e4c8bd0fc1bc45dfa6807bf6d0"
+      },
+      "vulkan-headers": {
+        "url": "https://github.com/KhronosGroup/Vulkan-Headers/archive/vulkan-sdk-1.4.363.0.tar.gz",
+        "sha256": "4a078be12bef21cfebc09d878b77a63cff9d68f899254a0b00d0e37ef73e7f7e"
+      }
+    }
+  },
+  "fonts": {
+    "comment": "The body font of the setup and, on Linux, of the game's launcher: D-DIN by Datto (SIL Open Font License 1.1), as Fedora ships it (package d-din-fonts); the maker's own page is gone. A Steam Deck has no font the launcher would find by itself.",
+    "url": "https://src.fedoraproject.org/repo/pkgs/rpms/d-din-fonts/D-DIN_complete-v1.0.zip/sha512/7da1f4d5b4cd03f3d7ecc683f3a1398d9bc2ad5ea9c3f0d0ebdc6a9277d1eae4ac35f42087bcd4545c7716cc44f12a6d1e849d345e1aa6b2c8a5c463ee58ee3f/D-DIN_complete-v1.0.zip",
+    "sha256": "bbc88b21334fd0a7912d92c6ac21249937c17e5b514ae33965b8e910198c075e",
+    "files": [
+      "D-DIN.ttf",
+      "D-DIN-Bold.ttf"
+    ]
+  },
+  "app_build": {
+    "comment": "Only for the build server: the image scripts/build-toolchain-linux.sh runs in there, for its development headers (X11, Wayland, the sound servers, D-Bus, udev, libusb and IBus, all of which SDL3 loads at run time). Compiler, C library and C++ library are the toolchain's own. A computer that has these headers builds without a container (--headers host).",
+    "image": "docker.io/library/ubuntu@sha256:8a2321a92b438238f93b4346fff61bc4259c99fdd4d9b52ee86f153fee0c344f",
+    "image_tag": "22.04",
+    "packages": [
+      "ca-certificates",
+      "pkg-config",
+      "file",
+      "libx11-dev",
+      "libxext-dev",
+      "libxrandr-dev",
+      "libxcursor-dev",
+      "libxi-dev",
+      "libxfixes-dev",
+      "libxss-dev",
+      "libxtst-dev",
+      "libxkbcommon-dev",
+      "libwayland-dev",
+      "libdecor-0-dev",
+      "libegl-dev",
+      "libgl-dev",
+      "libgles-dev",
+      "libdbus-1-dev",
+      "libudev-dev",
+      "python3",
+      "libpulse-dev",
+      "libasound2-dev",
+      "libpipewire-0.3-dev",
+      "libdrm-dev",
+      "libgbm-dev",
+      "libusb-1.0-0-dev",
+      "libibus-1.0-dev",
+      "perl",
+      "make",
+      "patch",
+      "xz-utils",
+      "binutils"
+    ]
+  },
+  "appimage_runtime": {
+    "comment": "The AppImage type 2 runtime (MIT, AppImage/type2-runtime): mounts the image with its own static FUSE 3 and squashfuse (gzip and zstd). The image is gzip, so setup/releases.py can read it without running it.",
+    "url": "https://github.com/AppImage/type2-runtime/releases/download/20251108/runtime-x86_64",
+    "sha256": "2fca8b443c92510f1483a883f60061ad09b46b978b2631c807cd873a47ec260d"
+  },
   "container": {
     "comment": "The build toolchain for hosts without one (SteamOS). Arch Linux as of the archive date below, which carries the same glibc, SDL3, shaderc and Vulkan loader as SteamOS 3.8, so the game it builds runs on the host's own libraries.",
     "image": "docker.io/library/archlinux@sha256:af82cf8d6d8e461701c28e339bb39de2f22376f06382c205fe22f86175889f4d",
