@@ -288,3 +288,29 @@ the Windows game has no `RECOMP_TEST_STEP_HASH`. The game's own checksums are th
 
 Not covered: a real Linux PC or Steam Deck with a real graphics driver, more than two players, content packs,
 a real internet connection, long sessions. Until those are done Linux players meet only Linux players.
+
+## 16. The one-file setup (2026-12-28)
+
+Built as designed in section 13, on `feat/linux-installer`. How it works: [setup-installer.md](../setup-installer.md#linux-setup).
+
+**Different from the design:** the launcher is the game's own (`pc_launcher_sdl.cpp`), the same as on Windows, so there is one
+launcher to maintain. `src/app` stays off. The new `src/app_linux` does the setup, repair, removal and the update without a window.
+
+**Measured** in WSL2 (Fedora, Ryzen 9 9950X3D), as a fresh user whose view of the system has no compiler, Python, headers or
+container tool, and without any network:
+
+| What | Result |
+|---|---|
+| The download | 162 MB, one file |
+| Installation, 10 threads | 3 min 47 s; about 8 min of processor time |
+| Installation, 4 cores with 8 threads | 4 min 18 s to 4 min 21 s |
+| Space | 4.3 GB with 2.9 GB of game files; the most at any time is the same, nothing large is thrown away |
+| The game it builds | 58 MB; needs glibc 2.30 and the Vulkan loader, nothing else from the computer |
+| Update with one changed source file | 17 to 32 s after the download |
+| Older version, wrong signature, damaged download | refused each time, the installed version stays |
+| Version that crashes at its start | the one before starts instead |
+| Sign-in code | read from a picture of the launcher; its address answers with Discord's sign-in page |
+
+**Not shown by these tests; a real Steam Deck has to:** the question Dolphin asks at the first start, the switch to Gaming
+Mode and the start from Steam there, the controls through Steam Input, sleep during the build, a real graphics driver, the
+real build time (15 minutes is an estimate from the processor time), and a real phone.
