@@ -483,6 +483,26 @@ int account_pair_secret(char secret[65], char login[65])
     return 0;
 }
 
+#if !defined(_WIN32)
+/* The waiting sign-in's address: shown as a QR code (sign_in_qr.h), because a browser may not be there to open. */
+static char g_sign_in_url[200];
+
+int account_sign_in_url(char *out, int size)
+{
+    AcquireSRWLockShared(&g_lock);
+    snprintf(out, (size_t)size, "%s", g_state == ACCOUNT_WAITING ? g_sign_in_url : "");
+    ReleaseSRWLockShared(&g_lock);
+    return out[0] != 0;
+}
+
+/* Steam's Gaming Mode shows one program at a time: a browser opened there is a window nobody sees. */
+static int gaming_mode(void)
+{
+    const char *desktop = getenv("XDG_CURRENT_DESKTOP");
+    return getenv("GAMESCOPE_WAYLAND_DISPLAY") != NULL || (desktop && strstr(desktop, "gamescope"));
+}
+#endif
+
 static DWORD WINAPI sign_in_thread(LPVOID param)
 {
     char secret[65], login[65], url[160], body[640], buf[4096];
@@ -508,11 +528,19 @@ static DWORD WINAPI sign_in_thread(LPVOID param)
         }
     }
     snprintf(url, sizeof(url), ACCOUNT_URL "/auth/discord/start?login=%s", login);
+#if !defined(_WIN32)
+    if (account_test_server_local()) snprintf(url, sizeof(url), "http://%s/auth/discord/start?login=%s", getenv("RECOMP_ACCOUNT_SERVER"), login);
+    AcquireSRWLockExclusive(&g_lock);
+    snprintf(g_sign_in_url, sizeof(g_sign_in_url), "%s", url);
+    ReleaseSRWLockExclusive(&g_lock);
+    if (!gaming_mode()) online_posix_open(url);     /* the code on the screen works without it */
+#else
     if ((INT_PTR)ShellExecuteA(NULL, "open", url, NULL, NULL, SW_SHOWNORMAL) <= 32) {
         set_reason("The browser did not open.");
         set_state(ACCOUNT_FAILED);
         return 0;
     }
+#endif
     put_device(body, sizeof(body), snprintf(body, sizeof(body), "{\"secret\":\"%s\"}", secret), 1);
     for (i = 0; i < POLL_COUNT && !g_cancel; i++) {
         int status;
@@ -695,6 +723,9 @@ void account_link_discord(void)
 {
     if (g_state != ACCOUNT_IN || g_has_discord) return;
     g_cancel = 0;
+#if !defined(_WIN32)
+    g_sign_in_url[0] = 0;           /* the last sign-in's */
+#endif
     set_reason("");
     set_state(ACCOUNT_WAITING);
     run(sign_in_thread, (void *)1);
@@ -767,6 +798,9 @@ void account_sign_in(void)
     LONG s = g_state;
     if (s == ACCOUNT_WAITING || s == ACCOUNT_IN || s == ACCOUNT_CHECKING) return;
     g_cancel = 0;
+#if !defined(_WIN32)
+    g_sign_in_url[0] = 0;
+#endif
     set_reason("");
     set_state(ACCOUNT_WAITING);
     run(sign_in_thread, NULL);

@@ -13,6 +13,8 @@ enum AccountState { ACCOUNT_OUT, ACCOUNT_CHECKING, ACCOUNT_WAITING, ACCOUNT_IN, 
 void account_init(void);            /* loads the saved session (no network at start-up)         */
 void account_refresh(void);         /* checks the saved session with the service, once         */
 void account_sign_in(void);         /* opens the browser on Discord and waits for the result   */
+/* Linux: the address a waiting sign-in is finished at, for a QR code (sign_in_qr.h); 0 when none waits. */
+int account_sign_in_url(char *out, int size);
 void account_cancel(void);          /* stops waiting for the browser                           */
 void account_sign_out(void);
 void account_delete(void);          /* removes the account on the server, then signs out       */

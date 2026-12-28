@@ -9,9 +9,23 @@
 #include <stdio.h>
 #include <stdlib.h>
 #include <string.h>
+#include <unistd.h>
 
 static pthread_once_t s_once = PTHREAD_ONCE_INIT;
-static void global_init(void) { curl_global_init(CURL_GLOBAL_DEFAULT); }
+/* Where this computer keeps the certificates it trusts: the libcurl the Linux setup links is not tied to one
+ * distribution. NULL: libcurl's own setting (macOS, or a system library). */
+static const char *s_certificates;
+static void global_init(void)
+{
+    static const char *const files[] = { "/etc/ssl/certs/ca-certificates.crt",              /* SteamOS, Arch, Debian, Ubuntu */
+                                         "/etc/pki/tls/certs/ca-bundle.crt",                /* Fedora */
+                                         "/etc/pki/ca-trust/extracted/pem/tls-ca-bundle.pem", "/etc/ssl/ca-bundle.pem" };
+    size_t i;
+    curl_global_init(CURL_GLOBAL_DEFAULT);
+    if (getenv("SSL_CERT_FILE")) s_certificates = getenv("SSL_CERT_FILE");
+    for (i = 0; !s_certificates && i < sizeof(files) / sizeof(files[0]); i++)
+        if (access(files[i], R_OK) == 0) s_certificates = files[i];
+}
 
 typedef struct {
     const HttpRequest *r;
@@ -83,6 +97,7 @@ int http_posix_request(const HttpRequest *r, int *len)
     snprintf(url, sizeof(url), "%s://%s:%d%s", r->secure ? "https" : "http", r->host, r->port,
              r->path && r->path[0] == '/' ? r->path : "/");
     curl_easy_setopt(c, CURLOPT_URL, url);
+    if (s_certificates) curl_easy_setopt(c, CURLOPT_CAINFO, s_certificates);
     curl_easy_setopt(c, CURLOPT_USERAGENT, r->user_agent ? r->user_agent : game_agent());
     curl_easy_setopt(c, CURLOPT_NOSIGNAL, 1L);
     curl_easy_setopt(c, CURLOPT_CONNECTTIMEOUT_MS, (long)(2 * connect_ms));     /* resolve + connect */

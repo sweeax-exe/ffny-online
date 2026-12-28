@@ -73,6 +73,7 @@ extern "C" {
 #include "netplay.h"
 #include "netplay_servers.h"
 #include "account.h"
+#include "sign_in_qr.h"
 #include "account_pw.h"
 #include "social.h"
 #include "bug_report.h"
@@ -686,13 +687,19 @@ void ui_context_begin(UiWindow window)
         }
     }
 #else
+    struct stat st;
+    g_font_bold = g_font_black = nullptr;
+    // Installed by the Linux setup beside the source tree, the working directory (scripts/linux_payload.py
+    // stage_fonts); its bold cut is for the headings.
+    if (stat("../deps/fonts/D-DIN.ttf", &st) == 0 && io.Fonts->AddFontFromFileTTF("../deps/fonts/D-DIN.ttf", 17.0f) &&
+        stat("../deps/fonts/D-DIN-Bold.ttf", &st) == 0)
+        g_font_bold = io.Fonts->AddFontFromFileTTF("../deps/fonts/D-DIN-Bold.ttf", 17.0f);
     static const char *const fonts[] = {
         "/System/Library/Fonts/Supplemental/Arial.ttf", "/System/Library/Fonts/Helvetica.ttc",
         "/usr/share/fonts/truetype/dejavu/DejaVuSans.ttf", "/usr/share/fonts/dejavu/DejaVuSans.ttf",
     };
-    struct stat st;
     for (const char *font : fonts)
-        if (stat(font, &st) == 0 && io.Fonts->AddFontFromFileTTF(font, 17.0f)) break;
+        if (io.Fonts->Fonts.Size == 0 && stat(font, &st) == 0 && io.Fonts->AddFontFromFileTTF(font, 17.0f)) break;
 #endif
     if (io.Fonts->Fonts.Size == 0) io.Fonts->AddFontDefault();     // the first font stays the default
     g_font_display = load_display_font(io);
@@ -1917,12 +1924,18 @@ static void page_account()
                                   "crews. Our server keeps a small copy, so their games never contact Discord.");
         }
     } else if (state == ACCOUNT_WAITING) {
+#if defined(_WIN32)
         ImGui::TextColored(k_gold, "Finish signing in with Discord in your browser...");
+#else
+        ImGui::TextColored(k_gold, "Scan this with your phone's camera, or finish signing in in your browser.");
+        float side = ImGui::GetFontSize() * 14;
+        if (sign_in_qr(ImGui::GetWindowDrawList(), ImGui::GetCursorScreenPos(), side)) ImGui::Dummy(ImVec2(side, side));
+#endif
         if (ImGui::Button("Cancel", ImVec2(w * 0.7f, 0))) account_cancel();
     } else if (state == ACCOUNT_CHECKING) {
         ImGui::TextDisabled("Checking your account...");
     } else {
-#if defined(_WIN32)
+#if defined(_WIN32) || DEFJAM_ONLINE_POSIX
         if (ImGui::Button("Sign in with Discord", ImVec2(w, 0))) account_sign_in();
         ImGui::SameLine();
         if (account_password_offered(nullptr, nullptr, 0)) {
@@ -1939,6 +1952,8 @@ static void page_account()
     }
 #if defined(_WIN32)
     if (ImGui::SmallButton("Privacy")) ShellExecuteA(nullptr, "open", account_privacy_url(), nullptr, nullptr, SW_SHOWNORMAL);
+#elif DEFJAM_ONLINE_POSIX
+    if (ImGui::SmallButton("Privacy")) SDL_OpenURL(account_privacy_url());
 #endif
     password_dialog_plain();
 }
@@ -2593,6 +2608,36 @@ static AccountNumbers account_numbers()
 }
 
 static void name_dialog_open();     // pc_launcher_name.inc
+static bool begin_glass_modal(const char *name, float width);
+static void end_glass_modal();
+
+#if DEFJAM_ONLINE_POSIX && !defined(_WIN32)
+// While the sign-in waits: the code for the player's phone, large enough to scan from a Steam Deck.
+static void sign_in_popup()
+{
+    static const char name[] = "Sign in with your phone";
+    static bool shown;
+    bool waiting = account_state() == ACCOUNT_WAITING;
+    char url[200];
+    if (waiting && !shown && account_sign_in_url(url, sizeof(url)) && !ImGui::IsPopupOpen("", ImGuiPopupFlags_AnyPopupId))
+        ImGui::OpenPopup(name), shown = true;
+    if (!waiting) shown = false;
+    if (!begin_glass_modal(name, ImGui::GetFontSize() * 26)) return;
+    float side = ImGui::GetFontSize() * 17, room = ImGui::GetContentRegionAvail().x;
+    ImGui::TextWrapped("Point your phone's camera at the code and sign in with Discord there.");
+    ImGui::Spacing();
+    ImVec2 at = ImGui::GetCursorScreenPos();
+    if (sign_in_qr(ImGui::GetWindowDrawList(), ImVec2(at.x + (room - side) / 2, at.y), side)) ImGui::Dummy(ImVec2(room, side));
+    ImGui::Spacing();
+    ImGui::PushStyleColor(ImGuiCol_Text, k_gold);
+    ImGui::TextWrapped("Waiting for you. This closes by itself.");
+    ImGui::PopStyleColor();
+    if (ImGui::Button("Cancel", ImVec2(ImGui::GetFontSize() * 8, 0)) || ImGui::IsKeyPressed(ImGuiKey_Escape) ||
+        ImGui::IsKeyPressed(ImGuiKey_GamepadFaceRight)) account_cancel();
+    if (!waiting) ImGui::CloseCurrentPopup();
+    end_glass_modal();
+}
+#endif
 
 static void account_card(ImVec2 a, ImVec2 b, float s)
 {
@@ -2638,7 +2683,7 @@ static void account_card(ImVec2 a, ImVec2 b, float s)
     } else if (state == ACCOUNT_CHECKING) {
         card_line(dl, at, s, ImVec4(0.75f, 0.75f, 0.78f, 1), "Checking your account...", false);
     } else {
-#if defined(_WIN32)
+#if defined(_WIN32) || DEFJAM_ONLINE_POSIX
         bool offered = account_password_offered(nullptr, nullptr, 0) != 0;
         // a refusal (a banned account or PC, a virtual machine) is up to three lines: smaller, from the title down, over
         // lower buttons
@@ -2769,6 +2814,12 @@ static void game_card(ImVec2 a, ImVec2 b, float s, UiResult &result)
         dl->PopClipRect();
     }
 }
+
+#if defined(_WIN32)
+#define UPDATE_SIZE "55"
+#else
+#define UPDATE_SIZE "160"
+#endif
 
 static void news_card(ImVec2 a, ImVec2 b, float s)
 {
@@ -3296,7 +3347,7 @@ static void update_popup(UiResult &result)
         if (ImGui::Button("OK", ImVec2(ImGui::GetFontSize() * 8, 0))) ImGui::CloseCurrentPopup();
     } else {
         if (state == UPDATER_FAILED) ImGui::TextColored(k_error, "%s", message);
-        ImGui::TextWrapped("The update downloads (about 55 MB), is checked, and is built from your installed game "
+        ImGui::TextWrapped("The update downloads (about " UPDATE_SIZE " MB), is checked, and is built from your installed game "
                            "files right here, usually in a few minutes. Saves, settings and HD textures stay.");
         ImGui::PushStyleColor(ImGuiCol_Button, k_red);
         ImGui::PushStyleColor(ImGuiCol_ButtonHovered, k_red_hi);
@@ -3561,6 +3612,9 @@ static UiResult draw_launcher(float x, float y, float width, float height)
     password_dialog(origin, width, height, s);
     graphics_dialog(origin, width, height, s);
     content_dialog(origin, width, height, s);
+#if DEFJAM_ONLINE_POSIX && !defined(_WIN32)
+    sign_in_popup();
+#endif
     update_popup(result);
     crash_popup();
     outside_launcher_notice();

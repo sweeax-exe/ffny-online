@@ -61,6 +61,7 @@
 #include "voice.h"
 #include "voice_mute.h"
 #include "account.h"
+#include "sign_in_qr.h"
 #include "online_data.h"
 #include "pc_settings.h"
 #include "pc_language.h"
@@ -2863,7 +2864,9 @@ void draw_hub(ImDrawList *dl, const Frame &f, const Pad &pad)
         if (acc == ACCOUNT_OUT || acc == ACCOUNT_FAILED) hint(dl, f, 50 + text_width(f, g_title, 14, line) + 14, 55, "y", pw ? "DISCORD" : "SIGN IN");
         if (pad.y && (acc == ACCOUNT_OUT || acc == ACCOUNT_FAILED)) {
             account_sign_in();
+#if defined(_WIN32)
             say("Your browser opens: sign in with Discord, then come back.");
+#endif
         }
     }
     fw_hub_auto();      // build 108: the faction picker the first time (and once each new season)
@@ -9184,6 +9187,23 @@ bool draw_unguarded(ImVec2 display)
     return keep;
 }
 
+// The hub while the sign-in waits, off Windows: the code for the player's phone, which needs no browser and no
+// keyboard. B stops waiting.
+bool sign_in_page(ImDrawList *dl, const Frame &f, const Pad &pad)
+{
+    float side = 232 * f.s();
+    ImVec2 at = f.p(320, 118);
+    if (account_state() != ACCOUNT_WAITING) return false;
+    glass(dl, f, 150, 78, 340, 322, 14);
+    if (!sign_in_qr(dl, ImVec2(at.x - side / 2, at.y), side)) return false;
+    text(dl, f, g_title, 20, 320, 88, WHITE, "SIGN IN WITH YOUR PHONE", CENTER, 1.2f);
+    text(dl, f, g_hand, 13, 320, 360, ORANGE, "Point your phone's camera at the code", CENTER, 1.0f);
+    text(dl, f, g_hand, 11, 320, 380, CREAM, "and sign in with Discord there. This page closes by itself.", CENTER, 1.0f);
+    hint(dl, f, 290, 412, "b", "CANCEL");
+    if (pad.b) account_cancel();
+    return true;
+}
+
 bool draw_pages(ImVec2 display)
 {
     ImDrawList *dl = ImGui::GetForegroundDrawList();
@@ -9270,6 +9290,7 @@ bool draw_pages(ImVec2 display)
              !g_menu_up.load(), page_look(room, st));
     S.start_seen = 0;
     g_closed_for_match = false;
+    if (S.page == HUB && !room.in_room && !gallery_on() && sign_in_page(dl, f, pad)) return true;
 
     // the server: Automatic connects once the relays have answered; a quick match chosen on the
     // other server starts once the hub is there
