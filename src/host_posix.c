@@ -288,15 +288,15 @@ static void window_size_setting_changed(int width, int height)
     SDL_PushEvent(&ev);
 }
 
-/* In a window the pointer goes away after two seconds without movement, as on Windows ([input] hide_cursor);
- * full screen hides it always. On the first thread, every 100 ms at least. */
+/* The pointer goes away after two seconds without movement ([input] hide_cursor), also over the overlay, whose
+ * pages a pad can use; over the game in full screen it never shows. On the first thread, every 100 ms at least. */
 static Uint64 s_pointer_moved;
 static int    s_overlay_open;
 
 static void pointer_step(void)
 {
     int show;
-    if (!s_window || s_fullscreen || s_overlay_open)
+    if (!s_window || (s_fullscreen && !s_overlay_open))
         return;
     show = !recomp_settings_get("input", "hide_cursor", 1) || SDL_GetTicks() - s_pointer_moved < 2000;
     if (show != (int)SDL_CursorVisible()) {
@@ -317,6 +317,7 @@ static void overlay_changed_main(int open)
     if (!s_window)
         return;
     if (open) {
+        s_pointer_moved = SDL_GetTicks();
         SDL_ShowCursor();
         SDL_StartTextInput(s_window);
     } else {
