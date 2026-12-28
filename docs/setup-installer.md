@@ -376,7 +376,9 @@ closes it for the change with your consent and starts it again.
 **Sign-in.** The launcher and the game show a QR code; the phone's camera opens the Discord sign-in. This works
 in Gaming Mode, where no browser opens. On a desktop the browser opens as well.
 
-**Updates** install from the launcher ([updates.md](updates.md)). **Repair or remove** is in the application menu, and in the
+**Updates** install from the launcher ([updates.md](updates.md)). The first public Linux version has no online play and its
+launcher hears of no update: download the new setup once and open it. It offers **Update** over that version, builds the
+game again with online play and leaves saves and settings alone. After that, updates come from the launcher. **Repair or remove** is in the application menu, and in the
 setup file when it is opened again. Removing asks whether the saves and game files go, too; it also removes the entry in
 Steam and its artwork.
 
@@ -385,6 +387,10 @@ saves and settings. Logs: `~/.local/state/FFNY-Online/logs`; setup's own: `~/.lo
 
 ### How the Linux setup works
 
+- **The build number** is the first line of `config/remaster-version.txt`. A setup that CI builds from a branch other than
+  `main` or `release/*` shows its commit too, "130 (test 1a2b3c4)": such a branch can hold a build's code before the commit
+  that raises the number.
+- **The rank emblems** are drawn by `scripts/svg_draw.py`, here and on a Mac; Windows uses Edge. No browser is needed.
 - **The window** is `src/app_linux` (Dear ImGui on SDL3), pad and touch included. The work is done by `setup/engine.py`, the same
   engine as on Windows and macOS; the window runs it with the Python in the AppImage and reads its status file.
 - **The compiler** is Zig's clang for x86-64 Linux with glibc 2.31, CMake and Ninja, plus static SDL3, shaderc, libcurl and
