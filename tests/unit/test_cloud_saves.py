@@ -19,6 +19,7 @@ DRIVER = r'''
 #include "cloud_saves.h"
 #include <cstdio>
 #include <cstdlib>
+#include <cstring>
 #include <fstream>
 #include <iostream>
 #include <iterator>
