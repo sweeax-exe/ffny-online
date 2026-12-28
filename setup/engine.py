@@ -355,12 +355,12 @@ def nearest_existing(path):
 # with less the build stopped part-way), so it is asked for up front. HD textures need 15 GB more
 # while they are made. The Windows wizard's folder check uses the same numbers (plan_folder).
 BUILD_SPACE = 16 * 1024**3
-# Linux with the compiler setup brings, measured on 2026-12-28: a new installation without the game files wrote 1.7 GB
-# (the source, Python, the compiler, the setup itself, 0.45 GB of objects); all of it stays, so an update compiles
+# Linux with the compiler setup brings, measured on 2026-12-28: a new installation without the game files wrote 1.4 GB
+# (the source, Python, the compiler, the setup itself, 0.2 GB of objects); all of it stays, so an update compiles
 # only what changed. An update writes a second version beside the first, sharing the files that are the same.
-LINUX_BUILD_SPACE = 5 * 1024**3 // 2
+LINUX_BUILD_SPACE = 2 * 1024**3
 LINUX_UPDATE_SPACE = 3 * 1024**3 // 2
-LINUX_KEPT = 1700 * 1024**2
+LINUX_KEPT = 1450 * 1024**2
 USUAL_DUMP = 29 * 1024**3 // 10       # before the player has chosen one
 HD_SPACE = 15 * 1024**3
 # The Build Tools always go to the Windows drive, whatever folder the player chose for the game: the Visual Studio
