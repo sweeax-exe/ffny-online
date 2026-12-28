@@ -3329,7 +3329,7 @@ static void update_popup(UiResult &result)
         fit_line(ImGui::GetFont(), ImGui::GetFontSize(), p.detail, width, text, sizeof(text));
         ImGui::TextUnformatted(text);
         if (p.elapsed[0]) ImGui::TextDisabled("%s", p.elapsed);
-        ImGui::TextDisabled("You can keep this window open; the game stays as it is until you restart.");
+        ImGui::TextDisabled("The game stays as it is until you restart.");
         if (ImGui::Button("Hide", ImVec2(ImGui::GetFontSize() * 8, 0))) ImGui::CloseCurrentPopup();
     } else if (state == UPDATER_INSTALLED) {
         ImGui::TextColored(k_green, "%s", message);
