@@ -85,6 +85,7 @@ static volatile LONG g_state = UPDATER_IDLE;
 static char g_message[512];
 static int g_build, g_beta;           /* g_beta: only for this player's account (updater_is_beta) */
 static int g_beta_online;             /* the public build that beta plays online as; 0: only with itself */
+static int g_here = 1;            /* the offered build has a setup for this system (Linux: see read_offer) */
 static volatile LONG g_public_build;
 static char g_version[64], g_notes[1024], g_setup[96], g_sha256[65];
 static unsigned long long g_size;
@@ -376,6 +377,7 @@ static int safe_name(const char *name)
 
 typedef struct {
     int build, beta, online;
+    int here;                   /* the manifest has a setup for this system */
     unsigned long long size;
     char version[64], notes[1024], setup[96], sha256[65];
 } Offer;
@@ -392,6 +394,24 @@ static int read_offer(const char *manifest, Offer *o)
     json_string(manifest, "notes", o->notes, sizeof(o->notes));
     json_string(manifest, "setup", o->setup, sizeof(o->setup));
     json_string(manifest, "sha256", o->sha256, sizeof(o->sha256));
+    o->here = 1;
+#if defined(__linux__)
+    /* The same build's Linux setup stands beside the Windows one under keys of its own (docs/updates.md): flat ones,
+     * because every launcher since build 11 takes the first "setup" it finds. A manifest without them: this build is not
+     * out for Linux (yet), and the player is told so. */
+    {
+        char name[96] = "", sum[65] = "";
+        long long size = json_number(manifest, "linux_size");
+        json_string(manifest, "linux_setup", name, sizeof(name));
+        json_string(manifest, "linux_sha256", sum, sizeof(sum));
+        o->here = safe_name(name) && strlen(sum) == 64 && size > 0;
+        if (o->here) {
+            memcpy(o->setup, name, sizeof(name));
+            memcpy(o->sha256, sum, sizeof(sum));
+            o->size = (unsigned long long)size;
+        }
+    }
+#endif
     return o->build > 0 && safe_name(o->setup) && strlen(o->sha256) == 64 && o->size != 0 && o->size <= SETUP_MAX;
 }
 
@@ -408,7 +428,7 @@ static int beta_offer(int local, Offer *o)
         fprintf(stderr, "[UPDATE] a beta update is not signed by the project; it was ignored\n");
         return 0;
     }
-    return read_offer(manifest, o) && o->beta;
+    return read_offer(manifest, o) && o->beta && o->here;
 }
 
 static DWORD WINAPI check_thread(LPVOID unused)
@@ -446,6 +466,7 @@ static DWORD WINAPI check_thread(LPVOID unused)
     g_build = offer.build;
     g_beta = offer.beta;
     g_beta_online = offer.online;
+    g_here = offer.here;
     g_size = offer.size;
     memcpy(g_version, offer.version, sizeof(g_version));
     memcpy(g_notes, offer.notes, sizeof(g_notes));
@@ -454,6 +475,8 @@ static DWORD WINAPI check_thread(LPVOID unused)
     LeaveCriticalSection(&g_cs);
     if (offer.build <= local)
         say(UPDATER_CURRENT, "You have the newest version (build %d).", local);
+    else if (!offer.here)
+        say(UPDATER_AVAILABLE, "Build %d is out for Windows; its Linux version is not ready yet. You have build %d.", offer.build, local);
     else
         say(UPDATER_AVAILABLE, "%s %s (build %d) is available; you have build %d.", offer.beta ? "Beta version" : "Version",
             offer.version, offer.build, local);
@@ -519,7 +542,8 @@ void updater_install(void)
 {
     InitOnceExecuteOnce(&g_once, init_once, NULL, NULL);
     if (g_state != UPDATER_AVAILABLE && g_state != UPDATER_FAILED) return;
-    say(UPDATER_FAILED, "Get build %d with the Linux setup (DefJamSetup.sh), then start the game again.", g_build);
+    if (!g_here) say(UPDATER_FAILED, "Build %d is not out for Linux yet. Please look again later.", g_build);
+    else say(UPDATER_FAILED, "Get build %d with the Linux setup (DefJamSetup.sh), then start the game again.", g_build);
 }
 #else
 
@@ -785,6 +809,9 @@ int updater_is_beta(void) { return g_beta; }
 int updater_beta_with_everyone(void) { return g_beta && g_beta_online > 0; }
 
 /* The tries so far to install this beta by itself, plus one: "<build> <tries>" beside the downloaded setup. */
+#if !defined(_WIN32)
+static int beta_try(int build) { (void)build; return 0; }       /* the Linux setup is run by hand so far */
+#else
 static int beta_try(int build)
 {
     wchar_t dir[MAX_PATH * 2], path[MAX_PATH * 2];
@@ -800,6 +827,7 @@ static int beta_try(int build)
     fprintf(f, "%d %d\n", build, tries + 1);
     return fclose(f) == 0;
 }
+#endif
 
 int updater_beta_auto(void)
 {
