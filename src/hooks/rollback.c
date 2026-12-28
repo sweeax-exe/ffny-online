@@ -358,6 +358,9 @@ static int server_unknown(void) { return !recomp_settings_get("online", "rollbac
 
 static int server_mandates(void)
 {
+#if !defined(_WIN32)
+    return 0;       /* off here whatever the server says (rollback_enabled): no restart would turn it on */
+#endif
     if (server_unknown()) return 1;
     return recomp_settings_get("online", "rollback_server", 0) != 0 && recomp_settings_get("online", "rollback_modes", 0) != 0;
 }
@@ -452,6 +455,9 @@ int rollback_setting_idle(void)
 {
     const char *v = getenv("RECOMP_ROLLBACK");
     if (rollback_enabled()) return 0;
+#if !defined(_WIN32)
+    if (!v) return 0;
+#endif
     if (!v && server_mandates()) return 1;
     return v ? !strcmp(v, "on") : recomp_settings_get("online", "rollback", 0) != 0;
 }
