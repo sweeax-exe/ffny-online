@@ -244,3 +244,28 @@ The AppImage is served as `DefJamSetup-*.AppImage`; the server branch allows the
   in the build 110 tree too. The undefined symbols were compared with the build 110 tree.
 - MSVC: the changed files compile, and their preprocessed text was compared with `release/b130`.
 - Not checked: a Linux build with the real headers, linking, starting, a match, rollback, a Steam Deck.
+
+## 15. First build and first fights of build 130 (2026-12-28)
+
+Own WSL2 distribution (Fedora 45, clang), headless, Vulkan by llvmpipe (software), so frame rates say nothing.
+Everything below ran on one PC; no Steam Deck and no real Linux graphics driver has run it yet.
+
+Found by the first real build and run, all fixed on the branch:
+
+| Symptom | Cause | Fix |
+|---|---|---|
+| `REG_ERR` undeclared in `rollback.c` | `_GNU_SOURCE` came after the first system header | defined before it |
+| link error `xbox_guest_write_notify` | the POSIX file backend never told rollback about a `read()` into guest memory; it would also fail with EFAULT on a tracked page | defined and called for both backends (toolkit) |
+| SIGSEGV in the Vulkan driver when the first match loads | six newer screens passed the texture pointer as Windows does, and `ImTextureRef(td)` in Dear ImGui 1.92.9 takes a pointer as an ID | `OS_TEX` everywhere, as `td->GetTexRef()`; `test_online_textures_portable.py` |
+| validation errors on the back buffer | images cleared without TRANSFER_DST usage | usage flag (toolkit) |
+
+A crash on Linux now prints the host call chain (module and offset).
+
+Results:
+
+- Offline fight: 6,016 steps, no runtime fault, pictures correct; only the frame-rate checks fail (software rendering).
+- Linux against Linux, lockstep: two matches in one session, both to the KO, 20 state checks, no difference.
+- Unit tests: 2,053 passed; the 25 others came from two test drivers (a missing header, argument order), fixed since.
+
+Still open: the step hashes against Windows for build 130, a Windows against Linux match, rollback in full, a real
+Steam Deck, the AppImage (section 13).
