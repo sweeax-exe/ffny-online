@@ -13,7 +13,7 @@ from pathlib import Path
 ROOT = Path(__file__).resolve().parents[2]
 WIN = {'build': 131, 'version': '0.13.0', 'notes': 'Now for "linux_setup" and Linux.', 'setup': 'DefJamSetup-131.exe',
        'sha256': 'a' * 64, 'size': 1000}
-LINUX = {'linux_setup': 'DefJamSetup-131-linux-x64.tar.gz', 'linux_sha256': 'b' * 64, 'linux_size': 2000}
+LINUX = {'linux_setup': 'DefJamSetup-131-linux-x64.AppImage', 'linux_sha256': 'b' * 64, 'linux_size': 2000}
 
 
 def driver():
@@ -65,10 +65,10 @@ def games(tmp_path_factory):
 @pytest.mark.parametrize('manifest', [{**WIN, **LINUX}, {**LINUX, **WIN}], ids=['linux keys last', 'linux keys first'])
 def test_each_system_takes_its_own_setup(games, manifest):
     assert games('windows', manifest) == ['1', '1', '131', 'DefJamSetup-131.exe', 'a', '1000']
-    assert games('linux', manifest) == ['1', '1', '131', 'DefJamSetup-131-linux-x64.tar.gz', 'b', '2000']
+    assert games('linux', manifest) == ['1', '1', '131', 'DefJamSetup-131-linux-x64.AppImage', 'b', '2000']
 
 
-@pytest.mark.parametrize('change', [{}, {**LINUX, 'linux_setup': '../x.tar.gz'}, {**LINUX, 'linux_sha256': 'b' * 63},
+@pytest.mark.parametrize('change', [{}, {**LINUX, 'linux_setup': '../x.AppImage'}, {**LINUX, 'linux_sha256': 'b' * 63},
                                     {**LINUX, 'linux_size': 0}], ids=['none', 'path', 'hash', 'size'])
 def test_no_usable_linux_setup_is_not_out_for_linux(games, change):
     ok, here, build, *_ = games('linux', {**WIN, **change})

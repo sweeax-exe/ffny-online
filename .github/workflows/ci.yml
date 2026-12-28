@@ -141,21 +141,27 @@ jobs:
       - uses: actions/setup-python@v5
         with: { python-version: '3.13' }
       - run: python -m pip install pytest pyxbe capstone Pillow==12.3.0 numpy==2.5.2
+      - run: sudo apt-get update -qq && sudo apt-get install -y -qq squashfs-tools xvfb > /dev/null
       - name: Installer recovery, input boundaries, launcher and payload checks
-        run: python -m pytest -q --junitxml=build/setup-unit-results.xml tests/unit/test_setup_updates.py tests/unit/test_setup_engine.py tests/unit/test_setup_status.py tests/unit/test_linux_setup.py tests/unit/test_hd_setup.py
+        run: python -m pytest -q --junitxml=build/setup-unit-results.xml tests/unit/test_setup_updates.py tests/unit/test_setup_engine.py tests/unit/test_setup_status.py tests/unit/test_linux_setup.py tests/unit/test_linux_toolchain.py tests/unit/test_appimage.py tests/unit/test_steam_shortcuts.py tests/unit/test_qr_code.py tests/unit/test_hd_setup.py
       - uses: actions/cache@v4
         with:
           path: build/setup-downloads/linux
-          key: linux-setup-${{ hashFiles('setup/dependencies-linux.json') }}
-      - name: Build and inventory the setup archive (no dump)
+          key: linux-setup-${{ hashFiles('setup/dependencies-linux.json', 'scripts/build-toolchain-linux.sh', 'setup/linux/glibc-symbols.h') }}
+      - name: Build and inventory the AppImage (no dump)
         run: ./scripts/build-setup-linux.sh
-      - name: Wizard smoke and invalid input exit safely
+      - name: The window opens and invalid input exits safely
+        env:
+          APPIMAGE_EXTRACT_AND_RUN: '1'
+          SDL_RENDER_DRIVER: software
+          FFNY_SETUP_SCRIPT: wait:file;shot:setup-window.bmp;quit
         run: |
-          sudo apt-get install -y xvfb > /dev/null
-          folder=$(ls -d build/setup-linux/image/DefJamSetup-*-linux-x64)
-          xvfb-run -a "$folder/DefJamSetup.sh" --ui-smoke
+          xvfb-run -a timeout 180 "$(ls build/setup-linux/setup-assets/DefJamSetup-*-linux-x64.AppImage)"
+          test -s setup-window.bmp
+          payload=build/setup-linux/payload
           set +e
-          "$folder/DefJamSetup.sh" --silent --dump missing.iso --install-dir "$RUNNER_TEMP/defjam-test-app" --data-dir "$RUNNER_TEMP/defjam-test-data"
+          "$payload/python/bin/python3" -I -B "$payload/engine/engine.py" --payload "$payload" --silent --dump missing.iso \
+            --install-dir "$RUNNER_TEMP/defjam-test-app" --data-dir "$RUNNER_TEMP/defjam-test-data"
           code=$?
           if [ "$code" -ne 2 ]; then echo "Expected invalid-input exit 2, got $code"; exit 1; fi
       - uses: actions/upload-artifact@v4

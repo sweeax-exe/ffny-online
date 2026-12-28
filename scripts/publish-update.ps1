@@ -7,6 +7,7 @@
      of HEAD on that branch to finish green, downloads its windows-setup-assets artifact and checks
      it (provenance source_commit = HEAD, toolkit = the gitlink, not a development build, SHA-256
      of the setup = its .sha256 file = the provenance). Only -LocalBuild builds it here instead.
+     The Linux setup (the AppImage, linux-setup-assets) comes from the same run with the same checks.
   3. Code signing (unless -NoCodeSign): scripts/codesign-setup.py Authenticode-signs the launcher
      inside the payload and then the setup with the Certum certificate (SimplySign Desktop), checks
      every signature with signtool verify /pa, and proves that signing is the only change from the
@@ -14,10 +15,11 @@
      the start (and the signing itself) stops the script before anything is pushed or uploaded
      when the SimplySign session has expired.
   4. Writes latest.json (build number from config/remaster-version.txt, version, notes,
-     setup file name, SHA-256, size of the signed setup) and signs it with the private update key.
-  5. Uploads the setup, then the signature and the manifest, to the update folder on the
+     setup file name, SHA-256, size of the signed setup, and the same three for Linux) and signs it
+     with the private update key.
+  5. Uploads the setups, then the signature and the manifest, to the update folder on the
      server, the manifest last so a launcher never sees a manifest without its setup.
-  6. Makes the GitHub release v<version> with the setup, its .sha256 and its provenance. The Discord bot announces the build by itself
+  6. Makes the GitHub release v<version> with the setups, their .sha256 and their provenance. The Discord bot announces the build by itself
      from latest.json within five minutes.
   Raise config/remaster-version.txt and commit before publishing a new build.
 .PARAMETER Notes   One or two sentences for the update dialog.
@@ -41,6 +43,8 @@
 .PARAMETER LocalBuild Emergency only: build the setup on this PC (scripts/build-setup.ps1) instead
                    of taking the CI artifact. Players then get a binary CI did not build (it is
                    still code-signed); say why in the release notes.
+.PARAMETER NoLinux   Publish without the Linux setup. The servers refuse older builds online, so Linux players cannot play
+                   online until a build with their setup is out. -LocalBuild has none.
 .PARAMETER NoCodeSign Emergency only: publish the setup without Authenticode signatures (SmartScreen warns).
 .PARAMETER CodeSignThumbprint The code-signing certificate in CurrentUser\My (default: the Certum one).
 .PARAMETER SignTool  signtool.exe (default: the Windows 10 SDK one codesign-setup.py finds).
@@ -58,6 +62,7 @@ param(
     [string]$Branch = 'main',
     [int]$CiTimeoutMinutes = 120,
     [switch]$LocalBuild,
+    [switch]$NoLinux,
     [switch]$NoCodeSign,
     [string]$CodeSignThumbprint = '16E6B5882628B2F023AD98D546FA63AADA92D9D7',
     [string]$SignTool = '',
@@ -118,11 +123,49 @@ $base = (Select-String -Path CMakeLists.txt -Pattern 'project\(\S+\s+VERSION\s+(
 if (-not $base) { $base = '0.7.2' }
 $version = "$base-remaster.$build"
 
+function Get-CiSetup([string]$RunId, [string]$Artifact, [string]$Platform, [string]$Extension) {
+    # One setup of the CI run, in a fresh folder: exactly the setup, its .sha256 and its provenance, built from HEAD and
+    # its toolkit pin as a production (not development) payload. Returns the setup and the provenance file.
+    $ci = Join-Path $repo "build\ci-setup\$RunId-$Platform"
+    if (Test-Path $ci) { Remove-Item -Recurse -Force $ci }
+    New-Item -ItemType Directory -Force $ci | Out-Null
+    gh run download $RunId --repo $ghRepo --name $Artifact --dir $ci | Out-Host
+    if ($LASTEXITCODE) { throw "Run $RunId has no $Artifact artifact (a docs-only commit skips the setup build)" }
+    $files = @(Get-ChildItem $ci -File)
+    $setups = @($files | Where-Object { $_.Name -like "DefJamSetup-*-$Platform.$Extension" })
+    if ($setups.Count -ne 1 -or $files.Count -ne 3) { throw "Unexpected contents of ${Artifact}: $($files.Name -join ', ')" }
+    $found = $setups[0]
+    $stem = $found.BaseName
+    $provenanceFile = Get-Item (Join-Path $ci "$stem.provenance.json")
+    $shaFile = Get-Item (Join-Path $ci "$stem.sha256")
+    $p = Get-Content $provenanceFile.FullName -Raw | ConvertFrom-Json
+    $pin = ((git ls-tree HEAD tools/xboxrecomp) -split '\s+')[2]
+    $actual = (Get-FileHash $found.FullName -Algorithm SHA256).Hash.ToLowerInvariant()
+    $listed = ((Get-Content $shaFile.FullName -TotalCount 1) -split '\s+')[0].ToLowerInvariant()
+    $problems = @()
+    if ($p.source_commit -ne $commit) { $problems += "source_commit $($p.source_commit) is not HEAD $commit" }
+    if ($p.toolkit_commit -ne $pin) { $problems += "toolkit_commit $($p.toolkit_commit) is not the gitlink $pin" }
+    if ($p.platform -ne $Platform) { $problems += "platform $($p.platform)" }
+    if ($p.development) { $problems += 'a development payload' }
+    if ($p.version -ne $base) { $problems += "version $($p.version) is not CMakeLists' $base" }
+    if ($stem -ne "DefJamSetup-$base-$Platform") { $problems += "file name $($found.Name)" }
+    if ($actual -ne $listed -or $actual -ne $p.installer_sha256) { $problems += "sha256 $actual, .sha256 says $listed, provenance $($p.installer_sha256)" }
+    if ($problems) { throw ("The CI setup ($Platform) does not match this commit: " + ($problems -join '; ')) }
+    "Verified $($found.Name) from CI run ${RunId}: source $commit, toolkit $pin, sha256 $actual" | Out-Host
+    return $found, $provenanceFile
+}
+
 $out = Join-Path $repo 'build\update'
 New-Item -ItemType Directory -Force $out | Out-Null
 $setupName = "DefJamSetup-remaster-$build.exe"
 $setup = Join-Path $out $setupName
 $provenance = $null
+$linuxName = "DefJamSetup-remaster-$build-linux-x64.AppImage"
+$linuxSetup = Join-Path $out $linuxName
+$withLinux = -not ($NoLinux -or $LocalBuild -or $Beta)      # the admin menu's beta zip holds the Windows setup only
+if (-not $withLinux -and -not $Beta) {
+    Write-Warning 'NO LINUX SETUP in this build: Linux players cannot play online until a build with their setup is out.'
+}
 if ($LocalBuild) {
     Write-Warning 'LOCAL BUILD: this setup is built on this PC, not by CI from the public source. Its provenance is only this checkout. Use it only when CI is down and a fix cannot wait.'
     & (Join-Path $PSScriptRoot 'build-setup.ps1')
@@ -156,34 +199,9 @@ if ($LocalBuild) {
     }
     if ($run.conclusion -ne 'success') { throw "CI run $($run.url) ended '$($run.conclusion)'; fix it and push again (or -LocalBuild in an emergency)" }
     "CI run $($run.url) is green"
-    # 3. Its Windows setup artifact, into a fresh folder.
-    $ci = Join-Path $repo "build\ci-setup\$($run.databaseId)"
-    if (Test-Path $ci) { Remove-Item -Recurse -Force $ci }
-    New-Item -ItemType Directory -Force $ci | Out-Null
-    gh run download $run.databaseId --repo $ghRepo --name windows-setup-assets --dir $ci
-    if ($LASTEXITCODE) { throw "Run $($run.databaseId) has no windows-setup-assets artifact (a docs-only commit skips the setup build)" }
-    $files = @(Get-ChildItem $ci -File)
-    $exe = @($files | Where-Object { $_.Name -like 'DefJamSetup-*-windows-x64.exe' })
-    if ($exe.Count -ne 1 -or $files.Count -ne 3) { throw "Unexpected artifact contents: $($files.Name -join ', ')" }
-    $exe = $exe[0]
-    $stem = $exe.BaseName
-    $provenance = Get-Item (Join-Path $ci "$stem.provenance.json")
-    $shaFile = Get-Item (Join-Path $ci "$stem.sha256")
-    # 4. Provenance: built from HEAD and its toolkit pin, as a production (not development) payload.
-    $p = Get-Content $provenance.FullName -Raw | ConvertFrom-Json
-    $pin = ((git ls-tree HEAD tools/xboxrecomp) -split '\s+')[2]
-    $actual = (Get-FileHash $exe.FullName -Algorithm SHA256).Hash.ToLowerInvariant()
-    $listed = ((Get-Content $shaFile.FullName -TotalCount 1) -split '\s+')[0].ToLowerInvariant()
-    $problems = @()
-    if ($p.source_commit -ne $commit) { $problems += "source_commit $($p.source_commit) is not HEAD $commit" }
-    if ($p.toolkit_commit -ne $pin) { $problems += "toolkit_commit $($p.toolkit_commit) is not the gitlink $pin" }
-    if ($p.platform -ne 'windows-x64') { $problems += "platform $($p.platform)" }
-    if ($p.development) { $problems += 'a development payload' }
-    if ($p.version -ne $base) { $problems += "version $($p.version) is not CMakeLists' $base" }
-    if ($stem -ne "DefJamSetup-$base-windows-x64") { $problems += "file name $($exe.Name)" }
-    if ($actual -ne $listed -or $actual -ne $p.installer_sha256) { $problems += "sha256 $actual, .sha256 says $listed, provenance $($p.installer_sha256)" }
-    if ($problems) { throw ('The CI setup does not match this commit: ' + ($problems -join '; ')) }
-    "Verified $($exe.Name) from CI run $($run.databaseId): source $commit, toolkit $pin, sha256 $actual"
+    # 3. Its Windows setup, and the Linux one of the same run.
+    $exe, $provenance = Get-CiSetup $run.databaseId 'windows-setup-assets' 'windows-x64' 'exe'
+    if ($withLinux) { $linuxBuilt, $linuxProvenance = Get-CiSetup $run.databaseId 'linux-setup-assets' 'linux-x64' 'AppImage' }
     $built = $exe
     $builtBy = 'ci'; $runUrl = $run.url
 }
@@ -212,6 +230,14 @@ $hash = (Get-FileHash $setup -Algorithm SHA256).Hash.ToLowerInvariant()
 $size = (Get-Item $setup).Length
 
 $manifest = [ordered]@{ build = $build; version = $version; notes = $Notes; setup = $setupName; sha256 = $hash; size = $size }
+if ($withLinux) {
+    # Not signed itself: Linux has no code signing; the update signature covers its SHA-256, as it does the Windows one's.
+    Copy-Item $linuxBuilt.FullName $linuxSetup -Force
+    $linuxHash = (Get-FileHash $linuxSetup -Algorithm SHA256).Hash.ToLowerInvariant()
+    $manifest.linux_setup = $linuxName
+    $manifest.linux_sha256 = $linuxHash
+    $manifest.linux_size = (Get-Item $linuxSetup).Length
+}
 if ($Beta) {       # signed with the rest: a beta can never pass for everyone's update
     $manifest.beta = 1
     if ($playsAs) { $manifest.online = $playsAs }
@@ -251,6 +277,11 @@ if ($Beta) {
     'Upload it in the admin menu (server repository, docs/admin.md) and unlock it for the players who should test it.'
     return
 }
+$linuxNeed = ''; $linuxInstall = ''
+if ($withLinux) {
+    $linuxNeed = " or a 64-bit Linux PC (a Steam Deck too)"
+    $linuxInstall = "`n`n**Linux and Steam Deck:** download ``DefJamSetup-$version-linux-x64.AppImage``, allow it to run as a program (right-click, Properties, Permissions), double-click it and choose your copy. It builds the game and adds it to Steam."
+}
 # The release notes (written now so a dry run shows them; only the GitHub release uses them).
 if ($codeSign) {
     $signedText = 'The setup and the launcher are code-signed (Certum open-source code signing). While the certificate is new, Windows SmartScreen may still warn; choose "More info" and "Run anyway".'
@@ -266,45 +297,51 @@ $body = @"
 $Notes
 
 ### What you need
-- Windows 10/11, 64-bit
+- Windows 10/11, 64-bit$linuxNeed
 - Your own **USA Xbox** copy of the game, dumped to your PC (see the [disc guide](https://github.com/sweeax-exe/ffny-online/blob/main/docs/dump-your-disc.md)). PS2 and GameCube versions do not work. This download contains no game data: the setup checks your dump and builds the game on your PC.
 
 ### Install
-Download ``DefJamSetup-$version-windows-x64.exe``, run it, point it at your dump. $signedText Installed copies update through the launcher.
+Download ``DefJamSetup-$version-windows-x64.exe``, run it, point it at your dump. $signedText Installed copies update through the launcher.$linuxInstall
 
-Questions, bugs, opponents: [Discord](https://discord.gg/zCZKVDnKaP). SHA-256 of the setup is in the ``.sha256`` file next to it.$signedProof
+Questions, bugs, opponents: [Discord](https://discord.gg/zCZKVDnKaP). SHA-256 of a setup is in the ``.sha256`` file next to it.$signedProof
 "@
 $notesFile = Join-Path $out 'release-notes.md'
 [IO.File]::WriteAllText($notesFile, $body, (New-Object Text.UTF8Encoding($false)))
 "Prepared $version ($setupName, $size bytes, sha256 $hash)"
+if ($withLinux) { "Prepared for Linux: $linuxName, $($manifest.linux_size) bytes, sha256 $linuxHash" }
 if ($NoUpload) { return }
 if ($codeSign) { Assert-CodeSigned $setup }   # never upload an unsigned setup while signing is on
 
 $remote = '/opt/defjam-relay/updates'
 # Every server has the whole setup before any of them offers the build: build 121's upload was cut off twice, the
 # scp errors went unseen and the manifest offered a file of 10 of 65 MB for 16 minutes. (The launcher refused it.)
+$uploads = @(@{ Path = $setup; Name = $setupName; Hash = $hash })
+if ($withLinux) { $uploads += @{ Path = $linuxSetup; Name = $linuxName; Hash = $linuxHash } }
 foreach ($host_ in $Server) {
-    $sent = $false
-    foreach ($try in 1..5) {
-        scp -o BatchMode=yes -o ServerAliveInterval=10 $setup "$($host_):/tmp/$setupName"
-        ssh -o BatchMode=yes $host_ "echo '$hash  /tmp/$setupName' | sha256sum -c --quiet"
-        if ($LASTEXITCODE -eq 0) { $sent = $true; break }
-        "Upload to $host_ incomplete (try $try)"
+    foreach ($file in $uploads) {
+        $sent = $false
+        foreach ($try in 1..5) {
+            scp -o BatchMode=yes -o ServerAliveInterval=10 $file.Path "$($host_):/tmp/$($file.Name)"
+            ssh -o BatchMode=yes $host_ "echo '$($file.Hash)  /tmp/$($file.Name)' | sha256sum -c --quiet"
+            if ($LASTEXITCODE -eq 0) { $sent = $true; break }
+            "Upload of $($file.Name) to $host_ incomplete (try $try)"
+        }
+        if (-not $sent) { throw "Upload to $host_ failed; no server offers the build yet" }
     }
-    if (-not $sent) { throw "Upload to $host_ failed; no server offers the build yet" }
 }
+$place = -join ($uploads | ForEach-Object { "echo '$($_.Hash)  /tmp/$($_.Name)' | sha256sum -c --quiet; install -m 0644 /tmp/$($_.Name) $remote/$($_.Name); " })
+$clean = ($uploads | ForEach-Object { "/tmp/$($_.Name)" }) -join ' '
 foreach ($host_ in $Server) {
 scp -o BatchMode=yes (Join-Path $out 'latest.json') "$($host_):/tmp/defjam-latest.json"
 if ($LASTEXITCODE) { throw "Manifest upload to $host_ failed" }
 scp -o BatchMode=yes (Join-Path $out 'latest.json.sig') "$($host_):/tmp/defjam-latest.json.sig"
 if ($LASTEXITCODE) { throw "Manifest upload to $host_ failed" }
 ssh -o BatchMode=yes $host_ ("set -e; install -d -m 0755 $remote; " +
-    "echo '$hash  /tmp/$setupName' | sha256sum -c --quiet; " +
-    "install -m 0644 /tmp/$setupName $remote/$setupName; " +
+    $place +
     "install -m 0644 /tmp/defjam-latest.json.sig $remote/latest.json.sig.new; " +
     "install -m 0644 /tmp/defjam-latest.json $remote/latest.json.new; " +
     "mv $remote/latest.json.sig.new $remote/latest.json.sig; mv $remote/latest.json.new $remote/latest.json; " +
-    "rm -f /tmp/$setupName /tmp/defjam-latest.json /tmp/defjam-latest.json.sig; ls -l $remote")
+    "rm -f $clean /tmp/defjam-latest.json /tmp/defjam-latest.json.sig; ls -l $remote")
 if ($LASTEXITCODE) { throw "Upload to $host_ failed" }
 }
 foreach ($host_ in $RelayOnly) {
@@ -335,6 +372,13 @@ $assets = @($asset, "$asset.sha256")
 if ($provenance) {
     Copy-Item $provenance.FullName "$asset.provenance.json" -Force
     $assets += "$asset.provenance.json"
+}
+if ($withLinux) {
+    $linuxAsset = Join-Path $out "DefJamSetup-$version-linux-x64.AppImage"
+    Copy-Item $linuxSetup $linuxAsset -Force
+    [IO.File]::WriteAllText("$linuxAsset.sha256", "$linuxHash  $(Split-Path $linuxAsset -Leaf)`n", (New-Object Text.UTF8Encoding($false)))
+    Copy-Item $linuxProvenance.FullName "$linuxAsset.provenance.json" -Force
+    $assets += $linuxAsset, "$linuxAsset.sha256", "$linuxAsset.provenance.json"
 }
 gh release create $tag @assets --repo sweeax-exe/ffny-online --target main `
     --title "FFNY Online - build $build" --notes-file $notesFile --latest
