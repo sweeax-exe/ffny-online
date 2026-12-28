@@ -719,6 +719,10 @@ void ui_context_begin(UiWindow window)
     };
     for (const char *font : fonts)
         if (io.Fonts->Fonts.Size == 0 && stat(font, &st) == 0 && io.Fonts->AddFontFromFileTTF(font, 17.0f)) break;
+#if defined(__APPLE__)
+    if (!g_font_bold && io.Fonts->Fonts.Size && stat("/System/Library/Fonts/Supplemental/Arial Bold.ttf", &st) == 0)
+        g_font_bold = io.Fonts->AddFontFromFileTTF("/System/Library/Fonts/Supplemental/Arial Bold.ttf", 17.0f);
+#endif
 #endif
     if (io.Fonts->Fonts.Size == 0) io.Fonts->AddFontDefault();     // the first font stays the default
     g_font_display = load_display_font(io);

@@ -153,6 +153,10 @@ def test_each_platforms_payload_carries_only_the_branding_it_uses():
     for name in ('branding/icon/window/window-128.rgba', 'branding/steam/hero.png', 'branding/steam/icon.png',
                  'branding/fan/steam/portrait.png', 'branding/fan/steam/wide.png', 'branding/fan/steam/logo.png'):
         assert name in linux
+    # The launcher looks the same everywhere: its background, logo and headline font (load_art in pc_launcher*.cpp).
+    for platform in ('windows-x64', 'macos-arm64', 'linux-x64'):
+        for name in ('logo-512.png', 'launcher-bg.jpg', 'launcher-bg-blur.jpg', 'fonts/Anton-Regular.ttf'):
+            assert (ROOT / 'ffny-branding' / name).is_file() and package.payload_wants('ffny-branding/' + name, platform)
     # ...the repository-only files are not, and a payload outside branding/ is unfiltered.
     for platform in ('windows-x64', 'macos-arm64', 'linux-x64'):
         assert not [n for n in wanted(platform) if '/masters/' in n or 'social-preview' in n or 'macos/' in n]
