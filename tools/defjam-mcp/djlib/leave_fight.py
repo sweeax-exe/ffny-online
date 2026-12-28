@@ -9,7 +9,9 @@ set      a tournament set, best of 3: (1) a short press does nothing, then both 
 quick    a quick match room: (1) both hold, the same stage again; (2) copy 1 leaves alone; (3) a knockout as ever
 private  the same in a private room
 ranked   copy 1 holds: the set is copy 0's at once
-old      as quick's (2), copy 0 a game without it: refused, the fight goes on to its knockout"""
+old      as quick's (2), copy 0 a game without it: refused, the fight goes on to its knockout
+gone     both players close their games while the first fight still loads: the watcher goes back to the room by itself
+         (seconds_to_the_room, from the closing), not after the 90 s it waits for a fight's first steps"""
 import datetime
 import os
 import re
@@ -20,6 +22,7 @@ from . import scenarios as sc
 
 LEFT = "[NETPLAY] leave: the fight is over at step"
 BACK = "[NETPLAY] Match over; back in the room."
+START = "[NETPLAY] START: seed"
 TEST_HOLD = "[NETPLAY] tests: SELECT + START held from step"
 ASKED = "[NETPLAY] leave: a player asks to stop this fight"
 WLEFT = "[NETPLAY] watching: left the fight for the room"
@@ -30,6 +33,7 @@ PLANS = {
     "private": ("1:300", "1:460,2:300", 3),
     "ranked": ("", "1:200:1500,1:500", 1),
     "old": ("", "1:300", 1),
+    "gone": ("", "", 1),
 }
 WANT = {        # per fight: how it ends on copy 0 and copy 1
     "set": [("void", "void"), ("me", "other"), ("ko", "ko"), ("other", "me")],
@@ -37,6 +41,7 @@ WANT = {        # per fight: how it ends on copy 0 and copy 1
     "private": [("void", "void"), ("other", "me"), ("ko", "ko")],
     "ranked": [("other", "me")],
     "old": [("ko", "ko")],
+    "gone": [],
 }
 
 
@@ -98,7 +103,7 @@ def run(case="set", rollback="off", watch=True, timeout=None, relay_port=27900, 
         setup = {}
         if case == "set":
             _set_match(base, tokens, names, setup)
-        marks = sc.WATCH + [LEFT, BACK, TEST_HOLD, ASKED, WLEFT, "over, winner slot", "[NETPLAY] match result:"]
+        marks = sc.WATCH + [LEFT, BACK, TEST_HOLD, ASKED, WLEFT, "over, winner slot", "[NETPLAY] match result:", START]
 
         def code():
             for r in range(len(s.relays)):
@@ -134,7 +139,7 @@ def run(case="set", rollback="off", watch=True, timeout=None, relay_port=27900, 
             s.launch(i, env=env, core=2 + 2 * i, watch=marks)
             time.sleep(3)
         deadline = time.time() + timeout
-        stop, due, foreign = None, [], 0
+        stop, due, foreign, closed = None, [], 0, 0
         own = {c.proc.pid for c in s.copies.values()}
         while time.time() < deadline:
             s.poll()
@@ -152,6 +157,27 @@ def run(case="set", rollback="off", watch=True, timeout=None, relay_port=27900, 
             if [p for p, _ in machine.games(exclude=own)]:
                 stop = "another game started on this PC (the owner's goes first)"
                 break
+            if case == "gone":
+                if not closed and len(cs) == 3 and all(c.watch.count(START) for c in cs):
+                    closed = time.time()
+                    for i in (0, 1):
+                        s.post(i, 0x0010)       # WM_CLOSE
+                    time.sleep(2)
+                    for c in cs[:2]:
+                        if c.alive():
+                            c.proc.terminate()
+                    result["closed_with_step"] = [bool(re.search(r"pre-fight state [45] after", logparse.read_text(c.log))) for c in cs[:2]]
+                if closed and cs[2].watch.count(WLEFT):
+                    result["watcher_seconds"] = round(time.time() - closed, 1)
+                    time.sleep(8)
+                    stop = "done"
+                    break
+                if closed:
+                    if not cs[2].alive():
+                        stop = "the watcher crashed or exited"
+                        break
+                    time.sleep(0.2)
+                    continue
             if any(c.watch.count("[CRASH]") or c.watch.count("[WATCHDOG]") for c in cs) or any(not c.alive() for c in cs):
                 stop = "a copy crashed or exited"
                 break
@@ -197,6 +223,8 @@ def run(case="set", rollback="off", watch=True, timeout=None, relay_port=27900, 
             "no_desync": not any("desync in" in t for t in texts.values()),
             "nobody_dropped": not any("gave up" in t or "stopped answering" in t for t in texts.values()),
         }
+        if case == "gone":
+            checks = {"watcher_back": result.get("watcher_seconds", 999) < 60, "no_step": not any(result.get("closed_with_step", [1]))}
         if case in ("set", "quick", "private"):
             checks["same_stage_after_void"] = len(starts[0]) > 1 and starts[0][0][1] == starts[0][1][1]
         if case == "set":
@@ -207,7 +235,7 @@ def run(case="set", rollback="off", watch=True, timeout=None, relay_port=27900, 
             checks["refused"] = "leave: refused" in texts[1]
         if case == "ranked":
             checks["forfeit"] = "a forfeit" in relay_text
-        if watch and 2 in texts:
+        if watch and 2 in texts and case != "gone":
             t = texts[2]
             result["watcher"] = {"fights": len(re.findall(r"since the START \(watching\)", t)), "left": t.count(WLEFT),
                                  "feed_stopped": t.count("the feed stopped"), "back": t.count(BACK),

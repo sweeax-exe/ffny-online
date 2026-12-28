@@ -332,7 +332,7 @@ def main(argv=None):
     sc.add_argument("--crew-from", default="2026-11", help="factionwar --crew: the service's first crew-only season")
     sc.add_argument("--twists", help="towersweekly: the twists to climb (comma list; default all six)")
     sc.add_argument("--case", default="kick", help="lobby97 (build 97): kick, quick, quickmax or afk; eightrooms: quick, rooms, old, offline, then or again; "
-                    "leavefight: set, quick, private, ranked or old")
+                    "leavefight: set, quick, private, ranked, old or gone")
     sc.add_argument("--via", default="voice", choices=["voice", "chat"], help="mute: the VOICE CHAT page's call, or the chat window's MUTE IN ROOM")
     sc.add_argument("--off", action="store_true", help="social: the service's switch off, no RECOMP_SOCIAL (nothing may show)")
     sc.add_argument("--stress", action="store_true", help="social: more accounts with emoji, Arabic, combining-mark "
