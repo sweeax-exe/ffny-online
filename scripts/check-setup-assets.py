@@ -246,6 +246,7 @@ def main(argv=None):
     import shutil
     exe = args.output_dir / (stem + INSTALLER_EXTENSION[platform])
     shutil.copyfile(args.installer, exe)
+    shutil.copymode(args.installer, exe)     # an AppImage has to stay executable
     sha = engine.digest(exe)
     (args.output_dir / (stem + '.sha256')).write_text(sha + '  ' + exe.name + '\n', encoding='utf-8')
     (args.output_dir / (stem + '.provenance.json')).write_text(json.dumps(

@@ -96,7 +96,8 @@ def test_the_wizard_asks_through_the_engine(tmp_path, monkeypatch):
     assert json.loads(out.read_text())['step'] == 'closed'
 
 
-def test_mac_folder_rules(tmp_path):
+def test_mac_folder_rules():
+    tmp_path = Path('/Users/tester')         # pytest's own folder is in /tmp on Linux, which the rules refuse
     problem = lambda folder: engine.mac_folder_problem(folder, tmp_path)
     assert problem(tmp_path / 'Games/FFNY Online') is None
     assert problem(Path('/Users/Shared/FFNY Online')) is None and problem(Path('/Volumes/Stick/FFNY Online')) is None
@@ -109,6 +110,7 @@ def test_mac_folder_rules(tmp_path):
 
 def test_mac_plan_says_mac_things(tmp_path, monkeypatch):
     monkeypatch.setattr(engine, 'IS_MACOS', True)
+    monkeypatch.setattr(engine, 'IS_LINUX', False)
     monkeypatch.setattr(engine, 'IS_WINDOWS', False)
     monkeypatch.setattr(engine, 'drive_free', lambda path: 500 * 1024**3)
     monkeypatch.setattr(engine, 'suggest_folder', lambda needed: tmp_path / 'Suggested')
