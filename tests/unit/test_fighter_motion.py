@@ -325,12 +325,13 @@ def test_hit_rows_give_a_strikes_window():
     assert lists.row_ticks(lists.entry(10, 72)[2])["hit"] == (20, 22)
 
 
-def test_strikes_may_have_own_animations_but_not_be_swapped():
+def test_strikes_may_have_own_animations_and_be_swapped_within_their_kind():
     from ffnycontent import moveset as ms
     assert [ms.own_kind(m) for m in (1, 20, 54, 56, 71, 73, 88, 93, 57, 74, 59, 76, 94, 100)] == \
         ["throw", "throw"] + ["strike"] * 6 + [None] * 6
     assert ms.problems({"version": 1, "own": {"55": "motion/move-55.ffnymov"}}) == []
-    assert any("cannot be swapped" in p for p in ms.problems({"version": 1, "swap": {"55": [10, 56]}}))
+    assert ms.problems({"version": 1, "swap": {"55": [10, 56]}}) == []
+    assert any("another kind" in p for p in ms.problems({"version": 1, "swap": {"55": [10, 71]}}))
 
 
 @needs_game

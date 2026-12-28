@@ -38,16 +38,21 @@ BANK_ALIGN = 128                # the archives' entries start at multiples of it
 
 # The kinds of moves: a move may only be swapped for one of the same kind (the fighter starts, aims and ends moves
 # of a kind the same way). The game's own lists use the same throws on all twenty grab moves, light or heavy, punch
-# or kick, so those are one kind. (key, label, first id, last id)
+# or kick, so those are one kind; a strike goes on a button of its own kind (each list entry has one animation and
+# its own hit data, and the lists use many of them on more than one direction). (key, label, first id, last id)
 KINDS = (
     ("grab", "Throws after a grab", 1, 20),
+    ("punch", "Punches", 54, 56),
+    ("kick", "Kicks", 71, 73),
+    ("strong punch", "Strong punches", 88, 90),
+    ("strong kick", "Strong kicks", 91, 93),
 )
 # The moves as the player makes them, in id order: the button pressed while holding, with the direction it is
 # pressed with. (label, first id); five moves each, in the order of DIRECTIONS
 GRAB_GROUPS = (("Quick grab, then punch", 1), ("Quick grab, then kick", 6),
                ("Strong grab, then punch", 11), ("Strong grab, then kick", 16))
 DIRECTIONS = ("no direction", "right", "left", "up", "down")
-# The strikes that may have an own animation (not swapped): punch (54..56), kick (71..73), and with the modifier
+# The strikes a player makes, which may be swapped or have an own animation: punch (54..56), kick (71..73), and with the modifier
 # held strong punch (88..90) and strong kick (91..93), each with no direction, right and left (pressed in a fight;
 # up and down played the right or left one, so the ids 57/58 and 74/75 are other inputs). One animation each; it
 # hits with one hand or foot in a window of ticks (FZUI +0x30, +0x34).

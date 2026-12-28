@@ -312,7 +312,9 @@ def vectors(bank, curve):
     """(times, [[x, y, z]] per key) of a type 20 curve with one channel, as the game derives them."""
     d = bank.data
     kind, _, _, _, count, chans, shift, consts = struct.unpack_from("<HHIIHHBB", d, curve)
-    if kind != 20 or chans != 1 or consts:
+    if kind == 20 and not chans and consts == 1:    # the body stays where it is: one place, no keys
+        return [0], [list(struct.unpack_from("<3f", d, moveset._align(curve + 22, 4)))]
+    if kind != 20 or chans != 1 or not count:       # (channels that stay still come after the keys: not the root)
         raise MotionError("a position curve is not as expected")
     t_at = bank.pointers.get(curve + 8)
     times = [0] + list(struct.unpack_from("<%dH" % (count - 1), d, t_at)) if t_at else list(range(count))
@@ -332,6 +334,42 @@ def vectors(bank, curve):
                 cur[i] = _f(cur[i] + _f(_f(d[at + 3 + 3 * k + i] * ds[i]) + db[i]))
             keys.append(list(cur))
         at += moveset._align(3 * (n + 1), 2)
+    return times, keys
+
+
+def scalars(bank, curve):
+    """(times, [[x, y, z]] per key) of a type 21 curve: like type 20, but each axis is a channel of its own (its
+    float in the pose: 8, 9, 10), and the axes that stay where they are are one float each after the keys."""
+    d = bank.data
+    kind, _, _, _, count, chans, shift, consts = struct.unpack_from("<HHIIHHBB", d, curve)
+    if kind != 21 or not count or chans + consts != 3:
+        raise MotionError("a position curve is not as expected")
+    t_at = bank.pointers.get(curve + 8)
+    times = [0] + list(struct.unpack_from("<%dH" % (count - 1), d, t_at)) if t_at else list(range(count))
+    dest = struct.unpack_from("<%dH" % chans, d, bank.pointers[curve + 4])
+    step = []
+    for c in range(chans):
+        base, ext, off, rng = struct.unpack_from("<2f2H", d, curve + 20 + 12 * c)
+        step.append((base, _f(ext * C16), _f(_f(_f(off * ext) * C2) - ext), _f(_f(_f(rng * ext) * C2) * C8)))
+    per = 1 << shift
+    at, rows = curve + 20 + 12 * chans, []
+    while len(rows) < count:
+        n = min(per, count - len(rows))
+        cur = [_f(_f(q * step[c][1]) + step[c][0]) for c, q in enumerate(struct.unpack_from("<%dH" % chans, d, at))]
+        rows.append(list(cur))
+        for k in range(1, n):
+            for c in range(chans):
+                cur[c] = _f(cur[c] + _f(_f(d[at + 2 * chans + (k - 1) * chans + c] * step[c][3]) + step[c][2]))
+            rows.append(list(cur))
+        at += moveset._align(chans * (n + 1), 2)
+    still = struct.unpack_from("<%dH" % consts, d, at)
+    values = struct.unpack_from("<%df" % consts, d, moveset._align(at + 2 * consts, 4))
+    if sorted(dest + still) != [8, 9, 10]:
+        raise MotionError("a position curve is not as expected")
+    keys = [[0.0, 0.0, 0.0] for _ in rows]
+    for key, row in zip(keys, rows):
+        for axis, v in list(zip(dest, row)) + list(zip(still, values)):
+            key[axis - 8] = v
     return times, keys
 
 
@@ -380,10 +418,11 @@ def encode_vectors(path):
 
 
 def sample_path(bank, name):
-    """The position track ``name`` (a group of one type 20 curve) as one [x, y, z] a tick."""
+    """The position track ``name`` (a group of one type 20 or 21 curve) as one [x, y, z] a tick."""
     group = bank.records[name]
     ticks = struct.unpack_from("<H", bank.data, group + 10)[0]
-    times, keys = vectors(bank, bank.pointers[group + 12])
+    curve = bank.pointers[group + 12]
+    times, keys = (scalars if bank.u16(curve) == 21 else vectors)(bank, curve)
     out, k = [], 0
     for t in range(ticks + 1):
         while k + 1 < len(times) and times[k + 1] <= t:

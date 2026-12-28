@@ -58,7 +58,8 @@ def test_constants_match_the_game():
 @pytest.mark.parametrize("moves, why", [
     (None, "must be an object"), ({"version": 2, "swap": {"1": [18, 1]}}, "version"),
     ({"version": 1, "swap": {}}, "no move is swapped"), ({"version": 1}, "no move is swapped"),
-    ({"version": 1, "swap": {"54": [18, 54]}}, "cannot be swapped"),
+    ({"version": 1, "swap": {"57": [18, 57]}}, "cannot be swapped"),
+    ({"version": 1, "swap": {"54": [18, 71]}}, "another kind"),
     ({"version": 1, "swap": {"01": [18, 1]}}, "cannot be swapped"),
     ({"version": 1, "swap": {"1": [18, 60]}}, "another kind"),
     ({"version": 1, "swap": {"1": [0, 1]}}, "unknown fighter"),
@@ -106,6 +107,21 @@ def test_swapped_moves_bring_their_animations_and_hits(lists, bank):
         assert own.motions[place:place + count] == bank(core).motions[first:first + count]
         assert lists.hit_row(rows, place) == hits
     assert lists.lists[9][1][0] & 0xFFF != rows[1][0] & 0xFFF and lists.lists[9][3][0] == rows[3][0]
+
+
+@needs_game
+def test_swapped_strikes_bring_their_animation_and_hits(lists, bank):
+    swap = {54: (18, 55), 72: (31, 71), 88: (18, 90), 93: (40, 91)}
+    assert ms.problems({"version": 1, "swap": {str(m): list(s) for m, s in swap.items()}}) == []
+    _, rows, parts = ms.compose(lists, bank, 10, swap)
+    own, rows = ms.Bank(*parts), unpack(rows)
+    for move, (core, other) in swap.items():
+        first, count = lists.places(core, len(bank(core).motions))[other]
+        word, place, hits = rows[move]
+        assert word & 0xFFF == lists.entry(core, other)[0] & 0xFFF and hits == lists.entry(core, other)[2]
+        assert word & 0x8000 == lists.entry(10, move)[0] & 0x8000
+        assert own.motions[place:place + count] == bank(core).motions[first:first + count]
+        assert lists.hit_row(rows, place) == hits       # what the game looks up by the animation
 
 
 @needs_game
