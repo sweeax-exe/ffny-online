@@ -2464,16 +2464,22 @@ static uint32_t g_intro_state = 0xFFFFFFFFu, g_intro_updates;     /* the pre-fig
 #define G_LOGIC         0x00349760u
 #define G_SCENE_CUR     (G_LOGIC + 0x2D83Cu)    /* the scene that plays, 0 or 1 */
 
+/* A place in the title's memory: the console's 64 MB, or the window its heap lies in (0x80000000 up). */
+static int title_memory(uint32_t at)
+{
+    return (at >= 0x00010000u && at < 0x03FF0000u) || (at >= GUEST_WINDOW_LO && at < GUEST_WINDOW_HI - 0x10000u);
+}
+
 /* The title's two pre-fight scenes: the entry (0x24 bytes) and the scene itself (0x1AC). 0: none there. */
 static uint32_t scene_entry(uint32_t k)
 {
     uint32_t at = MEM32(G_LOGIC + 0x2D834u);
-    return at && at < 0x07F00000u && k < 2u ? at + 0x24u * k : 0;
+    return title_memory(at) && k < 2u ? at + 0x24u * k : 0;
 }
 static uint32_t scene_data(uint32_t k)
 {
     uint32_t at = MEM32(G_LOGIC + 0x2D830u);
-    return at && at < 0x07F00000u && k < 2u ? at + 0x1ACu * k : 0;
+    return title_memory(at) && k < 2u ? at + 0x1ACu * k : 0;
 }
 
 /* Both scenes at a change of the pre-fight state: a fight whose copies differ here parts a few seconds later. */
@@ -2536,7 +2542,7 @@ static void intro_update(void)
 static uint32_t pad_history(uint32_t port)
 {
     uint32_t pads = MEM32(0x002FB148u + 4u * 0x19u);
-    if (!pads || pads >= 0x07F00000u) return 0;
+    if (!title_memory(pads)) return 0;
     return MEM32(pads + 0x64u + 4u * port) ? pads + 0x84u + 0xD4u * port : pads + 0x7F8u;
 }
 
