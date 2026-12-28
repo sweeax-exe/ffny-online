@@ -5426,7 +5426,7 @@ std::atomic<unsigned> g_frame_w(0), g_frame_h(0);       // what the overlay was 
 // What the frame draws besides the open overlay (FFNY Online's screens, as pc_ui_overlay decides on Windows;
 // F9's note box and the after-match offer are Windows only so far).
 struct VkWants {
-    bool versus, decor, fightchat, hillhud, hillres, fighthud, mschip, delayhud, leavehud, rtsworld, towerscard, toast, talking;
+    bool versus, decor, fightchat, hillhud, hillres, fighthud, mschip, delayhud, leavehud, spechud, rtsworld, towerscard, toast, talking;
     char notice[160], talk[160];
 };
 VkWants g_vw;
@@ -5490,6 +5490,7 @@ void vk_online_wants()
     bool open = g_open.load();
     w.versus = !open && online_screen::versus_wanted();
     w.decor = !open && !w.versus && online_screen::decor_wanted();
+    w.spechud = !open && !w.versus && !w.decor && online_screen::spectate_wanted();     // first: the chat asks it for its place
     w.fightchat = !open && !w.versus && !w.decor && online_screen::fight_chat_wanted();
     w.hillhud = !open && !w.versus && !w.decor && online_screen::hill_hud_wanted();
     w.hillres = !open && !w.versus && !w.decor && !w.hillhud && online_screen::hill_results_wanted();
@@ -5501,10 +5502,13 @@ void vk_online_wants()
     w.towerscard = !open && !w.versus && online_screen::towers_card_wanted();
     if (w.towerscard) w.decor = false;
     bool rec = recording_mode_on() != 0;
-    if (rec) w.fightchat = w.hillhud = w.hillres = w.fighthud = w.delayhud = w.rtsworld = false;
+    if (rec) w.fightchat = w.hillhud = w.hillres = w.fighthud = w.delayhud = w.rtsworld = w.spechud = false;
+    bool spechide = w.spechud && online_screen::spectate_hidden();
+    if (spechide) w.fighthud = w.leavehud = false;
+    if (w.spechud) w.delayhud = false;
     w.toast = bug_report_toast(w.notice, sizeof(w.notice)) ||
               recording_mode_toast(w.notice, (int)sizeof(w.notice), (unsigned long long)ui_ticks()) != 0;
-    if (!w.toast && !(rec && !open)) w.toast =
+    if (!w.toast && !(rec && !open) && !spechide) w.toast =
               (!open && netplay_toast(w.notice, sizeof(w.notice))) ||
               next_song_toast(w.notice, (int)sizeof(w.notice), (unsigned long long)ui_ticks()) ||
               (!open && online_screen::milestone_toast(w.notice, sizeof(w.notice))) ||
@@ -5512,13 +5516,13 @@ void vk_online_wants()
               content_update_toast(w.notice, sizeof(w.notice), !open && !netplay_in_fight() && !netplay_active()) ||
               content_release_toast(w.notice, sizeof(w.notice), !open && online_screen::exit_wanted());
     w.talking = voice_overlay(w.talk, sizeof(w.talk)) != 0;
-    if (w.rtsworld || rec) w.talking = false;
+    if (w.rtsworld || rec || spechide) w.talking = false;
 }
 
 bool vk_online_any()
 {
     const VkWants &w = g_vw;
-    return w.versus || w.decor || w.fightchat || w.hillhud || w.hillres || w.fighthud || w.mschip || w.delayhud || w.leavehud ||
+    return w.versus || w.decor || w.fightchat || w.hillhud || w.hillres || w.fighthud || w.mschip || w.delayhud || w.leavehud || w.spechud ||
            w.rtsworld || w.towerscard || w.toast || w.talking;
 }
 
@@ -5573,6 +5577,7 @@ void vk_online_draw(ImGuiIO &io)
     if (w.mschip) online_screen::draw_milestones_chip(fg, io.DisplaySize);
     if (w.delayhud) vk_guarded("delay line", [&] { online_screen::draw_delay_hud(fg, io.DisplaySize); });
     if (w.leavehud) vk_guarded("leaving a fight", [&] { online_screen::draw_leave_hud(fg, io.DisplaySize); });
+    if (w.spechud) vk_guarded("spectator overlay", [&] { online_screen::draw_spectate(fg, io.DisplaySize, w.toast); });
     if (w.hillhud) vk_guarded("hill HUD", [&] { online_screen::draw_hill_hud(fg, io.DisplaySize); });
     if (w.hillres) vk_guarded("hill results strip", [&] { online_screen::draw_hill_results(fg, io.DisplaySize); });
     if (w.rtsworld) online_screen::draw_rts_world(fg, io.DisplaySize);
@@ -5821,6 +5826,31 @@ extern "C" int pc_ui_sdl_event(const void *event, float window_width, float wind
             return 1;
         }
     }
+#if DEFJAM_ONLINE_POSIX
+    if (!g_open.load()) {
+        // As pc_ui_window_message: ESC or a click on their chips opens EXIT and MILESTONES on the main menu, kept from
+        // the game; and a watcher's keys go to the spectator overlay too (H hides it).
+        bool esc = e->type == SDL_EVENT_KEY_DOWN && !e->key.repeat && e->key.scancode == SDL_SCANCODE_ESCAPE;
+        bool click = e->type == SDL_EVENT_MOUSE_BUTTON_DOWN && e->button.button == SDL_BUTTON_LEFT;
+        float fw = (float)g_frame_w.load(), fh = (float)g_frame_h.load();
+        float x = click && window_width > 0 ? e->button.x * fw / window_width : 0;
+        float y = click && window_height > 0 ? e->button.y * fh / window_height : 0;
+        int used = 0;
+        ui_lock();
+        if (!ui_capturing() && (esc || click)) {
+            if (online_screen::exit_wanted() && (esc || online_screen::exit_chip_at(x, y))) {
+                g_exit_req = true;
+                used = 1;
+            } else if (click && online_screen::milestones_wanted() && online_screen::milestones_chip_at(x, y)) {
+                g_ms_req = true;
+                used = 1;
+            }
+        }
+        if (!used && g_ready && g_vw.spechud && (e->type == SDL_EVENT_KEY_DOWN || e->type == SDL_EVENT_KEY_UP)) ui_sdl_event(e, 1, 1);
+        ui_unlock();
+        return used;
+    }
+#endif
     if (!g_open.load()) return 0;
     ui_lock();
     int handled = 0;
