@@ -27,6 +27,7 @@
 #include "recomp/gen/recomp_types.h"
 #include "new_fighters.h"
 #include "fighter_gameplay.h"
+#include "fighter_moves.h"
 #include "fighter_voice.h"
 #include "fighter_skins.h"
 #include "fighter_banks.h"
@@ -336,10 +337,26 @@ static void dump_stock_stats(void)
     g_eax = eax; g_ecx = ecx; g_edx = edx; g_ebx = ebx; g_esi = esi; g_edi = edi; g_ebp = ebp;
 }
 
+/* The community fighter in slot s: its place, or the logical ID of the one bound to the slot's bank; -1 for anyone
+ * else (and for a slot the game set up for something else than the row's fighter). */
+static int slot_community_fighter(uint32_t gd, int s)
+{
+    int fe, b;
+    if (gd < 0x10000u) return -1;
+    fe = (int)MEM8(gd + GD_FIGHTER + 5u * (uint32_t)s);
+    if (!new_fighter_is_place(fe) || (int)MEM32(gd + GD_CORE + 4u * (uint32_t)s) != slot_fighter_core(fe)) return -1;
+    if ((b = fighter_banks_index(fe)) >= 0 && fighter_banks_ready()) {
+        const FighterBanksEntry *e = fighter_banks_bound(b);
+        return e ? e->id : -1;
+    }
+    return fe;
+}
+
 void new_fighters_fight_setup(void)
 {
     uint32_t gd = game_data();
     int s, fe;
+    fighter_moves_setup_begin();        /* the last match's own move lists out again */
     dump_stock_stats();
     for (s = 0; s < (int)g_ew_slots; s++) {
         const FighterGameplay *g = slot_gameplay(gd, s, &fe);
@@ -355,6 +372,16 @@ void new_fighters_fight_setup(void)
         fprintf(stderr, "[NEWFIGHTER] slot %d feID %d: character index %u -> %u (set-up core for the AI %u)\n", s,
                 fe, was, MEM32(at), MEM32(eightway_setup_at((uint32_t)s, SLOT_CORE, 4u)));
     }
+    /* own moves (fighter_moves.c), on top of the style combination */
+    for (s = 0; s < 4; s++) fighter_moves_setup_slot(s, slot_community_fighter(gd, s));
+}
+
+void new_fighters_blazin_archive(void)
+{
+    uint32_t gd = game_data();
+    int own[4], s;
+    for (s = 0; s < 4; s++) own[s] = slot_community_fighter(gd, s);
+    fighter_moves_blazins(own);
 }
 
 void new_fighters_blazins(void)

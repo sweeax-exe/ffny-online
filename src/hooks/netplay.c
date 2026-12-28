@@ -74,6 +74,7 @@
 #include "fight_hud.h"
 #include "hud_stats.h"
 #include "fighter_skins.h"
+#include "fighter_moves.h"
 #include "fighter_banks.h"
 #include "start_countdown.h"
 #include "detmath/detmath.h"
@@ -3564,6 +3565,18 @@ static void make_data_print(void)
             h = mix32(h ^ f ^ 0x46464C46u);
             if (n < (int)sizeof(text)) n += snprintf(text + n, sizeof(text) - (size_t)n, ", %s %08X", FB_SIDE_FILE, f);
             if (overridden && o < (int)sizeof(over)) o += snprintf(over + o, sizeof(over) - (size_t)o, " %s", FB_SIDE_FILE);
+        }
+    }
+    {   /* own move lists and their animation banks (fighter_moves.h), where there are any: root motion moves the
+         * fighters, so two PCs must hold the same ones; the print of a PC without any is as before. */
+        static const char *const k_own[2] = { FM_SIDE_FILE, FM_BANK_FILE };
+        for (i = 0; i < 2; i++) {
+            int overridden = 0;
+            uint32_t f = file_print(k_own[i], &overridden);
+            if (!f) continue;
+            h = mix32(h ^ f ^ 0x464D5631u);
+            if (n < (int)sizeof(text)) n += snprintf(text + n, sizeof(text) - (size_t)n, ", %s %08X", k_own[i], f);
+            if (overridden && o < (int)sizeof(over)) o += snprintf(over + o, sizeof(over) - (size_t)o, " %s", k_own[i]);
         }
     }
     snprintf(g_data_over, sizeof(g_data_over), "%s", o ? over + 1 : "");
