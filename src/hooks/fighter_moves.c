@@ -20,6 +20,7 @@
 #include <stdlib.h>
 #include <string.h>
 #include "recomp/gen/recomp_types.h"
+#include "eightway.h"
 #include "fighter_moves.h"
 #include "netplay.h"
 #include "new_fighters.h"
@@ -233,17 +234,15 @@ void fighter_moves_blazins(const int fighter[4])
  * animation and the health, and every loss of health; 2 also where every fighter's animation starts from and is now, every
  * five steps (how FFNY Studio's preview places the two of a throw was checked with it). RECOMP_TEST_MOVES_CLOSE="1@200+360:9" puts slot 1 nine units in front of
  * the other fighter at fight step 200 and every 360 steps after. */
-#define RECORDS         0x003B92E0u
-#define RECORD_SIZE     0x12E8u
 
 static void close_in(uint32_t rec, float want)
 {
     uint32_t r, best = 0;
     float bd = 1e30f, x = MEMF(rec + 0x44), z = MEMF(rec + 0x4C);
-    for (r = 0; r < 4; r++) {
-        uint32_t o = RECORDS + r * RECORD_SIZE;
+    for (r = 0; r < g_ew_slots; r++) {
+        uint32_t o = g_ew_actors + r * EW_STRIDE;
         float dx = x - MEMF(o + 0x44), dz = z - MEMF(o + 0x4C);
-        if (o == rec || MEM32(o + 0x28) > 3u) continue;
+        if (o == rec || MEM32(o + 0x28) >= g_ew_slots) continue;
         if (dx * dx + dz * dz < bd) { bd = dx * dx + dz * dz; best = o; }
     }
     if (!best || bd < 1e-6f) return;
@@ -257,8 +256,8 @@ void fighter_moves_step(void)
     static int trace = -1, close_slot = -1;
     static long long step, first, period;
     static float want = 9.0f;
-    static uint32_t last[4][3], last_match;
-    static float health[4];
+    static uint32_t last[EW_MAX_SLOTS][3], last_match;
+    static float health[EW_MAX_SLOTS];
     uint32_t r;
     if (trace < 0) {
         const char *e = getenv("RECOMP_MOVES_TRACE"), *c = getenv("RECOMP_TEST_MOVES_CLOSE");
@@ -266,18 +265,19 @@ void fighter_moves_step(void)
         if (c && sscanf(c, "%d@%lld+%lld:%f", &close_slot, &first, &period, &want) < 3) close_slot = -1;
     }
     if ((!trace && close_slot < 0) || netplay_active()) return;
-    if (MEM32(RECORDS + 0x2C) != last_match) { last_match = MEM32(RECORDS + 0x2C); step = 0; }
+    if (!g_ew_actors) return;       /* where 8-Way keeps the fighters' records (eightway.h) */
+    if (MEM32(g_ew_actors + 0x2C) != last_match) { last_match = MEM32(g_ew_actors + 0x2C); step = 0; }
     step++;
-    for (r = 0; r < 4; r++) {
-        uint32_t rec = RECORDS + r * RECORD_SIZE, slot = MEM32(rec + 0x28), now[3];
-        if (slot > 3u) continue;
+    for (r = 0; r < g_ew_slots; r++) {
+        uint32_t rec = g_ew_actors + r * EW_STRIDE, slot = MEM32(rec + 0x28), now[3];
+        if (slot >= g_ew_slots) continue;
         if ((int)slot == close_slot && period > 0 && step >= first && (step - first) % period == 0) close_in(rec, want);
         now[0] = MEM32(rec + 0xF50); now[1] = MEM32(rec + 0xF54); now[2] = MEM32(rec + 0xFB4);
         if (trace && memcmp(now, last[r], sizeof(now)))
             fprintf(stderr, "[MOVES] s=%lld slot %u char %u move %u record %u finish %u animation %u state %02X "
                     "health %.1f at %.1f %.1f pad %X\n", step, slot, MEM32(rec + 0x2C), now[0], now[1], MEM8(rec + 0xF68),
                     now[2], MEM32(rec + 0x30), (double)MEMF(rec + 0x350), (double)MEMF(rec + 0x44),
-                    (double)MEMF(rec + 0x4C), MEM32(0x003B8F48u + slot * 0x20u));
+                    (double)MEMF(rec + 0x4C), EW_PADROW(0x3B8F48u + slot * 0x20u));
         memcpy(last[r], now, sizeof(now));
         if (trace && MEMF(rec + 0x350) < health[r])
             fprintf(stderr, "[MOVES] s=%lld slot %u hit: health %.1f to %.1f\n", step, slot, (double)health[r],
