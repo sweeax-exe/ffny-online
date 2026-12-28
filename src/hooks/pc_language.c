@@ -350,7 +350,11 @@ static int big_entries(const uint8_t *p, size_t n, size_t file_size, BigEntry **
         e[i].size = be32(p + pos + 4);
         e[i].dirpos = pos;
         memcpy(e[i].name, p + pos + 8, (size_t)(z - (p + pos + 8)));
-        if ((uint64_t)e[i].off + e[i].size > file_size) { free(e); return fail("archive entry %s runs past the end", e[i].name); }
+        if ((uint64_t)e[i].off + e[i].size > file_size) {
+            fail("archive entry %s runs past the end", e[i].name);     /* the name is in e */
+            free(e);
+            return 0;
+        }
         pos = (size_t)(z - p) + 1;
     }
     *out = e;
