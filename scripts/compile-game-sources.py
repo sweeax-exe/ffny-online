@@ -11,10 +11,15 @@ is involved.
 
     python scripts/compile-game-sources.py              # build/ci-game-sources
     python scripts/compile-game-sources.py --keep       # leave the stand-ins in place
+    python scripts/compile-game-sources.py --link -D DEFJAM_ONLINE_POSIX=OFF      # as the Mac setup builds it
+
+--link (GCC and Clang) also links the game, with empty stand-ins for the lifted functions: a function that only
+one system's build has shows there and not on a player's computer (the first Mac setup, 2026-12-28).
 
 Refuses to run where lifted code is present (src/recomp/gen/recomp_0000.c): use a clean checkout.
 """
 import argparse
+import re
 import shutil
 import subprocess
 import sys
@@ -24,6 +29,19 @@ REPO = Path(__file__).resolve().parents[1]
 GEN = REPO / 'src' / 'recomp' / 'gen'
 TEMPLATE = REPO / 'tools' / 'xboxrecomp' / 'templates' / 'runtime' / 'recomp_types.h'
 STANDINS = {'recomp_types.h': None, 'recomp_dispatch.c': '/* Stand-in for scripts/compile-game-sources.py: no game code. */\n'}
+
+
+LINK_NAMES = ('recomp_lookup', 'recomp_dispatch_init', 'recomp_dispatch_flat_bytes', 'recomp_get_count', 'xbe_entry_point')
+
+
+def link_standins(src):
+    """C text with an empty weak function for every lifted function the sources name: a real one in src/ wins."""
+    names = set(LINK_NAMES)
+    for path in sorted(Path(src).rglob('*')):
+        if path.suffix in ('.c', '.cpp', '.h', '.inc') and 'gen' not in path.relative_to(src).parts:
+            names.update(re.findall(r'\bsub_[0-9A-F]{8}(?:_[0-9a-z]+)?\b', path.read_text(encoding='utf-8', errors='replace')))
+    return ('/* Stand-ins for scripts/compile-game-sources.py --link: no game code. */\n' +
+            ''.join('__attribute__((weak)) void %s(void) {}\n' % n for n in sorted(names)))
 
 
 def game_objects(build):
@@ -42,6 +60,8 @@ def main(argv=None):
     ap = argparse.ArgumentParser(description=__doc__.split('\n\n')[0])
     ap.add_argument('--build', default=str(REPO / 'build' / 'ci-game-sources'))
     ap.add_argument('--keep', action='store_true', help='leave the stand-ins in src/recomp/gen')
+    ap.add_argument('--link', action='store_true', help='link the game too, with empty stand-ins for the lifted code')
+    ap.add_argument('-D', dest='define', action='append', default=[], metavar='NAME=VALUE', help='a CMake option')
     a = ap.parse_args(argv)
     if (GEN / 'recomp_0000.c').exists():
         sys.exit('lifted code is present in src/recomp/gen; run this in a clean checkout')
@@ -54,17 +74,20 @@ def main(argv=None):
         if text is None:
             shutil.copyfile(TEMPLATE, path)
         else:
-            path.write_text(text, encoding='utf-8')
+            path.write_text(link_standins(REPO / 'src') if a.link else text, encoding='utf-8')
         made.append(path)
     try:
         build = Path(a.build)
         subprocess.run(['cmake', '-S', str(REPO), '-B', str(build), '-G', 'Ninja', '-DCMAKE_BUILD_TYPE=Release',
-                        '-DDEFJAM_BUILD_GAME=ON'], check=True)
+                        '-DDEFJAM_BUILD_GAME=ON', *('-D' + d for d in a.define)], check=True)
         objects = game_objects(build)
         if not objects:
             sys.exit('the game target has no objects: did the configure keep DEFJAM_BUILD_GAME on?')
         print('compiling %d game-side source files' % len(objects), flush=True)
         r = subprocess.run(['ninja', '-C', str(build), '-k', '0'] + objects)
+        if a.link and r.returncode == 0:
+            print('linking the game with stand-ins', flush=True)
+            r = subprocess.run(['ninja', '-C', str(build), 'defjam_recomp'])
         return r.returncode
     finally:
         if not a.keep:

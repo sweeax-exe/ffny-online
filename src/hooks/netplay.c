@@ -181,10 +181,12 @@ int netplay_host(const char *s, const char *n, int d) { (void)s; (void)n; (void)
 int netplay_join(const char *s, const char *n, const char *r) { (void)s; (void)n; (void)r; return -1; }
 void netplay_stop(void) {}
 enum NetplayState netplay_state(void) { return NETPLAY_OFF; }
-void netplay_status(char *t, int size) { if (size > 0) snprintf(t, (size_t)size, "Online play is Windows only for now."); }
+void netplay_status(char *t, int size) { if (size > 0) snprintf(t, (size_t)size, "Online play is not on this computer yet."); }
 void netplay_room(char *c, int size) { if (size > 0) c[0] = 0; }
 void netplay_autostart(void) {}
 int netplay_active(void) { return 0; }
+int netplay_catching_up(void) { return 0; }
+int netplay_step_would_wait(void) { return 0; }
 int netplay_in_fight(void) { return 0; }
 void netplay_note_front_end(void) {}
 int netplay_fight_step(uint32_t *s) { (void)s; return 0; }

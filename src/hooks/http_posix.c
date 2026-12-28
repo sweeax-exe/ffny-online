@@ -1,7 +1,7 @@
 /* SPDX-License-Identifier: GPL-3.0-or-later
  * Copyright (c) 2026 sweeax-exe (FFNY Online) */
-/* HTTPS on Linux and macOS through libcurl (http_posix.h). Not built on Windows. */
-#if !defined(_WIN32)
+/* HTTPS on Linux and macOS through libcurl (http_posix.h). Built only with online play there (DEFJAM_ONLINE_POSIX). */
+#if !defined(_WIN32) && DEFJAM_ONLINE_POSIX
 #include "http_posix.h"
 #include "updater.h"
 #include <curl/curl.h>

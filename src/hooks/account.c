@@ -1235,6 +1235,7 @@ void account_cancel(void) {}
 void account_sign_out(void) {}
 void account_delete(void) {}
 enum AccountState account_state(void) { return ACCOUNT_OUT; }
+int account_sign_in_url(char *out, int size) { if (size > 0) out[0] = 0; return 0; }
 int account_game_name(char *out, int size) { (void)out; (void)size; return 0; }
 void account_text(char *out, int size) { if (size > 0) out[0] = 0; }
 void account_report_match(const char *json) { (void)json; }

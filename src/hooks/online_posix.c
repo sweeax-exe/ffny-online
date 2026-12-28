@@ -1,7 +1,7 @@
 /* SPDX-License-Identifier: GPL-3.0-or-later
  * Copyright (c) 2026 sweeax-exe (FFNY Online) */
-/* The helpers of online_posix.h. Not built on Windows. */
-#if !defined(_WIN32)
+/* The helpers of online_posix.h: only where online play is built with them (not on Windows, not on the Mac yet). */
+#if !defined(_WIN32) && DEFJAM_ONLINE_POSIX
 #include "online_posix.h"
 #include <errno.h>
 #include <openssl/evp.h>

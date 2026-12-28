@@ -105,6 +105,16 @@ jobs:
           key: macos-setup-${{ hashFiles('setup/dependencies-macos.json', 'scripts/macos_payload.py', '.gitmodules') }}-${{ hashFiles('tools/xboxrecomp/cmake/xbox_sdl3.cmake') }}
       - name: Build and inventory the setup image (no dump)
         run: ./scripts/build-setup.sh
+      # The game itself, as the setup builds it on a player's Mac, with empty stand-ins for the lifted code:
+      # its own sources compile and everything links (the first Mac setup stopped here, 2026-12-28).
+      - name: The game compiles and links with the setup's own libraries (no game code)
+        run: |
+          p="$PWD/build/game-check"
+          mkdir -p "$p" && unzip -q build/setup-macos/setup-payload.zip 'deps/*' 'tools/*' -d "$p"
+          chmod +x "$p"/tools/bin/*
+          PATH="$p/tools/bin:$PATH" python scripts/compile-game-sources.py --link -D FFNY_PLATFORMS=ON -D DEFJAM_ONLINE_POSIX=OFF \
+            -D CMAKE_PREFIX_PATH="$p/deps" -D Vulkan_LIBRARY="$p/deps/lib/libMoltenVK.dylib" -D Vulkan_INCLUDE_DIR="$p/deps/include" \
+            -D CMAKE_FIND_USE_CMAKE_SYSTEM_PATH=OFF -D CMAKE_OSX_ARCHITECTURES=arm64
       - name: Native game-free install, update, downgrade, repair and rebuild
         run: |
           python -c "import zipfile; zipfile.ZipFile('build/setup-macos/setup-payload.zip').extractall('build/native-update-payload')"
