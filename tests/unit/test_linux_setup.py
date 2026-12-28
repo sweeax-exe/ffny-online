@@ -412,6 +412,6 @@ def test_the_new_setup_offers_update_over_the_offline_version_even_with_its_numb
     assert line not in (ROOT / 'setup/engine.py').read_text(encoding='utf-8')
     assert 'build() > where.build || (build() == where.build && where.offline)' in window
     main = (ROOT / 'src/app_linux/main.cpp').read_text(encoding='utf-8')
-    assert 'bool newer = setup::newer_than(st.install);' in main
+    assert 'bool newer = setup::newer_than(st.install);' in main and 'brings online play' in main
     package = engine.load_module('package_setup_for_offline', ROOT / 'scripts/package-setup.py')
     assert package.source_allowed('setup/engine.py', False)     # an installed version keeps its own

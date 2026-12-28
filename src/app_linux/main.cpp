@@ -566,7 +566,8 @@ void draw_home()
     text(newer ? "A NEW VERSION IS HERE" : "READY TO FIGHT", {ANTON, 74}, 0, 120, W, WHITE, CENTER);
     std::string line = newer ? "Build " + setup::build_name() + ". You have build " + std::to_string(st.install.build) + "."
                              : "Build " + std::to_string(st.install.build) + " is installed in " + setup::friendly(st.install.base) + ".";
-    if (setup::build_name() != std::to_string(mine)) line += newer ? "" : " This setup: " + setup::build_name() + ".";
+    if (newer && st.install.offline) line = "Build " + setup::build_name() + " brings online play. Your saves and settings stay as they are.";
+    else if (setup::build_name() != std::to_string(mine)) line += newer ? "" : " This setup: " + setup::build_name() + ".";
     text(st.notice.empty() ? line : st.notice, {BODY, 18}, 100, 244, W - 200, st.notice.empty() ? cream(0.8f) : ORANGE, CENTER);
     const char *main_label = newer ? "UPDATE" : "PLAY", *second = newer ? "PLAY" : setup::steam_deck() ? "BACK TO GAMING MODE" : nullptr;
     float pw = button_width(main_label, 26, 70, 0.12f), gw = second ? button_width(second, 16, 30) : 0, x = (W - pw - (second ? 20 + gw : 0)) / 2;
