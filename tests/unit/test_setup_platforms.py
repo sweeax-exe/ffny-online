@@ -42,10 +42,11 @@ def test_without_the_switch_nothing_of_it_is_compiled():
     for word in ('#include "wizard_platforms.inc"', 'S_PLATFORM', 'P_XBOX', 'fitDpi', 'A_NEXT_PLATFORM'):
         assert word not in wizard, word
         assert word in read('setup/wizard.cpp'), word
-    for word in ('platform_label', 'platform_icon'):
+    for word in ('platform_label', 'platform_icon', 'platform_badge'):
         assert word not in ui, word
         assert word in read('src/hooks/pc_ui.cpp'), word
     assert 'FFNY Online  \\xC2\\xB7  build %d' in ui
+    assert 'play_h = 64, row_y = 578, legal_y = 648;' in ui        # the left column as it was
 
 
 def test_a_platform_that_does_not_run_yet_is_not_ready():

@@ -59,7 +59,7 @@ With `-DFFNY_PLATFORMS=ON` (setup/CMakeLists.txt) the wizard starts with **Where
 `setup/wizard_platforms.inc` says which of them run; the others show **In development** and stop there. The pages after
 the choice for Xbox and Linux are drawn with sample values and do nothing yet (`--ui-snapshot xbox-connect`,
 `xbox-address`, `xbox-connected`, `xbox-building`, `xbox-sending`, `xbox-done`, `linux-copy`, `linux-copied`). The same option in the main
-CMakeLists.txt makes the launcher name its platform beside the build. Both are off until those versions work.
+CMakeLists.txt gives the launcher a badge under its buttons with the platform and the build. Both are off until those versions work.
 
 ## Optional HD textures (v0.6.0)
 

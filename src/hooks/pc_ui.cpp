@@ -2682,6 +2682,73 @@ static void status_dot(ImDrawList *dl, ImVec2 at, float s, const ImVec4 &c)
     dl->AddCircleFilled(q, 4 * s, col(c), 12);
 }
 
+#if FFNY_PLATFORMS
+// The platform's own small line drawing (a monitor, a console, a handheld) in a 26 x 18 box at `a`. Every edge
+// sits on a whole pixel at every window size, so the lines stay sharp.
+static void platform_icon(ImDrawList *dl, ImVec2 a, float s, PlatformKind kind, ImU32 ink)
+{
+    auto r = [&](float v) { return floorf(v * s + 0.5f); };
+    const ImVec2 o(floorf(a.x + 0.5f), floorf(a.y + 0.5f));
+    const float t = std::max(1.0f, r(1.7f));                       // the line's width in whole pixels
+    auto frame = [&](float x0, float y0, float x1, float y1, float round) {
+        dl->PathRect(ImVec2(o.x + r(x0) + t / 2, o.y + r(y0) + t / 2), ImVec2(o.x + r(x1) - t / 2, o.y + r(y1) - t / 2), round * s);
+        dl->PathStroke(ink, ImDrawFlags_Closed, t);
+    };
+    auto bar = [&](float x0, float y0, float w, float h, ImU32 c) {     // w or h 0: as thick as the lines
+        ImVec2 p(o.x + r(x0), o.y + r(y0));
+        dl->AddRectFilled(p, ImVec2(p.x + (w > 0 ? r(w) : t), p.y + (h > 0 ? r(h) : t)), c);
+    };
+    auto dot = [&](float x, float y, float radius, ImU32 c) { dl->AddCircleFilled(ImVec2(o.x + r(x), o.y + r(y)), radius * s, c, 16); };
+    if (kind == PLATFORM_STEAM_DECK) {
+        frame(0, 1, 26, 17, 5);
+        dl->AddRectFilled(ImVec2(o.x + r(8), o.y + r(5)), ImVec2(o.x + r(18), o.y + r(13)), ink, 1 * s);
+        dot(5, 9, 1.4f, ink); dot(21, 9, 1.4f, ink);
+    } else if (kind == PLATFORM_XBOX) {
+        frame(1, 3, 25, 15, 2.5f);
+        bar(5, 8, 9, 0, ink);
+        dot(20, 9, 1.8f, ink);
+    } else {
+        frame(2, 0, 24, 14, 2.5f);
+        bar(12, 14, 2, 3, ink);
+        bar(8, 16, 10, 0, ink);
+        ImVec2 c(o.x + r(13), o.y + r(7));
+        dl->AddTriangleFilled(ImVec2(c.x - 2.2f * s, c.y - 3.2f * s), ImVec2(c.x + 3.4f * s, c.y), ImVec2(c.x - 2.2f * s, c.y + 3.2f * s), ink);
+    }
+}
+
+// The badge under the launcher's buttons: the platform's icon on red, its name in the headline font, the build
+// quieter at the right edge, "BETA" between them when this build is newer than the one everyone gets.
+static void platform_badge(ImDrawList *dl, ImVec2 a, ImVec2 b, float s)
+{
+    auto whole = [](float v) { return floorf(v + 0.5f); };
+    a = ImVec2(whole(a.x), whole(a.y));
+    b = ImVec2(whole(b.x), whole(b.y));
+    const float r = 9 * s, cy = (a.y + b.y) / 2, split = whole(a.x + 54 * s);
+    glass(dl, a, b, r, k_glass, 0.62f);
+    dl->AddRectFilled(ImVec2(a.x + 1, a.y + 1), ImVec2(split, b.y - 1), col(k_red, 0.84f), r - 1, ImDrawFlags_RoundCornersLeft);
+    platform_icon(dl, ImVec2(a.x + 14 * s, cy - 9 * s), s, platform_kind(), col(k_white));
+
+    char name[32], build[32];
+    snprintf(name, sizeof(name), "%s", platform_name(platform_kind()));
+    for (char *p = name; *p; p++) *p = (char)toupper((unsigned char)*p);
+    const int local = updater_local_build(), everyone = updater_public_build();
+    snprintf(build, sizeof(build), "Build %d", local);
+    const float name_px = 18 * s, build_px = 13.5f * s, beta_px = 11 * s;
+    ImVec2 ns = text_size(display_font(), name_px, name), bs = text_size(ImGui::GetFont(), build_px, build);
+    float x = split + 14 * s;
+    dl->AddText(display_font(), name_px, ImVec2(whole(x), whole(cy - ns.y / 2)), col(k_white), name);
+    dl->AddText(ImGui::GetFont(), build_px, ImVec2(whole(b.x - 16 * s - bs.x), whole(cy - bs.y / 2)),
+                col(ImVec4(0.80f, 0.80f, 0.82f, 1)), build);
+    if (everyone > 0 && local > everyone) {
+        ImVec2 ts = text_size(bold_font(), beta_px, "BETA");
+        ImVec2 ta(whole(x + ns.x + 12 * s), whole(cy - 9 * s)), tb(whole(ta.x + ts.x + 14 * s), whole(cy + 9 * s));
+        dl->AddRectFilled(ta, tb, col(k_gold, 0.16f), 5 * s);
+        dl->AddRect(ta, tb, col(k_gold, 0.75f), 5 * s, 0, 1.0f);
+        text_center(dl, bold_font(), beta_px, ta, tb, col(k_gold), "BETA");
+    }
+}
+#endif
+
 static void game_card(ImVec2 a, ImVec2 b, float s, UiResult &result)
 {
     UpdaterState state = updater_state();
@@ -2772,6 +2839,13 @@ static void game_card(ImVec2 a, ImVec2 b, float s, UiResult &result)
         snprintf(line, sizeof(line), "Build %d  \xC2\xB7  looking for updates...", local);
         break;
     }
+#if FFNY_PLATFORMS
+    // the badge (platform_badge) has this build's number: these lines leave it out
+    if (state == UPDATER_CURRENT) snprintf(line, sizeof(line), "Up to date");
+    else if (state == UPDATER_AVAILABLE) snprintf(line, sizeof(line), "Press Update to get it");
+    else if (state == UPDATER_STARTED) snprintf(line, sizeof(line), "v%s", DEFJAM_VERSION);
+    else if (state == UPDATER_IDLE || state == UPDATER_CHECKING) snprintf(line, sizeof(line), "Looking for updates...");
+#endif
     if (line[0]) {
         dl->PushClipRect(a, b, true);
         card_line(dl, ImVec2(at.x, at.y + 26 * s), s, detail, line, false);
@@ -2795,6 +2869,9 @@ static void news_card(ImVec2 a, ImVec2 b, float s)
     const char *line = "Patch notes, tournaments and players to fight: the FFNY Online community is on Discord.";
     if (notes[0] && build > 0) {
         snprintf(title, sizeof(title), build > local ? "New in build %d" : "What's new in build %d", build);
+#if FFNY_PLATFORMS
+        if (build == local) snprintf(title, sizeof(title), "What's new in this build");     // the badge has the number
+#endif
         line = notes;
         if (!strncmp(line, "Build ", 6)) {                  // "Build 57: ..." repeats the title
             const char *colon = strchr(line, ':');
@@ -3437,30 +3514,6 @@ static bool window_controls(ImVec2 o, float w, float s)
 }
 #endif
 
-#if FFNY_PLATFORMS
-// The platform's own small line drawing (a monitor, a console, a handheld) beside "Windows . Build 130";
-// `a` is the top left of a 20 x 14 box.
-static void platform_icon(ImDrawList *dl, ImVec2 a, float s, PlatformKind kind, ImU32 ink)
-{
-    auto at = [&](float x, float y) { return ImVec2(a.x + x * s, a.y + y * s); };
-    float w = 1.3f * s;
-    if (kind == PLATFORM_STEAM_DECK) {
-        dl->AddRect(at(0, 2), at(20, 12), ink, 3 * s, 0, w);
-        dl->AddRect(at(5.5f, 4.5f), at(14.5f, 9.5f), ink, 0.5f * s, 0, 1.1f * s);
-        dl->AddCircleFilled(at(3, 6), 1.0f * s, ink, 10);
-        dl->AddCircleFilled(at(17, 6), 1.0f * s, ink, 10);
-    } else if (kind == PLATFORM_XBOX) {
-        dl->AddRect(at(1, 3), at(19, 11), ink, 2 * s, 0, w);
-        dl->AddLine(at(4, 7), at(10, 7), ink, w);
-        dl->AddCircleFilled(at(15.5f, 7), 1.2f * s, ink, 10);
-    } else {
-        dl->AddRect(at(2, 0.5f), at(18, 10.5f), ink, 1.5f * s, 0, w);
-        dl->AddLine(at(6.5f, 13.5f), at(13.5f, 13.5f), ink, w);
-        dl->AddLine(at(10, 10.5f), at(10, 13.5f), ink, w);
-    }
-}
-#endif
-
 bool ui_launcher_caption(float x, float y)
 {
     if (!ImGui::GetCurrentContext() || ImGui::IsPopupOpen("", ImGuiPopupFlags_AnyPopupId | ImGuiPopupFlags_AnyPopupLevel))
@@ -3515,10 +3568,8 @@ static UiResult draw_launcher(float x, float y, float width, float height)
     g_caption_h = 44 * s;
     g_controls_x = width;
     {
+#if !FFNY_PLATFORMS
         char label[96];
-#if FFNY_PLATFORMS
-        platform_label(label, sizeof(label), updater_local_build());
-#else
         snprintf(label, sizeof(label), "FFNY Online  \xC2\xB7  build %d", updater_local_build());
 #endif
         float right = width;
@@ -3527,13 +3578,19 @@ static UiResult draw_launcher(float x, float y, float width, float height)
         g_controls_x = right;
         if (window_controls(origin, width, s)) result.leave = true;
 #endif
+#if !FFNY_PLATFORMS     // with it, the badge under the buttons has the build
         ImVec2 ts = text_size(ImGui::GetFont(), 13 * s, label);
         dl->AddText(ImGui::GetFont(), 13 * s, ImVec2(origin.x + right - ts.x - 18 * s, origin.y + (34 * s - ts.y) / 2),
                     col(k_white, 0.62f), label);
-#if FFNY_PLATFORMS
-        platform_icon(dl, ImVec2(origin.x + right - ts.x - 46 * s, origin.y + 10 * s), s, platform_kind(), col(k_white, 0.62f));
 #endif
     }
+
+    // The left column under the logo, design pixels: PLAY, the four buttons, and the line at the very bottom.
+#if FFNY_PLATFORMS
+    constexpr float play_h = 60, row_y = 566, legal_y = 661;    // room for the badge; its lower edge is the last card's
+#else
+    constexpr float play_h = 64, row_y = 578, legal_y = 648;
+#endif
 
     // PLAY and the two small buttons under it.
     UpdaterState upd = updater_state();
@@ -3553,22 +3610,25 @@ static UiResult draw_launcher(float x, float y, float width, float height)
     content_sync_tick();
     {
         bool pressed = glass_button("##play", g_content_play_waiting ? (g_content_play_skip ? "WAIT" : "PLAY NOW") : "PLAY",
-                                    at(48, 498), ImVec2(270 * s, 64 * s), s, GLASS_RED, display_font(), 36 * s,
+                                    at(48, 498), ImVec2(270 * s, play_h * s), s, GLASS_RED, display_font(), 36 * s,
                                     !busy && !g_content_play_skip);
         // build 86: started by the game's UPDATE NOW: PLAY by itself, which waits for the sync (and its compose)
         if (!busy && content_update_auto_play()) pressed = true;
         if (content_play_gate(pressed)) result.play = true;
     }
     // Four small buttons under PLAY (61.5 wide, 8 apart).
-    if (glass_button("##settings", "Settings", at(48, 578), ImVec2(61.5f * s, 36 * s), s, GLASS_PLAIN, nullptr, 13.5f * s))
+    if (glass_button("##settings", "Settings", at(48, row_y), ImVec2(61.5f * s, 36 * s), s, GLASS_PLAIN, nullptr, 13.5f * s))
         ImGui::OpenPopup("Settings");
-    if (glass_button("##saves", "Saves", at(117.5f, 578), ImVec2(61.5f * s, 36 * s), s, GLASS_PLAIN, nullptr, 13.5f * s))
+    if (glass_button("##saves", "Saves", at(117.5f, row_y), ImVec2(61.5f * s, 36 * s), s, GLASS_PLAIN, nullptr, 13.5f * s))
         ImGui::OpenPopup("Saves");
-    if (glass_button("##content", "Content", at(187, 578), ImVec2(61.5f * s, 36 * s), s, GLASS_PLAIN, nullptr, 13.5f * s))
+    if (glass_button("##content", "Content", at(187, row_y), ImVec2(61.5f * s, 36 * s), s, GLASS_PLAIN, nullptr, 13.5f * s))
         ImGui::OpenPopup("Content");
-    if (glass_button("##discord", "Discord", at(256.5f, 578), ImVec2(61.5f * s, 36 * s), s, GLASS_PLAIN, nullptr, 13.5f * s))
+    if (glass_button("##discord", "Discord", at(256.5f, row_y), ImVec2(61.5f * s, 36 * s), s, GLASS_PLAIN, nullptr, 13.5f * s))
         open_url(k_discord_invite);
-    dl->AddText(ImGui::GetFont(), 12.5f * s, at(48, 648), col(k_white, 0.5f), "Fan project, not affiliated with EA.");
+#if FFNY_PLATFORMS
+    platform_badge(dl, at(48, 610), at(318, 648), s);
+#endif
+    dl->AddText(ImGui::GetFont(), 12.5f * s, at(48, legal_y), col(k_white, 0.5f), "Fan project, not affiliated with EA.");
 
     // FFNY Studio between the logo and PLAY (hidden until Studio is published or installed).
     studio_card(at(48, 372), at(318, 462), s);
