@@ -130,11 +130,13 @@ ZIG_HEADERS = ('generic-glibc', 'x86-linux-gnu', 'x86-linux-any', 'any-linux-any
 # What CMake is given as the compiler, archiver and indexer. -fno-sanitize=all: zig cc turns the
 # undefined-behaviour sanitizer on in unoptimized builds, and the lifted code relies on behaviour it
 # would trap (the game is compiled with -fno-strict-aliasing -fwrapv -ffp-contract=off).
+# -g0 -w: zig cc also adds debug information (the game grew from 60 to 142 MB; its function names stay),
+# and the lifted code's harmless warnings would fill the player's log.
 # The compilers include setup/linux/glibc-symbols.h in everything they compile: the functions Zig's
 # own runtime also defines (memcpy, floor, ...) then come from glibc, not from Zig's generic copies.
 GLIBC_SYMBOLS = ROOT / 'setup/linux/glibc-symbols.h'
-WRAPPERS = {'zig-cc': 'cc {target} -fno-sanitize=all -include "$here/../include/glibc-symbols.h"',
-            'zig-c++': 'c++ {target} -fno-sanitize=all -include "$here/../include/glibc-symbols.h"',
+WRAPPERS = {'zig-cc': 'cc {target} -fno-sanitize=all -g0 -w -include "$here/../include/glibc-symbols.h"',
+            'zig-c++': 'c++ {target} -fno-sanitize=all -g0 -w -include "$here/../include/glibc-symbols.h"',
             'zig-ar': 'ar', 'zig-ranlib': 'ranlib'}
 
 

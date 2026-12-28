@@ -80,7 +80,7 @@ def test_zig_is_pruned_to_linux_glibc_and_wrapped_for_glibc_2_31(tmp_path, monke
         assert 'here=${0%/*}' in text and '"$here/../zig/zig" ' in text
         assert str(tmp_path) not in text
     for name in ('zig-cc', 'zig-c++'):
-        assert ('-target x86_64-linux-gnu.2.31 -fno-sanitize=all -include "$here/../include/glibc-symbols.h" "$@"'
+        assert ('-target x86_64-linux-gnu.2.31 -fno-sanitize=all -g0 -w -include "$here/../include/glibc-symbols.h" "$@"'
                 in (tools / 'bin' / name).read_text())
     assert (tools / 'include/glibc-symbols.h').read_bytes() == linux_payload.GLIBC_SYMBOLS.read_bytes()
 

@@ -2439,7 +2439,7 @@ def suggest_folder_linux(needed):
             return base
     folder = Path.home() / 'Games' / OWN_FOLDER
     if drive_free(folder) < needed:
-        drives = linux_drives(folder, needed)
+        drives = linux_drives(folder, needed)          # never the home folder: it is `folder`
         if drives:
             folder = Path(drives[0]['folder'])
     number = 2
@@ -2460,24 +2460,49 @@ def writable(folder):
     return True
 
 
-def linux_drives(folder, needed):
-    """SD cards and other drives with room for the game that can run programs, the largest first; not the
-    one `folder` is on: [{folder, name, free}]."""
-    cards = set()
+def linux_mounts():
+    """{folder: device} of the mounted real drives (/dev/...; not tmpfs, network or virtual file systems)."""
+    mounts = {}
     with contextlib.suppress(OSError):
         for line in Path('/proc/mounts').read_text(encoding='utf-8').splitlines():
             device, where = line.split(' ')[:2]
-            if device.startswith('/dev/mmcblk'):
-                cards.add(re.sub(r'\\([0-7]{3})', lambda m: chr(int(m.group(1), 8)), where))
-    found = []
+            if device.startswith('/dev/'):
+                mounts[re.sub(r'\\([0-7]{3})', lambda m: chr(int(m.group(1), 8)), where)] = device
+    return mounts
+
+
+def linux_shown(folder):
+    """A folder as a player knows it: ~/Games/..., or the drive's own name instead of where Linux mounts it."""
+    home = str(Path.home())
+    if str(folder).startswith(home + '/'):
+        return '~' + str(folder)[len(home):]
+    for where, device in sorted(linux_mounts().items(), key=lambda x: -len(x[0])):
+        if where.startswith(('/run/media/', '/media/', '/mnt/')) and (str(folder) + '/').startswith(where + '/'):
+            name = 'SD card' if device.startswith('/dev/mmcblk') else Path(where).name
+            return name + str(folder)[len(where):]
+    return str(folder)
+
+
+def linux_drives(folder, needed):
+    """Other places with room for the game that can run programs, for the one press behind Change: the home folder
+    when `folder` is elsewhere, then SD cards and other drives, the largest first: [{folder, name, free}]."""
+    def device(path):
+        return os.stat(nearest_existing(path)).st_dev
+    mounts, found = linux_mounts(), []
     for place in linux_media():
         with contextlib.suppress(OSError):
             free = shutil.disk_usage(place).free
-            if (free < needed or place.stat().st_dev == os.stat(nearest_existing(folder)).st_dev
-                    or not writable(place) or linux_folder_problem(place) or path_problem(place / OWN_FOLDER)):
+            if (str(place) not in mounts or free < needed or device(place) == device(folder) or not writable(place)
+                    or linux_folder_problem(place) or path_problem(place / OWN_FOLDER)):
                 continue
-            found.append({'folder': str(place / OWN_FOLDER), 'name': 'SD card' if str(place) in cards else place.name, 'free': free})
-    return sorted(found, key=lambda x: -x['free'])
+            name = 'SD card' if mounts[str(place)].startswith('/dev/mmcblk') else place.name
+            found.append({'folder': str(place / OWN_FOLDER), 'name': name, 'free': free})
+    found.sort(key=lambda x: -x['free'])
+    home = Path.home() / 'Games' / OWN_FOLDER
+    with contextlib.suppress(OSError):
+        if device(home) != device(folder) and drive_free(home) >= needed:
+            found.insert(0, {'folder': str(home), 'name': 'home folder', 'free': drive_free(home)})
+    return found
 
 
 def linux_folder_problem(folder):
@@ -2570,7 +2595,7 @@ def plan_folder(folder=None, dump=None, hd=False):
         check('existing', True, 'FFNY Online is already here: setup updates it and keeps your saves')
     return {'folder': str(folder), 'install_dir': str(install), 'data_dir': str(data), 'existing': bool(existing),
             'adjusted': adjusted, 'suggested': suggested, 'ok': all(c['ok'] for c in checks), 'checks': checks,
-            'free': free, 'needed': needed, **({'kept': dump_size + LINUX_KEPT, 'drives': linux_drives(folder, needed)} if IS_LINUX else {})}
+            'free': free, 'needed': needed, **({'shown': linux_shown(folder), 'kept': dump_size + LINUX_KEPT, 'drives': linux_drives(folder, needed)} if IS_LINUX else {})}
 
 
 def wizard_question(args):

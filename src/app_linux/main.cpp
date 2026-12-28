@@ -260,8 +260,9 @@ void poll_pick()
 
 // ---- pages ----------------------------------------------------------------------------------------
 
-// Measured, see docs/research/linux-online-port.md section 16.
-const char *BUILD_TIME = "This takes a while, once. You can leave it running.";
+// 4 min 20 s on 4 cores of a fast PC; a Steam Deck's cores are about 2.5 times slower
+// (docs/research/linux-online-port.md section 16). "About" until one has been timed.
+const char *BUILD_TIME = "Once, about 15 minutes on a Steam Deck, less on a fast PC.";
 
 const Style TITLE{ANTON, 26}, FINE{BODY, 14.5f, 0, 1.35f}, STRONG{BOLD, 17};
 
@@ -337,9 +338,9 @@ void the_rest()
         std::vector<Line> lines;
         const Json &p = st.place;
         bool good = p["ok"].yes || !p.ok();
-        std::string where = p.ok() ? setup::friendly(p["folder"].text) : "...";
+        std::string where = p.ok() ? p["shown"].text : "...";
         lines.push_back({"Builds the game", BUILD_TIME, true});
-        lines.push_back({"Puts it in " + where, p.ok() && p["needed"].number > 0 ? gigabytes(p["kept"].number) + ", a bit more while it builds. " + gigabytes(p["free"].number) + " free." : " ", good});
+        lines.push_back({"Puts it in " + where, p.ok() && p["needed"].number > 0 ? gigabytes(p["needed"].number) + " to build, " + gigabytes(p["kept"].number) + " after. " + gigabytes(p["free"].number) + " free." : " ", good});
         if (st.want_steam && setup::steam.installed)
             lines.push_back({"Adds it to Steam", setup::steam.running ? "With artwork. Steam closes and opens again once." : "With artwork.", true});
         if (st.want_hd) lines.push_back({"Makes HD textures", "Adds some time and about 6 GB.", true});
@@ -365,7 +366,7 @@ void the_rest()
     fill(row, 12, rgba(255, 255, 255, 0.06f));
     area("place", row, 12);
     folder_icon(x + 14, y + 11, 24, GOLD);
-    text(st.place.ok() ? setup::friendly(st.place["folder"].text) : "...", {BOLD, 15}, x + 50, y + 14, w - 64, WHITE, LEFT, true);
+    text(st.place.ok() ? st.place["shown"].text : "...", {BOLD, 15}, x + 50, y + 14, w - 64, WHITE, LEFT, true);
     y += 46 + 8;
     // An SD card or another drive with the room and the right file system: one press instead of a search.
     if (!st.place["drives"].items.empty()) {

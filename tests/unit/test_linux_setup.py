@@ -340,12 +340,18 @@ def test_an_sd_card_is_offered_only_with_the_room_and_when_it_runs_programs(tmp_
     for place in (small, stick, card, usb):
         place.mkdir()
     space = {small: 1, stick: 90, card: 60, usb: 50}
-    monkeypatch.setattr(engine, 'linux_media', lambda: list(space))
-    monkeypatch.setattr(engine.shutil, 'disk_usage', lambda p: argparse.Namespace(free=space[Path(p)] * 1024**3))
+    monkeypatch.setattr(engine, 'linux_media', lambda: list(space) + [tmp_path])
+    monkeypatch.setattr(engine, 'linux_mounts', lambda: {str(p): '/dev/sda1' for p in (small, stick, usb)} |
+                        {str(card): '/dev/mmcblk0p1'})                      # tmp_path: not a real drive
+    monkeypatch.setattr(engine, 'drive_free', lambda p: 5 * 1024**3)
+    monkeypatch.setattr(engine.shutil, 'disk_usage', lambda p: argparse.Namespace(free=space.get(Path(p), 99) * 1024**3))
     monkeypatch.setattr(engine, 'linux_folder_problem', lambda p: ('no', 'fix') if p == stick else None)
     home = Path('/proc')                                # another file system than the drives
     found = engine.linux_drives(home, 8 * 1024**3)
-    assert [d['folder'] for d in found] == [str(card / engine.OWN_FOLDER), str(usb / engine.OWN_FOLDER)]
+    assert [(d['folder'], d['name']) for d in found] == [(str(card / engine.OWN_FOLDER), 'SD card'),
+                                                         (str(usb / engine.OWN_FOLDER), 'usb')]
+    monkeypatch.setattr(engine, 'drive_free', lambda p: 50 * 1024**3)
+    assert engine.linux_drives(home, 8 * 1024**3)[0]['name'] == 'home folder'          # the way back
 
 
 @linux_only
