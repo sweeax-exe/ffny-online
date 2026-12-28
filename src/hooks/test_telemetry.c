@@ -700,6 +700,44 @@ void defjam_test_window_apply(void)
             MEM32(0x003BE624u) ? MEM16(0x003BE130u + (MEM32(0x003BE624u) - 1u) * 0x10u + 0xEu) : 0u);
 }
 
+/* RECOMP_TEST_STEP_HASH=<file>: one line per fight step, "match step net wide", for the cross-platform
+ * determinism check (tests/crossplatform/compare_step_hashes.py). `net` is the state the lockstep compares
+ * (netplay.c fighter_hash: action, position, facing and health of every fighter, the CPU fighters' four
+ * generators, the shared generator, the step scale and the match generator); `wide` adds every byte of the
+ * four fighter records. Both are FNV-1a 32 over the raw words, so a one-ulp difference shows. Tests only. */
+static FILE *s_hash_file;
+static int s_hash_on = -1;
+static uint32_t fnv_words(uint32_t h, uint32_t base, uint32_t bytes)
+{
+    uint32_t a;
+    for (a = 0; a < bytes; a += 4) h = (h ^ MEM32(base + a)) * 16777619u;
+    return h;
+}
+static void step_hash(void)
+{
+    static const uint32_t fields[6] = { 0x30, 0x44, 0x48, 0x4C, 0x54, 0x350 };
+    uint32_t net = 2166136261u, wide = 2166136261u;
+    int slot, i;
+    if (s_hash_on < 0) {
+        const char *path = getenv("RECOMP_TEST_STEP_HASH");
+        s_hash_file = path && *path ? fopen(path, "w") : NULL;
+        s_hash_on = s_hash_file != NULL;
+    }
+    if (!s_hash_on) return;
+    for (slot = 0; slot < SLOTS; slot++) {
+        if (!active(slot)) continue;
+        for (i = 0; i < 6; i++) net = (net ^ MEM32(record(slot) + fields[i])) * 16777619u;
+        wide = fnv_words(wide, record(slot), STRIDE);
+    }
+    net = fnv_words(net, 0x003BFC70u, 4u * 0x88u);      /* AI_GENS */
+    net = fnv_words(net, 0x0039C0E0u, 0x88u);           /* SHARED_GEN */
+    net = (net ^ MEM32(0x00349764u)) * 16777619u;       /* TIME_SCALE */
+    net = fnv_words(net, 0x003C1400u, 0x88u);           /* MATCH_GEN */
+    wide = (wide ^ net) * 16777619u;
+    fprintf(s_hash_file, "%ld %lld %08x %08x\n", (long)s_match, (long long)s_step, net, wide);
+    if ((s_step & 63) == 0) fflush(s_hash_file);
+}
+
 void defjam_test_step(void)
 {
     input_latency_step();
@@ -707,6 +745,7 @@ void defjam_test_step(void)
     if (!defjam_test_observations_enabled() || !s_in_match) return;
     snapshot_point();
     s_step++;
+    step_hash();
     {
         extern void defjam_camera_watch(long long step);
         defjam_camera_watch((long long)s_step);

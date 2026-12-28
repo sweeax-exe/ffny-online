@@ -115,7 +115,7 @@ class Copy:
 
 
 class Session:
-    def __init__(self, name="session", preset="win-x64-release", keep_roots=False, lock_timeout=None, log=None,
+    def __init__(self, name="session", preset=machine.DEFAULT_PRESET, keep_roots=False, lock_timeout=None, log=None,
                  agent=None):
         self.name = name
         self.preset = preset
@@ -406,6 +406,8 @@ def window_png(pid, path=None, scale=0.5):
         from PIL import Image
     except ImportError:
         return None, "Pillow missing"
+    if not machine.WINDOWS:
+        return None, "window pictures are Windows only (Linux copies run headless)"
     user32, gdi32 = ctypes.windll.user32, ctypes.windll.gdi32
     found = []
 

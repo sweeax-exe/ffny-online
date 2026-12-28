@@ -28,6 +28,7 @@
 #include <stdlib.h>
 #include "win32_compat.h"
 #include "mmio_trap.h"
+#include "host_posix_files.h"
 
 #define HOST_TLS        __thread
 #define HOST_SEP        "/"

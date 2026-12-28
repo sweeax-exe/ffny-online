@@ -16,12 +16,26 @@
 #include <string.h>
 #include <time.h>
 
+#if defined(_WIN32) || DEFJAM_ONLINE_POSIX
 #if defined(_WIN32)
 #ifndef WIN32_LEAN_AND_MEAN
 #define WIN32_LEAN_AND_MEAN
 #endif
 #include <windows.h>
 #include <wincodec.h>
+#else
+// Linux and macOS: the avatars are decoded and scaled with stb (WIC on Windows); COM is not there.
+#include "host.h"
+#define STB_IMAGE_STATIC
+#define STB_IMAGE_IMPLEMENTATION
+#include "../../tools/xboxrecomp/src/nv2a/stb/stb_image.h"
+#define _mkgmtime timegm
+#define CoInitializeEx(a, b) ((HRESULT)1)
+#define CoUninitialize() ((void)0)
+#ifndef SUCCEEDED
+#define SUCCEEDED(hr) ((hr) >= 0)
+#endif
+#endif
 
 #include <algorithm>
 #include <atomic>
@@ -1162,6 +1176,39 @@ std::deque<long long> g_av_queue;
 std::set<long long> g_av_asked;     // queued or done: asked once until avatar_forget
 std::vector<AvatarPixels> g_av_done;
 
+#if !defined(_WIN32)
+// Decoded, then scaled to AVATAR_SIDE square by averaging the source pixels each target pixel covers
+// (WIC's Fant mode is the same box filter for a reduction).
+bool decode_png(const unsigned char *data, int len, AvatarPixels &out)
+{
+    int w = 0, h = 0, n = 0;
+    unsigned char *px = stbi_load_from_memory(data, len, &w, &h, &n, 4);
+    if (!px) return false;
+    bool ok = w > 0 && h > 0 && w <= 1024 && h <= 1024;
+    if (ok) {
+        out.rgba.assign((size_t)AVATAR_SIDE * AVATAR_SIDE * 4, 0);
+        for (int ty = 0; ty < AVATAR_SIDE; ty++)
+            for (int tx = 0; tx < AVATAR_SIDE; tx++) {
+                int x0 = tx * w / AVATAR_SIDE, x1 = (tx + 1) * w / AVATAR_SIDE, y0 = ty * h / AVATAR_SIDE,
+                    y1 = (ty + 1) * h / AVATAR_SIDE;
+                if (x1 <= x0) x1 = x0 + 1;
+                if (y1 <= y0) y1 = y0 + 1;
+                unsigned sum[4] = { 0, 0, 0, 0 }, cnt = 0;
+                for (int y = y0; y < y1 && y < h; y++)
+                    for (int x = x0; x < x1 && x < w; x++) {
+                        const unsigned char *p = px + ((size_t)y * w + x) * 4;
+                        for (int c = 0; c < 4; c++) sum[c] += p[c];
+                        cnt++;
+                    }
+                unsigned char *d = &out.rgba[((size_t)ty * AVATAR_SIDE + tx) * 4];
+                for (int c = 0; c < 4; c++) d[c] = (unsigned char)(cnt ? (sum[c] + cnt / 2) / cnt : 0);
+            }
+        out.w = out.h = AVATAR_SIDE;
+    }
+    stbi_image_free(px);
+    return ok;
+}
+#else
 bool decode_png(const unsigned char *data, int len, AvatarPixels &out)
 {
     IWICImagingFactory *factory = nullptr;
@@ -1194,6 +1241,7 @@ bool decode_png(const unsigned char *data, int len, AvatarPixels &out)
     if (factory) factory->Release();
     return ok;
 }
+#endif
 
 DWORD WINAPI avatar_thread(LPVOID)
 {
@@ -1890,7 +1938,7 @@ extern "C" int social_typing(void)
     return GetTickCount64() < g_typing_until.load();
 }
 
-#else   // Windows only for now, like the account
+#else   // online play off (DEFJAM_ONLINE_POSIX 0)
 
 extern "C" void social_start(void) {}
 extern "C" void social_shutdown(void) {}

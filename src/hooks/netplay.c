@@ -26,9 +26,8 @@
 #define _CRT_SECURE_NO_WARNINGS
 /* ffny 8-way */
 #include "eightway.h"
+#include "net_compat.h"     /* <winsock2.h> and <ws2tcpip.h> on Windows; BSD sockets elsewhere */
 #if defined(_WIN32)
-#include <winsock2.h>
-#include <ws2tcpip.h>
 #pragma comment(lib, "ws2_32.lib")
 #endif
 #include "frame_start.h"
@@ -176,7 +175,7 @@ void netplay_remember_pick(int kind, int fighter, int skin)
     recomp_settings_set("online", "community_skin", p.community_skin);
 }
 
-#if !defined(_WIN32)
+#if !defined(_WIN32) && !DEFJAM_ONLINE_POSIX   /* online play off: the build switch DEFJAM_ONLINE_POSIX (CMakeLists.txt) */
 
 int netplay_host(const char *s, const char *n, int d) { (void)s; (void)n; (void)d; return -1; }
 int netplay_join(const char *s, const char *n, const char *r) { (void)s; (void)n; (void)r; return -1; }
@@ -317,6 +316,29 @@ int netplay_debug_json(char *o, int n) { return snprintf(o, (size_t)n, "{}"); }
 int netplay_rollback_brief(char *o, int n) { return snprintf(o, (size_t)n, "offline"); }
 extern void sub_00081170(void);
 void netplay_crowd_update(void) { sub_00081170(); }
+int netplay_rerunning(void) { return 0; }
+int netplay_files_json(char *json, int size, int n) { (void)n; return snprintf(json, (size_t)size, "[]"); }
+volatile LONG g_netplay_step_wait;
+extern BOOL (*g_xbox_game_file_redirect)(const char *relative, char *host_path, DWORD size);
+/* As the Windows build's below: a language mod's rebuilt copy, then the override folder's, then the dump's. */
+FILE *netplay_open_fight_file(const char *name, int *overridden)
+{
+    const char *data = getenv("DEFJAM_DATA");
+    char path[MAX_PATH];
+    FILE *f = NULL;
+    *overridden = 0;
+    if (g_xbox_game_file_redirect && g_xbox_game_file_redirect(name, path, MAX_PATH) && (f = fopen(path, "rb")) != NULL)
+        *overridden = 1;
+    if (!f && data && *data) {
+        snprintf(path, sizeof(path), "%s/override/%s", data, name);
+        if ((f = fopen(path, "rb")) != NULL) *overridden = 1;
+    }
+    if (!f) {
+        snprintf(path, sizeof(path), "game/%s", name);
+        f = fopen(path, "rb");
+    }
+    return f;
+}
 
 #else
 
@@ -6217,10 +6239,14 @@ static DWORD WINAPI net_thread(LPVOID unused)
                                 lag_loss);
     }
     {   /* named for crash reports (main.c prints the thread's name) */
+#if defined(_WIN32)
         typedef HRESULT (WINAPI *SetThreadDescriptionFn)(HANDLE, PCWSTR);
         SetThreadDescriptionFn name = (SetThreadDescriptionFn)(void *)GetProcAddress(GetModuleHandleW(L"kernel32.dll"),
                                                                                     "SetThreadDescription");
         if (name) name(GetCurrentThread(), L"online play");
+#else
+        host_thread_name("online play");
+#endif
     }
     N.started = N.last_rx = GetTickCount64();
     data_print_ready();     /* made in the background since the start: waits only while that pass runs */
@@ -6647,6 +6673,12 @@ static void build_fingerprint_of(uint8_t out[8], uint32_t content)
      * meets only copies like it. RECOMP_TEST_DETMATH_SAME_FP=1 (tests) lets it meet the others on
      * purpose, to measure the desync the libm difference causes. */
     if (recomp_detmath_mode() == 0 && !getenv("RECOMP_TEST_DETMATH_SAME_FP")) h2 = mix32(h2 ^ 0x444D3000u);
+#if !defined(_WIN32)
+    /* Linux and macOS meet only each other until cross-play with Windows is switched on (the owner's call,
+     * after the cross-platform replay check, tests/crossplatform): the same build number on another
+     * system is another fingerprint. RECOMP_TEST_CROSSPLAY=1 (tests) lets such a copy meet Windows copies. */
+    if (!getenv("RECOMP_TEST_CROSSPLAY")) h2 = mix32(h2 ^ 0x504F5358u);    /* "POSX" */
+#endif
     /* FFNY Online's community content (pc_content.c): a PC with `content` packs (new fighters,
      * clothing, venues) only meets PCs with the same set. None: the fingerprint builds before
      * 72 had. Replacements and language packs never count. */

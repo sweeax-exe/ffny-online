@@ -2,10 +2,7 @@
  * Copyright (c) 2026 sweeax-exe (FFNY Online) */
 /* The online relays and the choice between them; see netplay_servers.h. */
 #define _CRT_SECURE_NO_WARNINGS
-#if defined(_WIN32)
-#include <winsock2.h>
-#include <ws2tcpip.h>
-#endif
+#include "net_compat.h"     /* <winsock2.h> and <ws2tcpip.h> on Windows; BSD sockets elsewhere */
 #include "host.h"
 #include <ctype.h>
 #include <stdio.h>
@@ -44,7 +41,7 @@ const char *netservers_short(int index)
     return index >= 0 && index < NETSERVER_COUNT ? k_relays(index).short_name : "custom";
 }
 
-#if defined(_WIN32)
+#if defined(_WIN32) || DEFJAM_ONLINE_POSIX
 
 #define STATUS_TYPE   0x24
 #define STATUS_LEN    26
@@ -256,10 +253,14 @@ static DWORD WINAPI probe_thread(LPVOID unused)
 {
     (void)unused;
     {
+#if defined(_WIN32)
         typedef HRESULT (WINAPI *SetThreadDescriptionFn)(HANDLE, PCWSTR);
         SetThreadDescriptionFn name = (SetThreadDescriptionFn)(void *)GetProcAddress(GetModuleHandleW(L"kernel32.dll"),
                                                                                     "SetThreadDescription");
         if (name) name(GetCurrentThread(), L"relay status");
+#else
+        host_thread_name("relay status");
+#endif
     }
     for (;;) {
         WaitForSingleObject(P.wake, INFINITE);
@@ -799,10 +800,14 @@ static DWORD WINAPI list_thread(LPVOID unused)
 {
     (void)unused;
     {
+#if defined(_WIN32)
         typedef HRESULT (WINAPI *SetThreadDescriptionFn)(HANDLE, PCWSTR);
         SetThreadDescriptionFn name = (SetThreadDescriptionFn)(void *)GetProcAddress(GetModuleHandleW(L"kernel32.dll"),
                                                                                     "SetThreadDescription");
         if (name) name(GetCurrentThread(), L"relay rooms");
+#else
+        host_thread_name("relay rooms");
+#endif
     }
     for (;;) {
         WaitForSingleObject(R.wake, INFINITE);
@@ -1701,7 +1706,7 @@ int netservers_ring_of(int server, const char *code, NetRingCard *out)
     return found != 0;
 }
 
-#else   /* other systems: no online play yet */
+#else   /* online play off (DEFJAM_ONLINE_POSIX 0) */
 
 int netservers_reconnect(const char *name) { (void)name; return 0; }
 int netservers_quick_cap_ms(void) { return QUICK_CAP_MS; }

@@ -21,7 +21,7 @@
  */
 #include "voice.h"
 
-#if defined(_WIN32)
+#if defined(_WIN32) || DEFJAM_ONLINE_POSIX
 #include "netplay.h"
 #include "recomp_settings.h"
 #include "social.h"
@@ -29,18 +29,40 @@
 #include "rts_social_rules.h"
 #include "voice_mute.h"
 
+#if defined(_WIN32)
 #ifndef WIN32_LEAN_AND_MEAN
 #define WIN32_LEAN_AND_MEAN
 #endif
 #include <windows.h>
+#else
+/* Linux and macOS: winmm's waveOut/waveIn on SDL3 audio (winmm_sdl.h), the keys from SDL. */
+#include "host.h"
+#include "winmm_sdl.h"
+#include <SDL3/SDL.h>
+int host_posix_vk_from_scancode(int scancode);
+#ifndef VK_LSHIFT              /* the Win32 codes the push-to-talk key names use (host_posix_keys.c gives these) */
+#define VK_LSHIFT   0xA0
+#define VK_RSHIFT   0xA1
+#define VK_LCONTROL 0xA2
+#define VK_RCONTROL 0xA3
+#define VK_LMENU    0xA4
+#define VK_RMENU    0xA5
+#endif
+#ifndef VK_XBUTTON1
+#define VK_XBUTTON1 0x05
+#define VK_XBUTTON2 0x06
+#endif
+#endif
 #include <math.h>
 #include <stdio.h>
 #include <stdlib.h>
 #include <string.h>
 #include <ctype.h>
+#if defined(_WIN32)
 #include <mmsystem.h>
-#include "input_host.h"
 #pragma comment(lib, "winmm.lib")
+#endif
+#include "input_host.h"
 
 #define RATE        16000
 #define FRAME       640                 /* samples: 40 ms */
@@ -159,11 +181,21 @@ static int key_code(const char *name)
 /* the key is down and the game's window has the focus */
 static int key_held(int vk)
 {
+#if !defined(_WIN32)
+    /* SDL's keyboard state follows the game's window only while it has the focus */
+    int n = 0, sc;
+    const bool *keys = SDL_GetKeyboardState(&n);
+    if (!vk || !keys) return 0;
+    for (sc = 0; sc < n; sc++)
+        if (keys[sc] && host_posix_vk_from_scancode(sc) == vk) return 1;
+    return 0;
+#else
     HWND fg = GetForegroundWindow();
     DWORD pid = 0;
     if (!vk || !fg) return 0;
     GetWindowThreadProcessId(fg, &pid);
     return pid == GetCurrentProcessId() && (GetAsyncKeyState(vk) & 0x8000) != 0;
+#endif
 }
 
 /* the controller's push-to-talk button (online.voice_pad) is held on this PC's pads (a player's wish:
@@ -497,10 +529,14 @@ static DWORD WINAPI voice_thread(LPVOID unused)
     ULONGLONG next_tone = 0;
     (void)unused;
     {   /* named for crash reports (main.c prints the thread's name) */
+#if defined(_WIN32)
         typedef HRESULT (WINAPI *SetThreadDescriptionFn)(HANDLE, PCWSTR);
         SetThreadDescriptionFn name = (SetThreadDescriptionFn)(void *)GetProcAddress(GetModuleHandleW(L"kernel32.dll"),
                                                                                     "SetThreadDescription");
         if (name) name(GetCurrentThread(), L"voice chat");
+#else
+        host_thread_name("voice chat");
+#endif
     }
     for (;;) {
         int mode = recomp_settings_get("online", "voice", 1);     /* 0 off, 1 push to talk, 2 open */

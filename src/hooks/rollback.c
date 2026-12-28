@@ -2980,6 +2980,10 @@ void rollback_check_emitters(const char *where)
 }
 
 #else
+/* Rollback needs the page-protection save/load of the guest's memory, which is Windows only so far:
+ * off on other systems (rollback_enabled() 0, so a room there runs lockstep). */
+void (*rollback_crash_cb)(void);
+void rollback_keep_sound_globals_once(void) {}
 void rollback_check_emitters(const char *where) { (void)where; }
 int rollback_enabled(void) { return 0; }
 int rollback_opted_in(void) { return 0; }
@@ -3007,12 +3011,21 @@ void rollback_check_alloc(uint32_t caller, uint32_t size, uint32_t block) { (voi
 void rollback_check_tables(const char *where) { (void)where; }
 void rollback_sound_context(int on) { (void)on; }
 int rollback_on_game_thread(void) { return netplay_catching_up(); }
-void rollback_mixer_lock_a(void) {}
-void rollback_mixer_lock_b(void) {}
-void rollback_mixer_unlock_a(void) {}
-void rollback_mixer_unlock_b(void) {}
-void rollback_sound_alloc(void) {}
-void rollback_sound_free(void) {}
+/* These stand in for game functions (recomp_lookup_manual): with rollback off they are those functions.
+ * Empty, the sound engine's allocator handed out nothing and the boot crashed in the audio library
+ * (SIGFPE in sub_0026236B after a call through a null vtable, the first Linux run, 2026-11-24). */
+extern void sub_0011FCC0(void);
+extern void sub_00121C80(void);
+extern void sub_0011FCD0(void);
+extern void sub_00121C90(void);
+extern void sub_0001DC10(void);
+extern void sub_0001DC20(void);
+void rollback_mixer_lock_a(void) { sub_0011FCC0(); }
+void rollback_mixer_lock_b(void) { sub_00121C80(); }
+void rollback_mixer_unlock_a(void) { sub_0011FCD0(); }
+void rollback_mixer_unlock_b(void) { sub_00121C90(); }
+void rollback_sound_alloc(void) { sub_0001DC10(); }
+void rollback_sound_free(void) { sub_0001DC20(); }
 int rollback_route_alloc(void) { return 0; }
 uint32_t rollback_live_alloc(uint32_t s) { (void)s; return 0; }
 int rollback_live_free(uint32_t a) { (void)a; return 0; }

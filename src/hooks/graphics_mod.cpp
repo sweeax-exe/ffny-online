@@ -33,6 +33,9 @@ extern "C" {
 #pragma comment(lib, "bcrypt.lib")
 extern "C" const wchar_t *updater_host(int i);
 extern "C" int updater_port(void);
+#else
+#include <strings.h>
+#define _stricmp strcasecmp
 #endif
 
 namespace gfx

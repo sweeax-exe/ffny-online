@@ -24,7 +24,7 @@
 #include "update_sig.h"
 #include "pc_launcher_saves.h"
 
-#if !defined(_WIN32)
+#if !defined(_WIN32) && !DEFJAM_ONLINE_POSIX
 
 void updater_check(void) {}
 void updater_restart(void) {}
@@ -46,12 +46,28 @@ int updater_download(unsigned long long *got, unsigned long long *total) { if (g
 
 #else
 
+#if defined(_WIN32)
 #include <winhttp.h>
 #include <bcrypt.h>
 #include <shellapi.h>
-#include "updater_guard.h"
 #pragma comment(lib, "winhttp.lib")
 #pragma comment(lib, "bcrypt.lib")
+#else
+/* Linux and macOS: the check (signed manifest) runs as on Windows, through libcurl; installing is
+ * the Linux setup's job, so updater_can_install() is 0 and the launcher says so (below). */
+#include <limits.h>
+#include <unistd.h>
+#include "online_posix.h"
+#include "http_posix.h"
+typedef unsigned short INTERNET_PORT;
+#define INTERNET_DEFAULT_HTTPS_PORT 443
+#define _snwprintf swprintf
+#define _strtoi64 strtoll
+static DWORD GetCurrentDirectoryA(DWORD size, char *out) { return getcwd(out, size) ? (DWORD)strlen(out) : 0; }
+#endif
+#if defined(_WIN32)
+#include "updater_guard.h"
+#endif
 
 /* The update service on the project's server (server/relay -updates-listen): its name, its address
  * (for a resolver that does not know the name yet), then the first server, for as long as installs
@@ -145,6 +161,11 @@ int updater_online_build(void)
 /* <install> and its data folder from <install>\installed.json, or 0 for a development checkout. */
 static int find_install(char *install, size_t isize, char *data, size_t dsize)
 {
+#if !defined(_WIN32)
+    /* The Linux setup installs differently and updates itself (setup/linux): nothing to run from here. */
+    (void)install; (void)isize; (void)data; (void)dsize;
+    return 0;
+#else
     char cwd[MAX_PATH], path[MAX_PATH * 2], buf[16384], *p;
     size_t n, i, o = 0;
     FILE *f;
@@ -165,6 +186,7 @@ static int find_install(char *install, size_t isize, char *data, size_t dsize)
     if (!GetFullPathNameA(path, (DWORD)isize, install, NULL)) return 0;
     if ((p = strrchr(install, '\\')) != NULL) *p = 0;   /* drop installed.json */
     return data[0] != 0;
+#endif
 }
 
 int updater_can_install(void)
@@ -179,6 +201,36 @@ typedef int (*Sink)(const void *data, DWORD size, void *user);
 
 /* One host; *started says whether data reached the sink (then no other host may be tried).
  * port 0 is the update port over plain HTTP; any other port is HTTPS. */
+#if !defined(_WIN32)
+typedef struct { Sink sink; void *user; int *started; int failed; } PosixSink;
+static int posix_piece(void *ctx, const char *data, unsigned n)
+{
+    PosixSink *p = (PosixSink *)ctx;
+    *p->started = 1;
+    if (!p->sink(data, (DWORD)n, p->user)) { p->failed = 1; return 1; }
+    return 0;
+}
+
+static int http_get_from(const wchar_t *host, INTERNET_PORT port, const wchar_t *path, Sink sink, void *user,
+                         unsigned long long *length, int *started)
+{
+    HttpRequest r;
+    PosixSink ps;
+    char h[128], p[1024];
+    int status;
+    if (!online_posix_from_wide(host, h, sizeof(h)) || !online_posix_from_wide(path, p, sizeof(p))) return 0;
+    memset(&r, 0, sizeof(r));
+    r.host = h; r.port = port ? port : UPDATE_PORT; r.secure = port != 0;
+    r.method = "GET"; r.path = p;
+    r.connect_ms = 5000; r.send_ms = 10000; r.receive_ms = 30000;
+    r.user_agent = "DefJamRecomp-Updater/1";
+    ps.sink = sink; ps.user = user; ps.started = started; ps.failed = 0;
+    r.sink = posix_piece; r.ctx = &ps;
+    if (length) *length = 0;   /* only the setup download reads it, which is Windows only */
+    status = http_posix_request(&r, NULL);
+    return status == 200 && !ps.failed;
+}
+#else
 static int http_get_from(const wchar_t *host, INTERNET_PORT port, const wchar_t *path, Sink sink, void *user,
                          unsigned long long *length, int *started)
 {
@@ -220,6 +272,7 @@ static int http_get_from(const wchar_t *host, INTERNET_PORT port, const wchar_t 
     if (session) WinHttpCloseHandle(session);
     return ok;
 }
+#endif
 
 /* The update port first; where a firewall, VPN or school network blocks it, the same files over
  * HTTPS on port 443 (play.defjam.online/updates/..., served by Caddy). The manifest's signature
@@ -459,6 +512,16 @@ void updater_check(void)
 }
 
 /* ---- download and start --------------------------------------------------------------------- */
+#if !defined(_WIN32)
+void updater_restart(void) {}
+
+void updater_install(void)
+{
+    InitOnceExecuteOnce(&g_once, init_once, NULL, NULL);
+    if (g_state != UPDATER_AVAILABLE && g_state != UPDATER_FAILED) return;
+    say(UPDATER_FAILED, "Get build %d with the Linux setup (DefJamSetup.sh), then start the game again.", g_build);
+}
+#else
 
 typedef struct { HANDLE file; BCRYPT_HASH_HANDLE hash; unsigned long long got, total; } Download;
 
@@ -705,6 +768,7 @@ void updater_install(void)
     t = CreateThread(NULL, 0, install_thread, NULL, 0, NULL);
     if (t) CloseHandle(t);
 }
+#endif
 
 enum UpdaterState updater_state(void)
 {

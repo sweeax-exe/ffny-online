@@ -5404,6 +5404,185 @@ namespace {
 uint32_t g_vk_generation;
 std::atomic<unsigned> g_frame_w(0), g_frame_h(0);       // what the overlay was last drawn into, in pixels
 
+// What the frame draws besides the open overlay (FFNY Online's screens, as pc_ui_overlay decides on Windows;
+// F9's note box and the after-match offer are Windows only so far).
+struct VkWants {
+    bool versus, decor, fightchat, hillhud, hillres, fighthud, mschip, delayhud, rtsworld, towerscard, toast, talking;
+    char notice[160], talk[160];
+};
+VkWants g_vw;
+
+#if DEFJAM_ONLINE_POSIX
+// The main menu's requests (ONLINE, EXIT, MILESTONES, the content prompt, Towers, the community and skin
+// windows), in pc_ui_overlay's order.
+void vk_online_requests(bool toggled)
+{
+    content_update_frame(g_online ? 1 : 0);
+    if (online_screen::take_open_request()) {
+        set_open(true);
+        g_online = true;
+    }
+    bool view = false;
+    for (int slot = 0; slot < 4; slot++) {
+        InputRaw raw;
+        if (xbox_HostInputRawPad(slot, &raw) && raw.src[INPUT_SRC_BACK] >= 16384) view = true;
+    }
+    bool ptt = recomp_settings_get("online", "voice_pad", 0) == 1;
+    bool latched = g_exit_view_latch.exchange(false);
+    bool view_press = ((view && !g_exit_view_down) || latched) && !ptt;
+    g_exit_view_down = view;
+    bool ms_here = online_screen::milestones_wanted();
+    g_menu_eats_back = (online_screen::exit_wanted() || ms_here) && !ptt ? 1 : 0;
+    bool req = g_exit_req.exchange(false);
+    bool ms_req = g_ms_req.exchange(false);
+    if (g_open.load() || toggled) return;
+    if (online_screen::take_skin_window_request()) {
+        set_open(true);
+        g_skin = true;
+    } else if (online_screen::take_content_prompt_request()) {
+        set_open(true);
+        g_cupd = true;
+        online_screen::update_prompt_begin_online("online entry");
+    } else if (content_update_offer_due(online_screen::exit_wanted())) {
+        set_open(true);
+        g_cupd = true;
+        online_screen::update_prompt_begin("main menu");
+    } else if (online_screen::take_towers_request()) {
+        set_open(true);
+        g_towers = true;
+    } else if (online_screen::take_community_window_request()) {
+        set_open(true);
+        g_community = true;
+    } else if (online_screen::exit_wanted() && (req || view_press || online_screen::take_exit_test_request())) {
+        set_open(true);
+        g_exit = true;
+        online_screen::exit_prompt_begin();
+    } else if (ms_here && (ms_req || view_press || online_screen::take_milestones_test_request())) {
+        set_open(true);
+        g_ms = true;
+        online_screen::milestones_begin();
+    }
+}
+
+// The closed overlay's drawing (versus card, the main menu's ONLINE door, the HUDs over a fight) and the notices.
+void vk_online_wants()
+{
+    VkWants &w = g_vw;
+    bool open = g_open.load();
+    w.versus = !open && online_screen::versus_wanted();
+    w.decor = !open && !w.versus && online_screen::decor_wanted();
+    w.fightchat = !open && !w.versus && !w.decor && online_screen::fight_chat_wanted();
+    w.hillhud = !open && !w.versus && !w.decor && online_screen::hill_hud_wanted();
+    w.hillres = !open && !w.versus && !w.decor && !w.hillhud && online_screen::hill_results_wanted();
+    w.fighthud = !open && !w.versus && !w.decor && online_screen::fight_hud_wanted();
+    w.mschip = !open && !w.versus && !w.decor && online_screen::milestones_wanted();
+    w.delayhud = !open && !w.versus && !w.decor && !w.hillhud && online_screen::delay_hud_wanted();
+    w.rtsworld = !open && !w.versus && !w.decor && online_screen::rts_world_wanted();
+    w.towerscard = !open && !w.versus && online_screen::towers_card_wanted();
+    if (w.towerscard) w.decor = false;
+    bool rec = recording_mode_on() != 0;
+    if (rec) w.fightchat = w.hillhud = w.hillres = w.fighthud = w.delayhud = w.rtsworld = false;
+    w.toast = bug_report_toast(w.notice, sizeof(w.notice)) ||
+              recording_mode_toast(w.notice, (int)sizeof(w.notice), (unsigned long long)ui_ticks()) != 0;
+    if (!w.toast && !(rec && !open)) w.toast =
+              (!open && netplay_toast(w.notice, sizeof(w.notice))) ||
+              next_song_toast(w.notice, (int)sizeof(w.notice), (unsigned long long)ui_ticks()) ||
+              (!open && online_screen::milestone_toast(w.notice, sizeof(w.notice))) ||
+              content_update_toast(w.notice, sizeof(w.notice), !open && !netplay_in_fight() && !netplay_active()) ||
+              content_release_toast(w.notice, sizeof(w.notice), !open && online_screen::exit_wanted());
+    w.talking = voice_overlay(w.talk, sizeof(w.talk)) != 0;
+    if (w.rtsworld || rec) w.talking = false;
+}
+
+bool vk_online_any()
+{
+    const VkWants &w = g_vw;
+    return w.versus || w.decor || w.fightchat || w.hillhud || w.hillres || w.fighthud || w.mschip || w.delayhud ||
+           w.rtsworld || w.towerscard || w.toast || w.talking;
+}
+
+// Draws one guarded piece over the fight (as pc_ui_overlay: a throw skips that piece of this frame's picture).
+template <typename F> void vk_guarded(const char *what, F f)
+{
+    try {
+        f();
+    } catch (...) {
+        static int logged;
+        if (logged++ < 20) fprintf(stderr, "[SOCIAL] caught: an exception (%s)\n", what);
+    }
+}
+
+// The open overlay's online windows; true when the one shown asks to close.
+bool vk_online_windows(ImGuiIO &io)
+{
+    if (g_online) return !online_screen::draw(io.DisplaySize);
+    if (g_ms) return !online_screen::draw_milestones(io.DisplaySize);
+    if (g_skin) return online_screen::draw_skin_window(io.DisplaySize);
+    if (g_cupd) {
+        int answer = online_screen::draw_update_prompt(io.DisplaySize, true);
+        if (answer) online_screen::update_prompt_done(answer);
+        return answer != 0;
+    }
+    if (g_community) return online_screen::draw_community_window(io.DisplaySize);
+    if (g_towers) return online_screen::draw_towers_window(io.DisplaySize);
+    if (g_exit) {
+        int answer = online_screen::draw_exit_prompt(io.DisplaySize);
+        if (answer == 2) {          // the window's own close, as the Windows build's WM_CLOSE
+            SDL_Event q;
+            SDL_zero(q);
+            q.type = SDL_EVENT_QUIT;
+            run_end_quit();
+            SDL_PushEvent(&q);
+        }
+        return answer != 0;
+    }
+    return false;
+}
+
+void vk_online_draw(ImGuiIO &io)
+{
+    const VkWants &w = g_vw;
+    ImDrawList *fg = ImGui::GetForegroundDrawList();
+    if (w.versus || w.decor)
+        vk_guarded(w.versus ? "versus" : "decor", [&] {
+            if (w.versus) online_screen::draw_versus(fg, io.DisplaySize);
+            else online_screen::draw_decor(fg, io.DisplaySize);
+        });
+    if (w.fighthud) vk_guarded("fight HUD", [&] { online_screen::draw_fight_hud(fg, io.DisplaySize); });
+    if (w.mschip) online_screen::draw_milestones_chip(fg, io.DisplaySize);
+    if (w.delayhud) vk_guarded("delay line", [&] { online_screen::draw_delay_hud(fg, io.DisplaySize); });
+    if (w.hillhud) vk_guarded("hill HUD", [&] { online_screen::draw_hill_hud(fg, io.DisplaySize); });
+    if (w.hillres) vk_guarded("hill results strip", [&] { online_screen::draw_hill_results(fg, io.DisplaySize); });
+    if (w.rtsworld) online_screen::draw_rts_world(fg, io.DisplaySize);
+    if (w.towerscard) online_screen::draw_towers_card(fg, io.DisplaySize);
+    if (w.fightchat) online_screen::draw_fight_chat(fg, io.DisplaySize);
+    ImFont *font = g_font_bold ? g_font_bold : ImGui::GetFont();
+    if (w.talking) {
+        float size = std::max(15.0f, io.DisplaySize.y * 0.022f);
+        ImVec2 t = font->CalcTextSizeA(size, FLT_MAX, 0, w.talk);
+        ImVec2 at(size, io.DisplaySize.y - t.y - size * 1.2f);
+        fg->AddRectFilled(ImVec2(at.x - size * 0.5f, at.y - size * 0.3f), ImVec2(at.x + t.x + size * 0.5f, at.y + t.y + size * 0.3f),
+                          IM_COL32(0, 0, 0, 170), size * 0.3f);
+        fg->AddText(font, size, at, IM_COL32(120, 220, 120, 255), w.talk);
+    }
+    if (w.toast) {
+        float size = std::max(18.0f, io.DisplaySize.y * 0.028f);
+        ImVec2 t = font->CalcTextSizeA(size, FLT_MAX, 0, w.notice);
+        ImVec2 at((io.DisplaySize.x - t.x) * 0.5f, io.DisplaySize.y * 0.16f);
+        fg->AddRectFilled(ImVec2(at.x - size, at.y - size * 0.5f), ImVec2(at.x + t.x + size, at.y + t.y + size * 0.5f),
+                          IM_COL32(0, 0, 0, 200), size * 0.3f);
+        for (const char *line = w.notice; ; at.y += size) {
+            const char *end = strchr(line, '\n');
+            if (!end) end = line + strlen(line);
+            float tw = font->CalcTextSizeA(size, FLT_MAX, 0, line, end).x;
+            fg->AddText(font, size, ImVec2((io.DisplaySize.x - tw) * 0.5f, at.y), IM_COL32(255, 168, 26, 255), line, end);
+            if (!*end) break;
+            line = end + 1;
+        }
+    }
+}
+#endif
+
 // Asked once a frame whether to draw: this is where the hotkey and the pad chord are looked for.
 int overlay_active(void *)
 {
@@ -5420,9 +5599,16 @@ int overlay_active(void *)
     if (!ui_capturing() && !g_chords.empty() && pad_toggle_pressed()) toggled = true;
     if (toggled) set_open(!g_open.load());
     release_input_when_idle();
+#if DEFJAM_ONLINE_POSIX
+    vk_online_requests(toggled);
+    vk_online_wants();
+    bool any = vk_online_any();
+#else
+    bool any = false;
+#endif
     bool open = g_open.load();
     ui_unlock();
-    return open ? 1 : 0;
+    return open || any ? 1 : 0;
 }
 
 void overlay_init_backend(const D3D8VkOverlayFrame *f)
@@ -5434,7 +5620,14 @@ void overlay_init_backend(const D3D8VkOverlayFrame *f)
     info.Device = (VkDevice)f->device;
     info.QueueFamily = f->queue_family;
     info.Queue = (VkQueue)f->queue;
+#if DEFJAM_ONLINE_POSIX
+    // FFNY Online's screens make a texture of each picture they show (portraits, venues, avatars: online_screen.cpp),
+    // one descriptor each; the minimum (8, the font atlas) ran out at the first versus card and the next draw
+    // bound a null set (a SIGSEGV in the driver).
+    info.DescriptorPoolSize = IMGUI_IMPL_VULKAN_MINIMUM_SAMPLED_IMAGE_POOL_SIZE + 2048;
+#else
     info.DescriptorPoolSize = IMGUI_IMPL_VULKAN_MINIMUM_SAMPLED_IMAGE_POOL_SIZE;
+#endif
     info.MinImageCount = 2;
     info.ImageCount = f->image_count < 2 ? 2 : f->image_count;
     info.PipelineInfoMain.RenderPass = (VkRenderPass)f->render_pass;
@@ -5445,7 +5638,11 @@ void overlay_init_backend(const D3D8VkOverlayFrame *f)
 void overlay_draw(const D3D8VkOverlayFrame *f, void *)
 {
     ui_lock();
+#if DEFJAM_ONLINE_POSIX
+    if (!g_open.load() && !vk_online_any()) { ui_unlock(); return; }
+#else
     if (!g_open.load()) { ui_unlock(); return; }
+#endif
     if (g_ready && f->generation != g_vk_generation) {
         // The window's image has another format: the pipelines were built for the old pass.
         ImGui_ImplVulkan_Shutdown();
@@ -5467,13 +5664,26 @@ void overlay_draw(const D3D8VkOverlayFrame *f, void *)
         ui_set_extra_scale(h < 1.0f ? 1.0f : h > 2.4f ? 2.4f : h);
     }
     ui_apply_scale(nullptr);
+#if DEFJAM_ONLINE_POSIX
+    online_screen::prepare((void *)f);         // the art and fonts (Dear ImGui textures here)
+    if (!g_vw.decor && !g_vw.versus) ui_feed_gamepad();
+#else
     ui_feed_gamepad();
+#endif
     ImGui_ImplVulkan_NewFrame();
     ui_sdl_frame((float)f->width, (float)f->height, 1.0f);
     ImGui::NewFrame();
 
-    // Dim the game and put the settings in a panel in the middle (as the Direct3D overlay does).
     ImGuiIO &io = ImGui::GetIO();
+    bool close_request = false;
+#if DEFJAM_ONLINE_POSIX
+    bool online_window = g_online || g_ms || g_skin || g_cupd || g_community || g_towers || g_exit;
+    if (g_open.load() && online_window) close_request = vk_online_windows(io);
+    if (g_open.load() && !online_window) {
+#else
+    {
+#endif
+    // Dim the game and put the settings in a panel in the middle (as the Direct3D overlay does).
     if (g_just_opened) {
         g_just_opened = false;
         ImGui::SetNextWindowFocus();
@@ -5483,7 +5693,6 @@ void overlay_draw(const D3D8VkOverlayFrame *f, void *)
     float pw = io.DisplaySize.x * 0.82f, ph = io.DisplaySize.y * 0.86f;
     if (pw < 560) pw = io.DisplaySize.x;
     if (ph < 420) ph = io.DisplaySize.y;
-    bool close_request = false;
     {
         ImGui::SetNextWindowBgAlpha(0.96f);
         UiResult r = ui_draw(UI_OVERLAY, (io.DisplaySize.x - pw) / 2, (io.DisplaySize.y - ph) / 2, pw, ph);
@@ -5493,10 +5702,26 @@ void overlay_draw(const D3D8VkOverlayFrame *f, void *)
     if (!ui_capturing() && !ImGui::IsPopupOpen(nullptr, ImGuiPopupFlags_AnyPopupId | ImGuiPopupFlags_AnyPopupLevel) &&
         (ImGui::IsKeyPressed(ImGuiKey_Escape, false) || ImGui::IsKeyPressed(ImGuiKey_GamepadFaceRight, false)))
         close_request = true;
+    }
+#if DEFJAM_ONLINE_POSIX
+    vk_online_draw(io);
+#endif
 
     ImGui::Render();
     ImGui_ImplVulkan_RenderDrawData(ImGui::GetDrawData(), (VkCommandBuffer)f->command_buffer);
-    if (close_request) set_open(false);
+    if (close_request) {
+#if DEFJAM_ONLINE_POSIX
+        bool for_match = g_online && online_screen::closed_for_match();
+        set_open(false);
+        if (for_match) {        // closed by a match starting: the fight's own input is not held
+            g_hold_input = false;
+            xbox_HostInputSetUiActive(0);
+            fprintf(stderr, "[UI] closed for the match: game input back at once\n");
+        }
+#else
+        set_open(false);
+#endif
+    }
     ui_unlock();
 }
 

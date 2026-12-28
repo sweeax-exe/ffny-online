@@ -10,6 +10,7 @@
 #endif
 
 #include "rts.h"
+#include "recomp_settings.h"
 #include "account.h"
 #include "automatch.h"
 #include "online_data.h"
