@@ -467,6 +467,8 @@ def preflight(exe, data_root, cwd=None):
 
 def free_port(port):
     s = socket.socket(socket.AF_INET, socket.SOCK_STREAM)
+    if os.name != "nt":     # a port in its closing minute is free for a server that asks (the relay does)
+        s.setsockopt(socket.SOL_SOCKET, socket.SO_REUSEADDR, 1)
     try:
         s.bind(("127.0.0.1", int(port)))
         return True

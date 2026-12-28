@@ -401,6 +401,12 @@ void test_control_start(void)
     InitializeCriticalSection(&g_cs);
     WSAStartup(MAKEWORD(2, 2), &wsa);
     ls = socket(AF_INET, SOCK_STREAM, IPPROTO_TCP);
+#if !defined(_WIN32)
+    {   /* a port the run before closed may be taken at once; Windows allows that without asking */
+        int one = 1;
+        if (ls != INVALID_SOCKET) setsockopt(ls, SOL_SOCKET, SO_REUSEADDR, (const char *)&one, sizeof(one));
+    }
+#endif
     memset(&addr, 0, sizeof(addr));
     addr.sin_family = AF_INET;
     addr.sin_port = htons((u_short)atoi(port));

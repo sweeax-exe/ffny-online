@@ -1575,7 +1575,7 @@ void towers_gallery_view(TowersView &v, int state, int last_floor)
     v.floors = 59;
     v.floor = state == TOWERS_DRAW ? last_floor : last_floor + 1;
     v.last_floor = last_floor;
-    v.last_opponent = TWU.gal_runs[0].roster[(last_floor - 1) % 16];
+    v.last_opponent = TWU.gal_runs[0].roster[(last_floor + 15) % 16];      // floor 0: none beaten yet
     v.last_venue = 3;
     v.next_opponent = TWU.gal_runs[0].roster[(v.floor - 1) % 16];
     v.next_venue = 5;
