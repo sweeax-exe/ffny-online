@@ -33,6 +33,7 @@
 #include "hooks/pc_settings.h"
 #include "hooks/pc_input.h"
 #include "hooks/pc_ui.h"
+#include "recomp_settings.h"
 
 static SDL_Window *s_window;
 static int         s_have_video;
@@ -287,8 +288,32 @@ static void window_size_setting_changed(int width, int height)
     SDL_PushEvent(&ev);
 }
 
+/* In a window the pointer goes away after two seconds without movement, as on Windows ([input] hide_cursor);
+ * full screen hides it always. On the first thread, every 100 ms at least. */
+static Uint64 s_pointer_moved;
+static int    s_overlay_open;
+
+static void pointer_step(void)
+{
+    int show;
+    if (!s_window || s_fullscreen || s_overlay_open)
+        return;
+    show = !recomp_settings_get("input", "hide_cursor", 1) || SDL_GetTicks() - s_pointer_moved < 2000;
+    if (show != (int)SDL_CursorVisible()) {
+        if (show) SDL_ShowCursor(); else SDL_HideCursor();
+    }
+}
+
+/* Steam's Gaming Mode shows one program over the whole screen, so a window is only smaller there. */
+static int gaming_mode(void)
+{
+    const char *desktop = getenv("XDG_CURRENT_DESKTOP");
+    return getenv("GAMESCOPE_WAYLAND_DISPLAY") != NULL || (desktop && strstr(desktop, "gamescope"));
+}
+
 static void overlay_changed_main(int open)
 {
+    s_overlay_open = open;
     if (!s_window)
         return;
     if (open) {
@@ -327,7 +352,7 @@ int host_posix_open_window(int width, int height, const char *title)
     d3d8_vk_set_host(&host);
     pc_settings_on_fullscreen(fullscreen_setting_changed);
     pc_settings_on_window_size(window_size_setting_changed);
-    if (pc_display("fullscreen", 0))
+    if (pc_display("fullscreen", 0) || gaming_mode())
         fullscreen_setting_changed(1);
     return 1;
 }
@@ -395,6 +420,8 @@ static void handle_event(const SDL_Event *ev)
         window_size_main(ev->user.code, (int)(intptr_t)ev->user.data1);
         return;
     }
+    if (ev->type == SDL_EVENT_MOUSE_MOTION || ev->type == SDL_EVENT_MOUSE_BUTTON_DOWN)
+        s_pointer_moved = SDL_GetTicks();
     /* The overlay's own key, a key being learned for a binding, and (while it is up) the
      * pointer and typing. The window's events are in points; the overlay says what it needs. */
     switch (ev->type) {
@@ -615,6 +642,7 @@ int host_posix_run(int (*game_main)(void))
         if (SDL_WaitEventTimeout(&ev, s_script_n ? 10 : 100))
             handle_event(&ev);
         script_step();
+        pointer_step();
     }
     pthread_join(th, NULL);
     SDL_Quit();
