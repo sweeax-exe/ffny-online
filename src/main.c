@@ -41,6 +41,7 @@
 #include <dbghelp.h>
 #else
 #include <dlfcn.h>
+#include <execinfo.h>
 #if defined(__APPLE__)
 #include <mach-o/getsect.h>
 #include <mach-o/ldsyms.h>
@@ -674,6 +675,17 @@ static void fault_handler(int sig, siginfo_t *si, void *ctx)
         /* Only read the instruction if the address is inside a loaded image. */
         if (dladdr(ip, &info) && info.dli_fname)
             fprintf(stderr, "  host instruction: %08X\n", *ip);
+    }
+    {   /* the host's own call chain: module + offset, which addr2line reads */
+        void *frames[24];
+        int i, count = backtrace(frames, 24);
+        for (i = 0; i < count; i++) {
+            Dl_info info;
+            if (dladdr(frames[i], &info) && info.dli_fname)
+                fprintf(stderr, "  host #%-2d %s+0x%llX %s\n", i, info.dli_fname,
+                        (unsigned long long)((uintptr_t)frames[i] - (uintptr_t)info.dli_fbase),
+                        info.dli_sname ? info.dli_sname : "");
+        }
     }
     print_guest_context((void *)(uintptr_t)HOST_PC(ctx));
     fflush(stdout);

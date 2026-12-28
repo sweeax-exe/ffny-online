@@ -131,8 +131,8 @@ worktree's build outputs: `build/posix-release` and `build/win-x64-release` (abo
 # Step 2: build 130 on Linux (2026-12-28, branch `feat/linux-online-130`)
 
 Sections 1 to 8 describe build 110. Since then everything new was written for Windows only. This part says what build
-130 does on Linux. **It has not been built, linked or started on Linux yet**: the development PC has no Linux
-environment at the moment. Section 14 says exactly what was checked.
+130 does on Linux. First build and first offline fight on 2026-12-28 (section 15). Section 14 says what was
+checked before that.
 
 ## 9. Features of builds 111 to 130
 
