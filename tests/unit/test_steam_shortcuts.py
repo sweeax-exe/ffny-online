@@ -92,16 +92,16 @@ def test_the_shortcut_is_added_after_the_others_which_keep_their_bytes(tmp_path)
     before = (root / 'userdata' / str(ACCOUNT) / 'config/shortcuts.vdf').read_bytes()
     record = tmp_path / 'user/steam.json'
     messages = []
-    result = steam.add(root, PROGRAM, INSTALL, art(tmp_path), record, event=messages.append,
+    result = steam.add(root, PROGRAM, art(tmp_path), record, event=messages.append,
                        running=lambda r: [])
     bodies = entries(root)
     assert bodies[0] == other                                       # untouched, byte for byte
     ours = steam.fields(bodies[1])
     appid = steam.shortcut_appid('"%s"' % PROGRAM)
     assert result['appid'] == appid and steam.field(ours, 'appid') == appid and appid & 0x80000000
-    assert ours['AppName'] == 'Def Jam Recompiled' and ours['Exe'] == '"%s"' % PROGRAM
+    assert ours['AppName'] == 'FFNY Online' and ours['Exe'] == '"%s"' % PROGRAM
     assert ours['StartDir'] == '"%s"' % PROGRAM.parent
-    assert ours['LaunchOptions'] == '--install "%s"' % INSTALL          # the launcher unless Skip launcher
+    assert ours['LaunchOptions'] == ''
     assert ours['AllowOverlay'] == 1 and ours['tags'] == {}
     grid = root / 'userdata' / str(ACCOUNT) / 'config/grid'
     assert ours['icon'] == str(grid / ('%d_icon.png' % appid))
@@ -120,56 +120,21 @@ def test_the_shortcut_is_added_after_the_others_which_keep_their_bytes(tmp_path)
 def test_adding_again_keeps_one_shortcut_and_the_players_own_art(tmp_path):
     root = steam_folder(tmp_path)                                    # no shortcuts.vdf yet
     folders, record = art(tmp_path), tmp_path / 'steam.json'
-    steam.add(root, PROGRAM, INSTALL, folders, record, running=lambda r: [])
+    steam.add(root, PROGRAM, folders, record, running=lambda r: [])
     appid = steam.shortcut_appid('"%s"' % PROGRAM)
     hero = root / 'userdata' / str(ACCOUNT) / 'config/grid' / ('%d_hero.png' % appid)
     hero.write_bytes(b'my own hero')
     messages = []
-    steam.add(root, PROGRAM, INSTALL, folders, record, event=messages.append, running=lambda r: [])
+    steam.add(root, PROGRAM, folders, record, event=messages.append, running=lambda r: [])
     assert len(entries(root)) == 1
     assert hero.read_bytes() == b'my own hero' and any('your own artwork' in m for m in messages)
     assert str(hero) not in json.loads(record.read_text())['art']
 
 
-def test_adding_again_takes_the_old_play_out_of_the_shortcut_and_nothing_else(tmp_path):
-    other = other_shortcut(0x9000_0001, 'Other game', r'C:\Games\other.exe')
-    appid = steam.shortcut_appid('"%s"' % PROGRAM)
-    old = steam.shortcut_body(appid, PROGRAM, PROGRAM.parent, 'icon.png', '--play --install "%s"' % INSTALL)
-    old = old.replace(b'\x00tags\x00\x08', b'\x00tags\x00\x010\x00Fighting\x00\x08')  # the player's own tag
-    root = steam_folder(tmp_path, other, old)
-    record = tmp_path / 'steam.json'
-    assert steam.outdated(steam.fields(old))
-    messages = []
-    steam.add(root, PROGRAM, INSTALL, art(tmp_path), record, event=messages.append, running=lambda r: [])
-    bodies = entries(root)
-    assert len(bodies) == 2 and bodies[0] == other
-    assert bodies[1] == old.replace(b'--play --install', b'--install')       # only the option changed
-    assert not steam.outdated(steam.fields(bodies[1])) and any('Updated' in m for m in messages)
-    backup = root / 'userdata' / str(ACCOUNT) / 'config' / steam.BACKUP
-    assert entries_of(backup)[1] == old
-    messages.clear()
-    steam.add(root, PROGRAM, INSTALL, art(tmp_path / 'again'), record, event=messages.append, running=lambda r: [])
-    assert entries(root)[1] == bodies[1] and any('already' in m for m in messages)
-
-
-def test_status_reports_a_shortcut_that_still_skips_the_launcher(tmp_path, monkeypatch):
-    appid = steam.shortcut_appid('"%s"' % PROGRAM)
-    root = steam_folder(tmp_path, steam.shortcut_body(appid, PROGRAM, PROGRAM.parent, '', '--play --install "x"'))
-    answer = steam.status(root, PROGRAM, running=lambda r: [])
-    assert answer['added'] and answer['outdated']
-    steam.add(root, PROGRAM, INSTALL, art(tmp_path), tmp_path / 'steam.json', running=lambda r: [])
-    answer = steam.status(root, PROGRAM, running=lambda r: [])
-    assert answer['added'] and not answer['outdated']
-
-
-def entries_of(vdf):
-    return steam.split_shortcuts(Path(vdf).read_bytes())[0]
-
-
 def test_a_shortcut_steam_made_without_an_appid_is_recognised(tmp_path):
     legacy = (b'\x01AppName\x00Def Jam\x00\x01Exe\x00"' + str(PROGRAM).encode() + b'"\x00\x00tags\x00\x08\x08')
     root = steam_folder(tmp_path, legacy)
-    result = steam.add(root, PROGRAM, INSTALL, art(tmp_path), tmp_path / 'steam.json', running=lambda r: [])
+    result = steam.add(root, PROGRAM, art(tmp_path), tmp_path / 'steam.json', running=lambda r: [])
     assert len(entries(root)) == 1 and entries(root)[0] == legacy
     assert result['appid'] == steam.shortcut_appid('"%s"' % PROGRAM, 'Def Jam')
 
@@ -178,7 +143,7 @@ def test_remove_takes_out_only_our_shortcut_and_the_art_we_placed(tmp_path):
     other = other_shortcut(0x9000_0001, 'Other game', r'C:\Games\other.exe')
     root = steam_folder(tmp_path, other)
     folders, record = art(tmp_path), tmp_path / 'steam.json'
-    steam.add(root, PROGRAM, INSTALL, folders, record, running=lambda r: [])
+    steam.add(root, PROGRAM, folders, record, running=lambda r: [])
     appid = steam.shortcut_appid('"%s"' % PROGRAM)
     grid = root / 'userdata' / str(ACCOUNT) / 'config/grid'
     (grid / ('%d_hero.png' % appid)).write_bytes(b'my own hero')     # the player's since
@@ -197,7 +162,7 @@ def test_a_running_steam_is_refused_unless_it_may_be_closed_and_is_started_again
     folders, record = art(tmp_path), tmp_path / 'steam.json'
     fake = FakeSteam(running=True)
     with pytest.raises(steam.SteamError) as refused:
-        steam.add(root, PROGRAM, INSTALL, folders, record, running=fake.running, closer=fake.close, starter=fake.start)
+        steam.add(root, PROGRAM, folders, record, running=fake.running, closer=fake.close, starter=fake.start)
     assert refused.value.code == 4 and vdf.read_bytes() == before and fake.calls == []
 
     order = []
@@ -214,7 +179,7 @@ def test_a_running_steam_is_refused_unless_it_may_be_closed_and_is_started_again
 
     steam.write_atomically = write
     try:
-        steam.add(root, PROGRAM, INSTALL, folders, record, close=True, running=fake.running, closer=closer,
+        steam.add(root, PROGRAM, folders, record, close=True, running=fake.running, closer=closer,
                   starter=fake.start)
     finally:
         steam.write_atomically = real_write
@@ -226,7 +191,7 @@ def test_steam_is_started_again_even_when_the_change_fails(tmp_path, monkeypatch
     fake = FakeSteam(running=True)
     monkeypatch.setattr(steam, 'write_atomically', lambda *a: (_ for _ in ()).throw(OSError('disk full')))
     with pytest.raises(OSError):
-        steam.add(root, PROGRAM, INSTALL, art(tmp_path), tmp_path / 's.json', close=True,
+        steam.add(root, PROGRAM, art(tmp_path), tmp_path / 's.json', close=True,
                   running=fake.running, closer=fake.close, starter=fake.start)
     assert fake.calls == ['close', 'start']
 
@@ -237,7 +202,7 @@ def test_a_damaged_file_is_refused_before_steam_is_closed(tmp_path):
     vdf.write_bytes(b'\x00shortcuts\x00\x000\x00\x01AppName\x00broken')
     fake = FakeSteam(running=True)
     with pytest.raises(steam.SteamError, match='could not be read'):
-        steam.add(root, PROGRAM, INSTALL, art(tmp_path), tmp_path / 's.json', close=True,
+        steam.add(root, PROGRAM, art(tmp_path), tmp_path / 's.json', close=True,
                   running=fake.running, closer=fake.close, starter=fake.start)
     assert fake.calls == [] and vdf.read_bytes().endswith(b'broken')
 
@@ -274,15 +239,14 @@ def test_the_engine_answers_status_add_and_remove_as_json(tmp_path, monkeypatch)
     assert 'Sign in to Steam' in json.loads(result.read_text())['message']
 
 
-@pytest.mark.parametrize('platform', ['windows-x64', 'linux-x64'])
-def test_add_to_steam_refreshes_owned_art_from_the_shipped_branding(tmp_path, monkeypatch, platform):
+def test_add_to_steam_refreshes_owned_art_from_the_shipped_branding(tmp_path, monkeypatch):
     """Exercise the app's engine command with the actual platform payload and PNGs."""
     Image = pytest.importorskip('PIL.Image')
     package = load('steam_branding_package', ROOT / 'scripts/package-setup.py')
     payload = tmp_path / 'payload'
     for source in (ROOT / 'branding').rglob('*'):
         name = source.relative_to(ROOT).as_posix()
-        if source.is_file() and package.payload_wants(name, platform):
+        if source.is_file() and package.payload_wants(name, 'linux-x64'):
             target = payload / 'source' / name
             target.parent.mkdir(parents=True, exist_ok=True)
             shutil.copyfile(source, target)
@@ -291,7 +255,7 @@ def test_add_to_steam_refreshes_owned_art_from_the_shipped_branding(tmp_path, mo
     root = steam_folder(tmp_path, other)
     record = tmp_path / 'steam.json'
     # An earlier install owns this old artwork; adding again must refresh it.
-    steam.add(root, PROGRAM, INSTALL, art(tmp_path / 'old'), record, running=lambda r: [])
+    steam.add(root, PROGRAM, art(tmp_path / 'old'), record, running=lambda r: [])
     original_entries = entries(root)
     monkeypatch.setenv('DEFJAM_STEAM_ROOT', str(root))
     result = tmp_path / 'result.json'
@@ -389,15 +353,14 @@ def test_game_mode_never_closes_steam(tmp_path, monkeypatch):
     monkeypatch.setattr(steam, 'game_mode', lambda pids, proc=None: bool(pids))
     fake = FakeSteam(running=True)
     with pytest.raises(steam.SteamError, match='Desktop Mode'):
-        steam.add(root, Path('/home/deck/Applications/DefJamRecompiled.AppImage'), '/home/deck/Games/App',
+        steam.add(root, Path('/home/deck/Games/FFNY-Online/app/FFNY-Online'),
                   art(tmp_path), tmp_path / 's.json', close=True, running=fake.running, closer=fake.close,
                   starter=fake.start)
     assert fake.calls == [] and not vdf.exists()
     fake = FakeSteam(running=False)                     # Steam not running: nothing to close
-    steam.add(root, Path('/home/deck/Applications/DefJamRecompiled.AppImage'), '/home/deck/Games/App',
+    steam.add(root, Path('/home/deck/Games/FFNY-Online/app/FFNY-Online'),
               art(tmp_path / 'again'), tmp_path / 's.json', running=fake.running, closer=fake.close, starter=fake.start)
-    assert [steam.field(steam.fields(b), 'LaunchOptions') for b in steam.read_shortcuts(vdf)[0]] == [
-        '--install "/home/deck/Games/App"']
+    assert [steam.field(steam.fields(b), 'LaunchOptions') for b in steam.read_shortcuts(vdf)[0]] == ['']
 
 
 @linux_only
@@ -413,14 +376,6 @@ def test_steam_is_started_from_the_stand_in_folder_without_the_appimage_variable
     assert not [k for k in env if k.startswith(('DEFJAM_', 'RECOMP_'))]
 
 
-def test_uninstall_removes_the_shortcut_the_app_added():
-    # A shortcut runs the AppImage file (launch_target). program() is inside its temporary mount on
-    # Linux, so Uninstall matched nothing: it deleted the artwork and left the shortcut in the library.
-    text = (ROOT / 'src/app/app_steam.cpp').read_text(encoding='utf-8')
-    assert text.count('"--app-program", launch_target().string()') == 2
-    assert '"--app-program", program()' not in text
-
-
 def test_removing_with_the_shortcuts_own_path_takes_it_and_its_artwork(tmp_path):
     grid = tmp_path / 'art'
     grid.mkdir()
@@ -431,8 +386,29 @@ def test_removing_with_the_shortcuts_own_path_takes_it_and_its_artwork(tmp_path)
     (config / 'shortcuts.vdf').write_bytes(b'\x00shortcuts\x00\x08\x08')
     record = tmp_path / 'steam.json'
     appimage = tmp_path / 'DefJamRecompiled.AppImage'
-    steam.add(root, appimage, '', [grid], record, running=lambda _: [])
+    steam.add(root, appimage, [grid], record, running=lambda _: [])
     steam.remove(root, appimage, [grid], record, running=lambda _: [])
     bodies, _ = steam.read_shortcuts(config / 'shortcuts.vdf')
     assert bodies == []
     assert not list((config / 'grid').glob('*.png'))
+
+
+@linux_only
+def test_steam_is_never_closed_while_a_game_runs_from_it(tmp_path, monkeypatch):
+    root = steam_folder(tmp_path)
+    monkeypatch.setattr(steam, 'steam_playing', lambda: True)
+    monkeypatch.setattr(steam, 'game_mode', lambda pids, proc=None: False)
+    fake = FakeSteam(running=True)
+    with pytest.raises(steam.SteamError, match='running a game') as refused:
+        steam.add(root, PROGRAM, art(tmp_path), tmp_path / 's.json', close=True, running=fake.running,
+                  closer=fake.close, starter=fake.start)
+    assert refused.value.code == 4 and fake.calls == []
+
+
+def test_our_own_artwork_comes_before_the_others(tmp_path):
+    folders = art(tmp_path)
+    ours = tmp_path / 'payload/source/ffny-branding/steam'
+    ours.mkdir(parents=True)
+    (ours / 'portrait.png').write_bytes(b'ours')
+    placed = steam.place_art(tmp_path / 'grid', 7, [ours] + folders, event=lambda m: None)
+    assert (tmp_path / 'grid/7p.png').read_bytes() == b'ours' and len(placed) == 5
