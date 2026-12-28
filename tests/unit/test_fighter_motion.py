@@ -258,7 +258,12 @@ def test_a_pack_with_an_own_throw_is_composed(tmp_path):
         assert close(mo.sample(bank, name + "_s", rest), mo._continuous(want), 1e-3)
         assert max(abs(x - y) for p, q in zip(mo.sample_path(bank, name + "_t"), want_path)
                    for x, y in zip(p, q)) < 0.02
-        assert mo.hand_keys(bank, name + "_h") == warped(stored, name == "N04F4_B", 38, length)
+        keys = mo.hand_keys(bank, name + "_h")
+        assert keys == warped(stored, name == "N04F4_B", 38, length)
+        assert all(len(row) > 1 and row[-1][0] == length for row in keys)       # as the game's own lists
+        for i in range(2):                      # the game writes its player into the 20 bytes before each list
+            at = bank.pointers[bank.records[name + "_h"] + 12 + 4 * i]
+            assert bytes(bank.data[at - 20:at]) == mo.HAND_PLAYER
 
 
 # -- the hands ------------------------------------------------------------------------------------------------------
@@ -269,7 +274,7 @@ HANDS = [[[(0, 3), (20, 20)], [(0, 21)]], [[(0, 1)], [(0, 21), (40, 1), (60, 3)]
 def warped(stored, thrown, impact, length):
     """The hands' keys the composed bank must hold: the file's own, as long as the game's move."""
     poses, _, own, hands = stored[thrown]
-    return mo.held_hands(mo.warp_hands(hands, len(poses) - 1, own, impact, length))
+    return mo.held_hands(mo.warp_hands(hands, len(poses) - 1, own, impact, length), length)
 
 
 def test_the_hands_travel_with_the_move_file():
@@ -292,8 +297,9 @@ def test_the_hands_keep_time_with_the_hit():
     for limb, hit, count in (("right hand", 28, 55), ("left hand", 3, 12), ("left foot", 9, 30), ("right hand", 1, 3)):
         keys = mo.strike_hands(limb, hit, count)
         assert mo.hand_problems(keys) == "" and all(r[-1][0] < count for r in keys)
-    assert mo.held_hands([[(0, 3), (20, 1), (22, 3)], [(0, 3), (30, 3)]]) == \
-        [[(0, 3), (16, 3), (20, 1), (22, 3)], [(0, 3), (30, 3)]]
+    assert mo.held_hands([[(0, 3), (20, 1), (22, 3)], [(0, 3), (30, 3)]], 30) == \
+        [[(0, 3), (16, 3), (20, 1), (22, 3), (30, 3)], [(0, 3), (30, 3)]]
+    assert mo.held_hands([[(0, 3)], [(0, 3), (30, 1)]], 30) == [[(0, 3), (30, 3)], [(0, 3), (26, 3), (30, 1)]]
     left, right = mo.strike_hands("right hand", 28, 55)
     assert left == [(0, mo.FIST)] and max(s for s in right if s[0] <= 28)[1] == mo.FIST
     for keys in mo.throw_hands(40, 75) + mo.throw_hands(2, 5):

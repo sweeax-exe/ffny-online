@@ -501,7 +501,8 @@ def compose(lists, read_bank, core, swap, own=None):
                 if lo is not None and hi is not None and lo <= hi:
                     impact = (lo + hi + 1) // 2
             for name, length, (poses, path, own_impact, hands) in zip(named[move], lengths, actors):
-                hands = hands and motion.held_hands(motion.warp_hands(hands, len(poses) - 1, own_impact, impact, length))
+                if hands:
+                    hands = motion.held_hands(motion.warp_hands(hands, len(poses) - 1, own_impact, impact, length), length)
                 poses, path = motion.warp(poses, path, own_impact, impact, length)
                 tracks.update(motion.move_tracks(name, poses, path, hands))
         data, links = motion.rewrite(files_bank, tracks)
@@ -578,7 +579,8 @@ def blazin_files(archive, lists, blazin, animations):
         files = [archive.read(by_lower[(name + p).lower()]) for p in (".ord", ".orl")]
         bank = Bank(struct.pack("<II", 1, 0) + name.encode("ascii") + b".", *files)
         length = bank.u16(bank.records[name + "_s"] + 10)
-        hands = hands and motion.held_hands(motion.warp_hands(hands, len(poses) - 1, own_impact, impact, length))
+        if hands:
+            hands = motion.held_hands(motion.warp_hands(hands, len(poses) - 1, own_impact, impact, length), length)
         poses, path = motion.warp(poses, path, own_impact, impact, length)
         data, links = motion.rewrite(bank, motion.move_tracks(name, poses, path, hands))
         own[name.lower()] = tuple(_object(bank, data, bank.root, links))

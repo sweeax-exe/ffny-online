@@ -172,6 +172,14 @@ A throw (grab moves 1..20) plays one animation per fighter from the thrower's ba
 * No body track (`_s`) of the game moves a finger; the wrist is the hand bone and is in `_s` [V decode].
 * Between two keys the game goes evenly from one shape to the other [I, not measured]. So the composer writes each shape
   a second time 4 ticks before the next one (`motion.held_hands`): a hand holds and then changes.
+* The game's 16968 lists have 2 to 29 keys, never one; 16890 end on the move's last tick (length - 1), 78 end 3 to 12
+  ticks before it [V data]. Own lists are written the same way: a last key on the move's last tick.
+* A type 25 curve needs 20 bytes of room before it. `sub_000E60B0` plays types 25, 22 and 23 with an object that lies in
+  the file itself, right before the curve (`curve - 0x14`, for 22 and 23 `- 0x18`), and the loader (`sub_000E6110`, for
+  25 `sub_000EE890`) writes its vtable there [V code]. All 33936 lists of the game have the same 20 bytes there, u32 0,
+  0, 25, 0, 0 [V data]. Without them the game wrote over the keys and the curve before, and the fight crashed as the
+  move began (access violation in `sub_000F9680`, runs 20261228-190516 and -201155; with the room the same fight runs through, 20261228-210039). Only with own hands and own body
+  together: with the hands alone other bytes lay there.
 * An own move file may carry hands (header byte 13 = 1; per animation and hand a u16 count and count x (u16 tick, u16
   shape)). They are timed with the poses. A file without them keeps the replaced move's hands.
 * Not possible through this track: a finger pose that is not one of the 32 shapes. A rotation curve for the finger bones

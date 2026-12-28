@@ -496,9 +496,10 @@ def hold_hands(frames, shapes, keys):
     return frames
 
 
-def held_hands(keys):
-    """The keys of an own move as the game needs them: it goes evenly from one shape to the next, so each shape gets a
-    second key where the hand starts to change, ``HAND_CHANGE`` ticks before the next."""
+def held_hands(keys, last):
+    """The keys of an own move of ``last`` ticks as the game needs them: it goes evenly from one shape to the next, so
+    each shape gets a second key where the hand starts to change, ``HAND_CHANGE`` ticks before the next. The last shape
+    gets one on the last tick: none of the game's own 16968 lists has a single key and nearly all end with the move."""
     out = []
     for row in keys:
         held = list(row[:1])
@@ -506,6 +507,8 @@ def held_hands(keys):
             if key[0] - HAND_CHANGE > t and key[1] != s:
                 held.append((key[0] - HAND_CHANGE, s))
             held.append(key)
+        if held and held[-1][0] < last:
+            held.append((last, held[-1][1]))
         out.append(held)
     return out
 
@@ -550,11 +553,16 @@ def throw_hands(impact, count):
     return [[grab, list(grab)], [fall, list(fall)]]
 
 
+HAND_PLAYER = struct.pack("<5I", 0, 0, 25, 0, 0)
+
+
 def _hand(side, row):
-    """A child builder: the type 25 curve of one hand."""
+    """A child builder: the type 25 curve of one hand. The game plays such a curve with an object it keeps in the file,
+    in the 20 bytes before the curve (``HAND_PLAYER``, as every list of the game's has it)."""
     def build(data):
         s_at = _put(data, bytes(s for _, s in row), 4)
         t_at = _put(data, struct.pack("<%dH" % len(row), *(t for t, _ in row)), 4)
+        data.extend(bytes(-(len(data) + len(HAND_PLAYER)) % 16) + HAND_PLAYER)
         at = _put(data, struct.pack("<HHHBBII", 25, 0, len(row), side, 0, s_at, t_at), 16)
         return at, [at + 8, at + 12]
     return build
@@ -585,6 +593,8 @@ def move_tracks(name, poses, path, hands=None):
            name + "_t": (ticks, [_path(path)]),
            name + "_d": (ticks, [_rotations([[IDENTITY]] * 2, bones=[0])])}
     if hands:
+        if any(len(row) < 2 or row[-1][0] != ticks for row in hands):
+            raise MotionError("a hand's shapes go on to the end of the move")
         out[name + "_h"] = (ticks, [_hand(side, row) for side, row in enumerate(hands)])
     return out
 
