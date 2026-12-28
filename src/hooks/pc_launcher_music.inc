@@ -132,11 +132,16 @@ void music_card(ImVec2 a, ImVec2 b, float s)
     size_t n = music_playable(v);
     auto mode = musiclib::effective_mode(music_mode_setting(), n);
     char head[96], line[160];
+#if defined(_WIN32)
+    const char *none = "Play to your own songs", *formats = "Add MP3, OGG, FLAC or WAV files";
+#else           // D-DIN is wider than Bahnschrift: these end before the button
+    const char *none = "Your own songs", *formats = "MP3, OGG, FLAC or WAV";
+#endif
     if (!v.loaded) snprintf(head, sizeof(head), "Your music");
-    else if (!n) snprintf(head, sizeof(head), "Play to your own songs");
+    else if (!n) snprintf(head, sizeof(head), "%s", none);
     else snprintf(head, sizeof(head), n == 1 ? "1 song" : "%zu songs", n);
     if (v.busy && !v.progress.empty()) snprintf(line, sizeof(line), "%s", v.progress.c_str());
-    else if (!n) snprintf(line, sizeof(line), "Add MP3, OGG, FLAC or WAV files");
+    else if (!n) snprintf(line, sizeof(line), "%s", formats);
     else snprintf(line, sizeof(line), "%s", mode == musiclib::MODE_MINE ? "My music only" :
                                          mode == musiclib::MODE_MIX ? "Mixed with the original soundtrack" :
                                                                       "Original soundtrack only");

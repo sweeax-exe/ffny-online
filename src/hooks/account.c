@@ -506,7 +506,8 @@ static int gaming_mode(void)
 static DWORD WINAPI sign_in_thread(LPVOID param)
 {
     char secret[65], login[65], url[160], body[640], buf[4096];
-    int i, misses = 0, link = (int)(INT_PTR)param;
+    int i, misses = 0, opened = 0, link = (int)(INT_PTR)param;
+    (void)opened;
     random_hex(secret);
     if (!sha256_hex(secret, login)) { set_reason("Windows could not start the sign-in."); set_state(ACCOUNT_FAILED); return 0; }
     if (link) {     /* linking Discord to this signed-in account (server password_link.go): register it first */
@@ -547,7 +548,11 @@ static DWORD WINAPI sign_in_thread(LPVOID param)
         Sleep(POLL_MS);
         if (g_cancel) break;
         status = request(L"POST", L"/auth/poll", NULL, body, buf, sizeof(buf));
-        if (status == 202) { misses = 0; continue; }
+        if (status == 202) { misses = 0; opened = 1; continue; }
+#if !defined(_WIN32)
+        /* The service knows a sign-in only once its page has been opened, and a phone takes a while to scan the code. */
+        if (status == 404 && !opened) { misses = 0; continue; }
+#endif
         if (status == 200) {
             AcquireSRWLockExclusive(&g_lock);
             if (!json_str(buf, "token", g_token, sizeof(g_token))) g_token[0] = 0;

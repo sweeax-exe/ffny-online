@@ -2695,7 +2695,11 @@ static void account_card(ImVec2 a, ImVec2 b, float s)
         else
             card_line(dl, at, s, state == ACCOUNT_FAILED ? k_error : ImVec4(0.80f, 0.80f, 0.82f, 1),
                   state == ACCOUNT_FAILED && text[0] ? text : offered ? "Sign in to fight online and to play ranked."
+#if defined(_WIN32)
                   : "Sign in to play ranked and to fight under your Discord name.",
+#else
+                  : "Sign in to play ranked under your name.",      // D-DIN is wider: one line, clear of the button
+#endif
                   false, wrap);
         if (glass_button("##signin", "Sign in with Discord", ImVec2(at.x, top), ImVec2(offered ? 170 * s : 190 * s, height), s,
                          GLASS_DISCORD, bold_font(), 14 * s))
