@@ -226,7 +226,7 @@ compiler (Zig, with SDL3 and shaderc linked in).
 
 **Order of work.**
 
-1. Take over the missing app parts and pins from upstream, with our name, icon and artwork.
+1. Take over the missing app parts and pins from upstream (in our history: 989d0f03), with our name, icon and artwork.
 2. Bundled compiler. It has neither libcurl nor OpenSSL, which online play needs: link both in, or load the system's at start.
 3. First start: only the game copy is asked. Then build, add to Steam, "Play" and "Back to Gaming Mode".
 4. Steam changes its list only while it is closed: say so, close it, add, start it again.
