@@ -29,6 +29,14 @@
 #include "imgui.h"
 #include "imgui_impl_sdlrenderer3.h"
 
+// The launcher's pictures and the community gallery's (PNG, and JPEG for the backgrounds).
+#define STB_IMAGE_IMPLEMENTATION
+#define STB_IMAGE_STATIC
+#define STBI_ONLY_PNG
+#define STBI_ONLY_JPEG
+#define STBI_NO_FAILURE_STRINGS
+#include "../../tools/xboxrecomp/src/nv2a/stb/stb_image.h"
+
 extern "C" {
 #include "recomp_settings.h"
 #include "input_host.h"
@@ -119,12 +127,58 @@ void save_frame(SDL_Renderer *renderer, const char *path)
     SDL_DestroySurface(pixels);
 }
 
+// ---- the launcher's artwork, as pc_launcher.cpp loads it on Windows: read from the source tree at run
+// time, never built into the executable; a tree without it gets the launcher without pictures.
+
+struct Art {
+    SDL_Texture *texture = nullptr;
+    int width = 0, height = 0;
+};
+SDL_Renderer *g_renderer;
+std::vector<SDL_Texture *> g_pictures;                  // all released when the launcher closes
+
+SDL_Texture *picture(unsigned char *pixels, int w, int h)
+{
+    SDL_Texture *texture = nullptr;
+    if (pixels && w > 0 && h > 0 && w <= 8192 && h <= 8192)
+        texture = SDL_CreateTexture(g_renderer, SDL_PIXELFORMAT_RGBA32, SDL_TEXTUREACCESS_STATIC, w, h);
+    if (texture) {
+        SDL_UpdateTexture(texture, nullptr, pixels, w * 4);
+        SDL_SetTextureBlendMode(texture, SDL_BLENDMODE_BLEND);
+        SDL_SetTextureScaleMode(texture, SDL_SCALEMODE_LINEAR);
+        g_pictures.push_back(texture);
+    }
+    if (pixels) stbi_image_free(pixels);
+    return texture;
+}
+
+Art load_art(const char *name)
+{
+    Art art;
+    int channels = 0;
+    std::string path = std::string("ffny-branding/") + name;    // the working directory is the source tree
+    unsigned char *pixels = stbi_load(path.c_str(), &art.width, &art.height, &channels, 4);
+    art.texture = picture(pixels, art.width, art.height);
+    return art;
+}
+
+ImTextureID png_texture(const void *png, int len, int *out_w, int *out_h)
+{
+    int w = 0, h = 0, channels = 0;
+    if (!png || len < 8 || g_pictures.size() >= 68 ||
+        !stbi_info_from_memory((const stbi_uc *)png, len, &w, &h, &channels) || w > 2048 || h > 2048) return 0;
+    SDL_Texture *texture = picture(stbi_load_from_memory((const stbi_uc *)png, len, &w, &h, &channels, 4), w, h);
+    if (texture && out_w) *out_w = w;
+    if (texture && out_h) *out_h = h;
+    return (ImTextureID)(intptr_t)texture;
+}
+
 void launcher_main(void *arg)
 {
     int *result = (int *)arg;
     *result = 1;                                        // no window: do not hold the game back
 
-    SDL_Window *window = SDL_CreateWindow("Def Jam: Fight for NY - Launcher", 1100, 720,
+    SDL_Window *window = SDL_CreateWindow("FFNY Online", 1100, 688,
                                           SDL_WINDOW_RESIZABLE | SDL_WINDOW_HIGH_PIXEL_DENSITY);
     if (!window) {
         fprintf(stderr, "[UI] launcher: no window (%s); starting the game\n", SDL_GetError());
@@ -142,6 +196,14 @@ void launcher_main(void *arg)
     ui_lock();
     ui_context_begin(window);
     ImGui_ImplSDLRenderer3_Init(renderer);
+    g_renderer = renderer;
+    Art logo = load_art("logo-512.png"), backdrop = load_art("launcher-bg.jpg"), blurred = load_art("launcher-bg-blur.jpg");
+    ui_set_launcher_art(0, 0, 0, (ImTextureID)(intptr_t)logo.texture, (float)logo.width, (float)logo.height);
+    ui_set_launcher_backdrop((ImTextureID)(intptr_t)backdrop.texture, (float)backdrop.width, (float)backdrop.height,
+                             (ImTextureID)(intptr_t)blurred.texture, (float)blurred.width, (float)blurred.height);
+    ui_set_png_loader(png_texture);
+    fprintf(stderr, "[UI] launcher artwork: logo %s, background %s\n", logo.texture ? "loaded" : "not found",
+            backdrop.texture && blurred.texture ? "loaded" : "not found");
     ui_unlock();
     SDL_StartTextInput(window);
     SDL_RaiseWindow(window);
@@ -295,6 +357,11 @@ void launcher_main(void *arg)
     }
 
     ui_lock();
+    ui_set_launcher_art(0, 0, 0, 0, 0, 0);
+    ui_set_launcher_backdrop(0, 0, 0, 0, 0, 0);
+    ui_set_png_loader(nullptr);
+    for (SDL_Texture *texture : g_pictures) SDL_DestroyTexture(texture);
+    g_pictures.clear();
     ImGui_ImplSDLRenderer3_Shutdown();
     ui_context_end();
     ui_unlock();
