@@ -303,13 +303,16 @@ container tool, and without any network:
 |---|---|
 | The download | 162 MB, one file |
 | Installation, 10 threads | 3 min 47 s; about 8 min of processor time |
-| Installation, 4 cores with 8 threads | 4 min 18 s to 4 min 21 s |
+| Installation, 4 cores with 8 threads | 3 min 40 s to 4 min 42 s in six runs |
 | Space | 4.3 GB with 2.9 GB of game files; the most at any time is the same, nothing large is thrown away |
 | The game it builds | 58 MB; needs glibc 2.30 and the Vulkan loader, nothing else from the computer |
 | Update with one changed source file | 17 to 32 s after the download |
 | Older version, wrong signature, damaged download | refused each time, the installed version stays |
 | Version that crashes at its start | the one before starts instead |
-| Sign-in code | read from a picture of the launcher; its address answers with Discord's sign-in page |
+| Sign-in code, in the launcher and in the game | read from pictures of both; its address answers with Discord's sign-in page |
+| A fight from the installed launcher | over three minutes without a fault (software rendering) |
+| Repair of a damaged program file | 14 s; the file is byte for byte the one built before |
+| Removal with saves | nothing of ours left but the log folder and a copy of Steam's old shortcut list; a foreign file in the folder stays |
 
 **Not shown by these tests; a real Steam Deck has to:** the question Dolphin asks at the first start, the switch to Gaming
 Mode and the start from Steam there, the controls through Steam Input, sleep during the build, a real graphics driver, the
