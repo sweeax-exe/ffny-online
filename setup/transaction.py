@@ -106,7 +106,7 @@ class Activation:
         self.folder = self.root / NAME
         self.allowed = {str(self.root / name) for name in (
             'installed.json', 'installed.ini', 'DefJamLauncher.exe',
-            'Def Jam Recompiled.app', 'Def Jam Recompiled', 'Def Jam Recompiled.png')}
+            'FFNY Online.app', 'Def Jam Recompiled.app', 'Def Jam Recompiled', 'Def Jam Recompiled.png')}
         self.allowed.add(str(self.data / 'settings.ini'))
 
     def recover(self):

@@ -23,7 +23,7 @@ import urllib.parse
 import urllib.request
 import zipfile
 
-REPO = 'vyanhursky/DefJamFFNY-recomp'
+REPO = 'sweeax-exe/ffny-online'
 API = 'https://api.github.com/repos/' + REPO + '/releases'
 EXTENSIONS = {'windows-x64': '.exe', 'macos-arm64': '.dmg', 'linux-x64': '.tar.gz'}
 CONTRACT = {'protocol': 1, 'data_schema': 1}
@@ -302,7 +302,7 @@ def unpack_setup(installer, platform, destination):
         mount.mkdir()
         subprocess.run(['/usr/bin/hdiutil', 'attach', '-readonly', '-nobrowse', '-noautoopen', '-mountpoint', mount, installer], check=True, capture_output=True)
         try:
-            data = (mount / 'Def Jam Setup.app/Contents/Resources/payload.zip').read_bytes()
+            data = (mount / 'FFNY Online Setup.app/Contents/Resources/payload.zip').read_bytes()
         finally:
             subprocess.run(['/usr/bin/hdiutil', 'detach', mount], check=True, capture_output=True)
         safe_zip(data, destination)

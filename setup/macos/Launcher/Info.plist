@@ -2,10 +2,10 @@
 <!DOCTYPE plist PUBLIC "-//Apple//DTD PLIST 1.0//EN" "http://www.apple.com/DTDs/PropertyList-1.0.dtd">
 <plist version="1.0">
 <dict>
-    <key>CFBundleName</key><string>Def Jam Recompiled</string>
-    <key>CFBundleDisplayName</key><string>Def Jam Recompiled</string>
-    <key>CFBundleIdentifier</key><string>io.github.vyanhursky.defjam-recompiled</string>
-    <key>CFBundleIconFile</key><string>defjam</string>
+    <key>CFBundleName</key><string>FFNY Online</string>
+    <key>CFBundleDisplayName</key><string>FFNY Online</string>
+    <key>CFBundleIdentifier</key><string>online.defjam.ffny.game</string>
+    <key>CFBundleIconFile</key><string>ffny</string>
     <key>CFBundleExecutable</key><string>DefJamLauncher</string>
     <key>CFBundlePackageType</key><string>APPL</string>
     <key>CFBundleShortVersionString</key><string>@VERSION@</string>

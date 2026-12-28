@@ -51,7 +51,7 @@ def inspect_payload(archive):
                     raise ValueError('Unexpected setup component: ' + name)
             elif manifest['platform'] == 'macos-arm64':
                 if not name.startswith(('python/', 'engine/', 'tools/', 'deps/', 'licenses/')) \
-                        and not name.startswith('launcher/Def Jam Recompiled.app/') and name != 'dependencies.json':
+                        and not name.startswith('launcher/FFNY Online.app/') and name != 'dependencies.json':
                     raise ValueError('Unexpected setup component: ' + name)
             elif not name.startswith(('python/', 'engine/')) and name not in {'DefJamLauncher.exe', 'dependencies.json'}:
                 raise ValueError('Unexpected setup component: ' + name)
@@ -193,7 +193,7 @@ def verify_embedded_payload_macos(image, archive):
         subprocess.run(['/usr/bin/hdiutil', 'attach', '-readonly', '-nobrowse', '-noverify', '-mountpoint', mountpoint,
                         str(image)], check=True, stdout=subprocess.DEVNULL)
         try:
-            bundled = Path(mountpoint) / 'Def Jam Setup.app/Contents/Resources/payload.zip'
+            bundled = Path(mountpoint) / 'FFNY Online Setup.app/Contents/Resources/payload.zip'
             if not bundled.is_file() or engine.digest(bundled) != engine.digest(archive):
                 raise ValueError('Installer payload does not match the inspected payload')
         finally:

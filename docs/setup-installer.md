@@ -52,6 +52,22 @@ mode exits 3). Review images of every screen: `DefJamSetup.exe --ui-snapshot all
 state, e.g. `--ui-snapshot folder-problem out.png`); `--ui-demo <dump> <folder>` runs the real
 search, identification and folder check offscreen and pictures each step, installing nothing.
 
+### Choice of platform (off)
+
+With `-DFFNY_PLATFORMS=ON` (setup/CMakeLists.txt) the wizard starts with **Where do you want to play?**: Windows PC
+(preselected: Enter, **NEXT** or a click on it goes on), Xbox (Dev Mode), Linux / Steam Deck and Mac. `PLATFORM_READY` in
+`setup/wizard_platforms.inc` says which of them run; the others show **In development** and stop there. The pages after
+the choice for Xbox and Linux are drawn with sample values and do nothing yet (`--ui-snapshot xbox-connect`,
+`xbox-address`, `xbox-connected`, `xbox-building`, `xbox-sending`, `xbox-done`, `linux-copy`, `linux-copied`). The same option in the main
+CMakeLists.txt gives the launcher a badge under its buttons with the platform and the build. Both are off until those versions work.
+
+**Mac** is a page of help, because a Mac version can only be built on a Mac: take your game file along, get the Mac
+setup, open it there (`--ui-snapshot mac`, `mac-no-copy`, `mac-published`). Whether the Mac setup is out is one value,
+`macos-arm64` in `setup/platforms.json`. `"status": "in-testing"` shows **Not out yet** and a button to Discord. To publish:
+
+1. attach the `.dmg`, its `.sha256` and provenance from CI to the newest GitHub release (defjam.online finds it there);
+2. set `"status": "published"`. The page then shows the address, a QR code and a button for the download page.
+
 ## Optional HD textures (v0.6.0)
 
 On Windows the wizard's **HD textures** switch is off by default (see above; a faster first install); they can also be made later in the launcher, on its
@@ -219,51 +235,69 @@ the files in [`branding/`](../branding/README.md), which CI pins by checksum.
 
 ## macOS setup (Apple Silicon)
 
-`DefJamSetup-<version>-macos-arm64.dmg` holds `Def Jam Setup.app`, a short
-"READ ME FIRST" and the third-party licenses. It needs an Apple Silicon Mac on macOS 11
-or newer, the **Xcode Command Line Tools** and about 12 GiB free plus the dump copy. It
-needs no internet connection and no Terminal, Homebrew, CMake or Python of your own.
+`DefJamSetup-<version>-macos-arm64.dmg` holds `FFNY Online Setup.app`, a short
+"READ ME FIRST" and the third-party licenses. It needs an Apple Silicon Mac (M1 or newer) on
+macOS 11 or newer, your own USA Xbox copy and free space (the wizard counts it). It needs no
+Terminal, Homebrew, CMake or Python of your own. The game plays **offline**; online play on Mac
+is not built yet, and the setup, its READ ME and the launcher say so.
 
 **First open.** The setup is not signed with an Apple Developer ID, so macOS blocks it
 the first time. Choose **Done** (not Move to Trash), then open System Settings →
 Privacy & Security, scroll to Security, and choose **Open Anyway** beside the message
-about Def Jam Setup, then confirm with your password or Touch ID. You do this once.
+about FFNY Online Setup, then confirm with your password or Touch ID. You do this once; the
+wizard's **Did macOS block something?** shows the same steps with a button to that page.
 Setup unpacks its SHA-256-checked payload without the download's quarantine (`ditto
 --noqtn`, then `xattr -dr com.apple.quarantine`), so the bundled Python, CMake, Ninja and
 libraries, which are signed ad hoc, not notarized, need no prompt of their own (#59).
 
-**Command Line Tools.** Setup uses Apple's compiler, which cannot be redistributed.
-If it is missing, setup stops with exit 3 and a message linking to
-[Apple's installation instructions](https://developer.apple.com/documentation/xcode/installing-the-command-line-tools/);
-install them, then run setup again. Intel Macs stop the same way.
+The window has the look and the words of the Windows setup (`setup/macos/Setup`: `Session.swift`
+payload and engine, `Wizard.swift` state, `Pages.swift` pages, `Canvas.swift` drawing parts):
 
-The wizard has the same controls as the Windows one: your ISO/XISO or extracted dump,
-separate **Install location** and **Data location** (defaults under
-`~/Library/Application Support/DefJamRecompiled`), a desktop-shortcut choice,
-**Install / Repair**, **Open logs**, **Play** and **Cancel**. Rules for the folders,
-the dump copy, resuming after cancel and refusing a changed dump are the Windows ones.
-There is no "install build tools" checkbox (see Command Line Tools above). The
-**Apply HD texture upscale during install** option is the Windows one: unchecked by
-default, about 6.2 GB of generated textures plus 15 GiB of working headroom, no GPU needed
-([HD textures](hd-textures.md)).
+1. **Your game.** Drag the file onto the window, **Choose...**, or **Look for it** (Downloads, USB
+   drives, game folders in the home folder; only then does macOS ask for permission). The folder
+   (`~/Games/FFNY Online` or an earlier installation), HD textures and the desktop shortcut are on
+   the same page. An existing installation can be updated without choosing the game again.
+2. **Build tools**, only when they are missing: see below.
+3. **Install**, with percent, steps and the time left, then **Ready to fight** with **Play**.
 
-Setup writes **Def Jam Recompiled.app** into the install folder, a copy in
-`~/Applications` and, unless you clear the choice, an alias on the Desktop. Open any of
-them or select **Play**. The app is made on your Mac, never downloaded, takes the play
+**Apple's build tools.** Setup uses Apple's compiler (the Command Line Tools), which cannot be
+redistributed. The engine checks that it really compiles, not only that a path exists
+(`engine.py --tools check`), and answers with the step to show:
+
+| Step | When | The player sees |
+|---|---|---|
+| `ready` | the compiler works | a green tick; the step is skipped |
+| `missing` | no tools | **Install Apple tools**, which opens Apple's own installer (`/usr/bin/xcode-select --install`) |
+| `waiting` | Apple's window is open | "Press Install and then Agree", **Show Apple's window** when it is hidden; setup looks every 3 seconds and goes on by itself |
+| `closed` | the window was cancelled, or Apple could not be reached | check the internet connection, **Try again** |
+| `broken` | installed, but the compiler fails | **Open Software Update** |
+| `license` | Xcode's licence is not accepted | **Open Xcode** |
+| `failed` | Apple's installer did not start | **Try again** |
+
+**Do it by hand** folds out the Terminal command with a copy button, as the last resort. To see
+the step on a Mac that has the tools, hold **Option** while the setup opens, or start it with
+`--show-tools`. If the tools go missing during an install (exit 3), the wizard returns to this step.
+Intel Macs are refused.
+
+Setup writes **FFNY Online.app** into the install folder, a copy in
+`~/Applications` and, unless you clear the choice, an alias on the Desktop. An update of an
+installation from before these names takes the old **Def Jam Recompiled** app and alias away. The
+app is made on your Mac, never downloaded, takes the play
 lock (an update refuses to run while the game does), supplies the data folder and
-working directory and keeps the ten newest play logs in `~/Library/Logs/DefJamRecompiled`
+working directory and keeps the ten newest play logs in `~/Library/Logs/FFNY Online`
 (`.log` and `.log.err`; attach the `.err` to a problem report after reviewing it for
-personal paths). Since v0.6.2 the game shows its launcher window before it starts (hold Shift
-while opening the app to see it when it is skipped; `open "Def Jam Recompiled.app" --args
+personal paths). The game shows its launcher window before it starts (hold Shift
+while opening the app to see it when it is skipped; `open "FFNY Online.app" --args
 --launcher` does too) and has the F1 overlay; settings are also in `settings.ini`
-([reference](settings-reference.md), [guide](launcher-and-overlay.md)).
+([reference](settings-reference.md), [guide](launcher-and-overlay.md)). On a build without online
+play (`DEFJAM_ONLINE_POSIX` off) the launcher shows no account, cloud, voice or community content.
 
-Setup logs are in `~/Library/Logs/DefJamSetup`; **Open logs** opens the current one.
+Setup logs are in `~/Library/Logs/DefJamSetup`; **Show log file** opens the current one.
 
 ### Silent mode
 
 ```bash
-"/Applications/Def Jam Setup.app/Contents/MacOS/DefJamSetup" --silent --dump "$HOME/Dumps/DefJam.iso" \
+"/Applications/FFNY Online Setup.app/Contents/MacOS/DefJamSetup" --silent --dump "$HOME/Dumps/DefJam.iso" \
   --install-dir "$HOME/Games/DefJamApp" --data-dir "$HOME/Games/DefJamData" --log "$HOME/DefJamSetup.log"
 ```
 
@@ -285,11 +319,17 @@ toolkit's pin), arm64 only, and ad-hoc signed. The build looks nowhere else:
 without Homebrew builds exactly what a Mac with it does.
 
 Build the setup with `scripts/build-setup.sh` (`--development` for a local prototype
-from a dirty checkout). CI builds it on a macOS arm64 runner, checks that the wizard
-opens and that a silent run with a missing dump exits 2, and a tagged release attaches
-exactly the dmg, its SHA-256 and provenance.
+from a dirty checkout). CI type-checks the Swift sources, builds the setup on a macOS arm64 runner, draws
+every page (`--ui-smoke`; `--ui-snapshot all <folder>`, kept as the artifact
+`macos-setup-pictures`), checks that a silent run with a missing dump exits 2, and a tagged
+release attaches exactly the dmg, its SHA-256 and provenance.
 
 ### Validation
+
+The FFNY Online window (2026-12-28) was written on a PC without a Swift compiler: its texts, its
+contract with the engine and the decisions of the build tools step are tested
+(`tests/unit/test_mac_setup.py`, `test_mac_setup_app.py`), the app itself is not until CI has built it
+and someone has run it on a Mac. The following was checked for the engine and the earlier window.
 
 Checked on arm64 macOS 26 with `/opt/homebrew` and `/usr/local` made unreadable: a full
 silent install from an XISO, the launcher starting the game with the receipt's data

@@ -35,7 +35,11 @@ IS_LINUX = sys.platform.startswith('linux')
 HOST_PLATFORM = 'windows-x64' if IS_WINDOWS else 'macos-arm64' if IS_MACOS else 'linux-x64'
 PRESET = 'win-x64-release' if IS_WINDOWS else 'posix-release'
 HD_SUPPORTED = IS_WINDOWS or IS_MACOS or IS_LINUX  # Direct3D 11 on Windows; Vulkan on macOS (v0.6.1) and Linux (v0.7.2)
-LAUNCHER_BUNDLE = 'Def Jam Recompiled.app'
+LAUNCHER_BUNDLE = 'FFNY Online.app'
+# The names before FFNY Online had a Mac setup of its own (build 130 and earlier, upstream's names): an update in
+# the same folder takes them away.
+OLD_LAUNCHER_BUNDLE = 'Def Jam Recompiled.app'
+OLD_MAC_FOLDER = 'Library/Application Support/DefJamRecompiled'
 RUNTIME_FOLDERS = ('source/', 'python/') if IS_WINDOWS else ('source/', 'python/', 'tools/', 'deps/')
 # Linux: the launcher script setup writes into the install folder, and the
 # desktop entries and Steam shortcut that point at it.
@@ -318,7 +322,10 @@ def load_module(name, path):
 
 
 def volume_filesystem(path):
-    """The file system of the drive holding path ('NTFS', 'exFAT', ...), None when unknown or not Windows."""
+    """The file system of the drive holding path ('NTFS', 'exFAT', ...; on a Mac 'apfs', 'exfat', ...), None when
+    unknown or on Linux."""
+    if IS_MACOS:
+        return mac_filesystem(path)
     if not IS_WINDOWS:
         return None
     name = ctypes.create_unicode_buffer(64)
@@ -1374,7 +1381,9 @@ class Engine:
                     overrides = [self.imgui_override(),
                                  f'-DCMAKE_PREFIX_PATH={prefix}', f'-DVulkan_LIBRARY={prefix}/lib/libMoltenVK.dylib',
                                  f'-DVulkan_INCLUDE_DIR={prefix}/include', '-DCMAKE_FIND_USE_CMAKE_SYSTEM_PATH=OFF',
-                                 '-DCMAKE_OSX_ARCHITECTURES=arm64']
+                                 '-DCMAKE_OSX_ARCHITECTURES=arm64',
+                                 # Online play is not on the Mac yet; the launcher says so and shows its platform.
+                                 '-DFFNY_PLATFORMS=ON', '-DDEFJAM_ONLINE_POSIX=OFF']
                 shared = IS_WINDOWS or (IS_LINUX and self.bundled)
                 build_cwd = build_dir if shared else self.source
                 self.run(self.in_container(['cmake', '--preset', PRESET, '-DDEFJAM_BUILD_GAME=ON', *overrides],
@@ -1490,6 +1499,9 @@ class Engine:
         files: scripts/apt-patch.py writes <data>/override/screens/screens.viv, and
         scripts/online-art.py <data>/online-art. A dump they do not recognise keeps the game
         without the in-game online screens, so a failure here is reported, not fatal."""
+        if IS_MACOS:            # online play is not on the Mac yet: no menu entry that leads nowhere
+            self.remove_online_menu()
+            return
         for script, what in (('apt-patch.py', 'the ONLINE entry in the main menu'),
                              ('online-art.py', "the online screens' art")):
             try:
@@ -1498,6 +1510,19 @@ class Engine:
                 self.event('Could not prepare ' + what + ' (' + str(error) + '); ' +
                            ('the launcher tries again at its next start' if script == 'online-art.py' else
                             'online play stays in the launcher'))
+
+    def remove_online_menu(self):
+        """The main menu as the game has it: an earlier setup's ONLINE entry goes, and only that. A screens.viv that
+        scripts/apt-patch.py does not recognise as its own (a mod's) stays."""
+        screens = self.data / 'override/screens/screens.viv'
+        if not screens.is_file() or screens.is_symlink():
+            return
+        with contextlib.suppress(OSError, subprocess.SubprocessError):
+            check = subprocess.run([str(self.python), str(self.source / 'scripts/apt-patch.py'), '--check', '--data', str(self.data)],
+                                   capture_output=True, env=self.env, timeout=300)
+            if check.returncode == 0:
+                screens.unlink()
+                self.event('Took the ONLINE entry out of the main menu: online play on Mac is coming later')
 
     def build_hd_textures(self):
         if not getattr(self.args, 'hd_textures', False):
@@ -1543,7 +1568,7 @@ class Engine:
                 self.make_launcher_bundle(applications / LAUNCHER_BUNDLE, self.install)
                 shortcuts.append(str(applications / LAUNCHER_BUNDLE))
                 if not self.args.no_desktop_shortcut:
-                    alias = Path.home() / 'Desktop' / 'Def Jam Recompiled'
+                    alias = Path.home() / 'Desktop' / 'FFNY Online'
                     alias.unlink(missing_ok=True)
                     self.run([bundle / 'Contents/MacOS/DefJamLauncher', '--make-alias', bundle, alias])
                     shortcuts.append(str(alias))
@@ -1554,6 +1579,19 @@ class Engine:
                 self.event('Could not create every shortcut (' + str(ex) + '); open the app in the install folder instead')
         receipt['shortcuts'] = shortcuts
         return bundle
+
+    def remove_old_launcher(self, previous_receipt):
+        """The app and shortcuts under the old name, as an earlier setup made and recorded them for this folder."""
+        try:
+            recorded = json.loads(previous_receipt).get('shortcuts', [])
+        except (ValueError, TypeError, AttributeError):
+            recorded = []
+        old = [Path(p) for p in recorded if Path(p).name in (OLD_LAUNCHER_BUNDLE, Path(OLD_LAUNCHER_BUNDLE).stem)]
+        with contextlib.suppress(OSError):
+            remove_mac_shortcuts(old, self.install)
+            bundle = self.install / OLD_LAUNCHER_BUNDLE
+            if bundle.is_dir() and not bundle.is_symlink():
+                shutil.rmtree(bundle)
 
     def install_launcher_linux(self, receipt):
         """The script that starts the game, a menu entry and a desktop icon (Steam: steam_shortcuts.py, on request)."""
@@ -1653,6 +1691,8 @@ class Engine:
                     os.replace(pending, path)
             raise
         self.prune_versions(before[previous])
+        if IS_MACOS:
+            self.remove_old_launcher(before[previous])
         self.event('Setup complete. Select Play or double-click: ' + str(launcher))
 
     def prune_versions(self, previous_receipt):
@@ -1778,6 +1818,19 @@ def running_executables():
     return found
 
 
+def remove_mac_shortcuts(shortcuts, root):
+    """Only the shortcuts this installation made and recorded, and only if they still are what was made: a bundle
+    that names this install, or an alias file."""
+    for name in shortcuts:
+        shortcut = Path(name)
+        marker = shortcut / 'Contents/Resources/install-root.txt'
+        if shortcut.is_dir() and not shortcut.is_symlink() and marker.is_file() \
+                and marker.read_text(encoding='utf-8') == str(root):
+            shutil.rmtree(shortcut)
+        elif shortcut.is_file() and not shortcut.is_symlink():
+            shortcut.unlink()
+
+
 def desktop_folder():
     """The XDG desktop folder (xdg-user-dirs), or ~/Desktop."""
     with contextlib.suppress(OSError, subprocess.SubprocessError):
@@ -1841,19 +1894,10 @@ def uninstall(install, remove_data=False):
                 shutil.rmtree(root)
             return
         if not IS_WINDOWS:
-            bundle = root / LAUNCHER_BUNDLE
-            if bundle.is_dir() and not bundle.is_symlink():
-                shutil.rmtree(bundle)
-            # Only the shortcuts this installation made and recorded, and only if
-            # they still are what was made: a bundle that names this install, or an alias file.
-            for name in receipt.get('shortcuts', []):
-                shortcut = Path(name)
-                marker = shortcut / 'Contents/Resources/install-root.txt'
-                if shortcut.is_dir() and not shortcut.is_symlink() and marker.is_file() \
-                        and marker.read_text(encoding='utf-8') == str(root):
-                    shutil.rmtree(shortcut)
-                elif shortcut.is_file() and not shortcut.is_symlink():
-                    shortcut.unlink()
+            for bundle in (root / LAUNCHER_BUNDLE, root / OLD_LAUNCHER_BUNDLE):
+                if bundle.is_dir() and not bundle.is_symlink():
+                    shutil.rmtree(bundle)
+            remove_mac_shortcuts(receipt.get('shortcuts', []), root)
             print('Application removed. Dump, saves, settings and logs were preserved.', flush=True)
             return
         env = os.environ.copy()
@@ -2194,6 +2238,28 @@ def known_folder(guid):
         ctypes.windll.ole32.CoTaskMemFree(pointer)
 
 
+def mac_filesystem(path):
+    """macOS: 'apfs', 'hfs', 'exfat', ... for the drive holding path, from /sbin/mount's own list."""
+    with contextlib.suppress(OSError, subprocess.SubprocessError, IndexError):
+        df = subprocess.run(['/bin/df', '-P', str(nearest_existing(path))], capture_output=True, text=True, timeout=10)
+        device = df.stdout.splitlines()[1].split()[0]
+        mounts = subprocess.run(['/sbin/mount'], capture_output=True, text=True, timeout=10)
+        for line in mounts.stdout.splitlines():
+            if line.startswith(device + ' on '):
+                return line.rsplit('(', 1)[1].split(',')[0].strip(' )')
+    return None
+
+
+def mac_search_roots():
+    """Where a player's copy is on a Mac: Downloads, USB sticks and drives, and the usual game folders. The search only
+    runs when the player asks for it, because macOS then asks whether setup may look in Downloads and on the drive."""
+    home = Path.home()
+    roots = [(home / 'Downloads', 3)]
+    with contextlib.suppress(OSError):
+        roots += [(v, 3) for v in sorted(Path('/Volumes').iterdir()) if not v.is_symlink()]
+    return roots + [(home / name, 3) for name in GAME_FOLDER_NAMES if name != 'Downloads']
+
+
 def fixed_drives():
     """Fixed drives' roots (Windows), else the home folder."""
     if not IS_WINDOWS:
@@ -2238,6 +2304,8 @@ def xdg_folder(name, fallback):
 def default_search_roots():
     """(folder, depth) pairs: the player's own folders deep, each fixed drive's top shallow, and
     the usual game folders on each drive deep. xemu's last disc is looked at too."""
+    if IS_MACOS:
+        return mac_search_roots()
     roots = []
     home = Path.home()
     if IS_LINUX:
@@ -2351,8 +2419,26 @@ def environment_folders(*names):
     return [Path(os.environ[n]) for n in names if os.environ.get(n)]
 
 
+def mac_folder_problem(folder, home=None):
+    """folder_location_problem for a Mac: iCloud, the folders macOS guards or syncs, and the system's own."""
+    home = Path(home) if home else Path.home()
+    if any(inside_path(folder, home / f) for f in ('Library/Mobile Documents', 'Library/CloudStorage')):
+        return 'This folder is in iCloud or another cloud drive, which would upload the 20 GB or more the build writes'
+    if any(inside_path(folder, home / f) for f in ('Desktop', 'Documents')):
+        return 'macOS may copy your Desktop and Documents to iCloud, with the 20 GB or more the build writes'
+    if inside_path(folder, home / OLD_MAC_FOLDER):
+        return None                 # an earlier setup's own place
+    system = [Path(p) for p in ('/System', '/Library', '/Applications', '/usr', '/bin', '/sbin', '/private', '/opt', '/etc', '/var', '/tmp')]
+    if any(inside_path(folder, f) for f in [*system, home / 'Library', home / 'Applications', home / '.Trash']) or \
+            folder in (home, home.parent, Path('/'), Path('/Volumes'), Path('/Users/Shared')):
+        return 'This is a macOS or system folder'
+    return None
+
+
 def folder_location_problem(folder):
     """(problem, fix) when a folder is somewhere the game should not go, else None."""
+    if IS_MACOS:
+        return mac_folder_problem(folder)
     parts = [p.casefold() for p in folder.parts]
     if any(inside_path(folder, f) for f in environment_folders('OneDrive', 'OneDriveConsumer', 'OneDriveCommercial')) \
             or any(p.startswith('onedrive') for p in parts):
@@ -2412,6 +2498,8 @@ def suggest_folder(needed):
     if IS_LINUX:
         return suggest_folder_linux(needed)
     places = [Path(os.environ['LOCALAPPDATA']) / 'DefJamRecompiled'] if os.environ.get('LOCALAPPDATA') else []
+    if IS_MACOS:
+        places.append(Path.home() / OLD_MAC_FOLDER)
     drives = fixed_drives()
     places += [d / 'Games/FFNY Online' for d in drives] + [d / 'FFNY Online' for d in drives]
     for place in places:
@@ -2441,6 +2529,8 @@ def suggest_folder(needed):
     except OSError as ex:
         skip_drive(drive, ex)
         folder = Path.home() / 'FFNY Online'
+    if IS_MACOS and path_problem(folder):       # a user name the build tools cannot take: the folder all users share
+        folder = Path('/Users/Shared/FFNY Online')
     return folder
 
 
@@ -2572,6 +2662,8 @@ def plan_folder(folder=None, dump=None, hd=False):
 
     free = drive_free(folder)
     drive = folder.anchor.rstrip('\\/') or ('this drive' if IS_LINUX else str(folder))
+    if IS_MACOS:                # by the name the Finder shows
+        drive = folder.parts[2] if folder.parts[1:2] == ('Volumes',) and len(folder.parts) > 2 else 'your Mac'
     if free >= needed:
         check('space', True, f'Enough free space on this drive ({format_bytes(free)} free, needs about {format_bytes(needed)})')
     else:
@@ -2585,7 +2677,7 @@ def plan_folder(folder=None, dump=None, hd=False):
           'Setup cannot write to this folder without admin rights', 'Choose a folder of your own' + hint + '.')
     if not IS_LINUX:
         location = folder_location_problem(folder)
-        check('place', location is None, location or 'Not in OneDrive, Program Files or a system folder',
+        check('place', location is None, location or ('Not in iCloud or a system folder' if IS_MACOS else 'Not in OneDrive, Program Files or a system folder'),
               'Choose a folder outside it' + hint + '.')
     if dump is not None:
         dump_inside = inside_path(dump, folder)
@@ -2593,6 +2685,9 @@ def plan_folder(folder=None, dump=None, hd=False):
         check('dump', not nested, 'Your game file stays outside this folder' if not nested else
               'Your game file is inside this folder' if dump_inside else 'This folder is inside your game folder',
               'Choose a different folder' + hint + ', or move your game file somewhere else (for example Documents).')
+    if IS_MACOS and (volume_filesystem(folder) or 'apfs') not in ('apfs', 'hfs'):
+        check('drive', False, f'{drive} is not formatted for the Mac, and the game needs a drive that is',
+              'Choose a folder on your Mac' + hint + '.')
     filesystem = volume_filesystem(folder) if IS_WINDOWS else None
     if filesystem and filesystem.upper() not in ('NTFS', 'REFS'):
         check('drive', False, f'{drive} uses {filesystem}, which cannot hold the folder link the game needs',
@@ -2613,8 +2708,65 @@ def plan_folder(folder=None, dump=None, hd=False):
             'free': free, 'needed': needed, **({'shown': linux_shown(folder), 'kept': dump_size + LINUX_KEPT, 'drives': linux_drives(folder, needed)} if IS_LINUX else {})}
 
 
+# ---------------------------------------------------------------------------------------------
+# The Mac wizard's step for Apple's build tools (--tools check|install). Apple's compiler cannot be shipped, so Apple's own
+# installer puts it there; the wizard asks here every few seconds and shows the step this names.
+def mac_tools_state(run=subprocess.run, env=None):
+    """(state, detail): 'ready' (a test program builds), 'missing', 'license' (Xcode was never opened) or 'broken'.
+    Apple's stand-ins (clang, xcrun) open the installer by themselves when nothing is there, so they are only started
+    once a compiler really is in the selected folder."""
+    def ask(*argv):
+        try:
+            return run([str(a) for a in argv], capture_output=True, text=True, timeout=120, env=env)
+        except (OSError, subprocess.SubprocessError) as ex:
+            return subprocess.CompletedProcess(argv, 1, '', str(ex))
+    selected = ask('/usr/bin/xcode-select', '-p')
+    folder = Path((selected.stdout or '').strip() or '/nonexistent')
+    if selected.returncode or not any((folder / clang).is_file() for clang in (
+            'usr/bin/clang', 'Toolchains/XcodeDefault.xctoolchain/usr/bin/clang')):
+        return 'missing', ''
+    with tempfile.TemporaryDirectory(prefix='ffny-tools-') as probe:
+        source = Path(probe) / 'check.c'
+        source.write_text('#include <stdio.h>\nint main(void) { return puts("ok") < 0; }\n', encoding='utf-8')
+        built = ask('/usr/bin/xcrun', '--sdk', 'macosx', 'clang', '-arch', 'arm64', '-o', Path(probe) / 'check', source)
+    if built.returncode == 0:
+        return 'ready', ''
+    detail = ((built.stderr or '') + (built.stdout or '')).strip()
+    return ('license' if 'license' in detail.casefold() else 'broken'), detail[-400:]
+
+
+def mac_tools_install(run=subprocess.run):
+    """Opens Apple's installer: 'opened', 'already' (Apple says the tools are there) or 'failed', and Apple's words."""
+    try:
+        asked = run(['/usr/bin/xcode-select', '--install'], capture_output=True, text=True, timeout=60)
+    except (OSError, subprocess.SubprocessError) as ex:
+        return 'failed', str(ex)
+    words = ((asked.stderr or '') + (asked.stdout or '')).strip()
+    if 'already installed' in words.casefold():
+        return 'already', words
+    return ('opened' if asked.returncode == 0 else 'failed'), words[-400:]
+
+
+def mac_tools_step(state, asked='none', window='none'):
+    """What the wizard shows. state: mac_tools_state. asked: the last mac_tools_install, 'none' before the button was
+    pressed. window: Apple's installer as the wizard sees it, 'none' (not seen since the button), 'open' or 'closed'."""
+    if state == 'ready':
+        return 'ready'
+    if window == 'open':
+        return 'waiting'            # half-installed tools look broken or missing: Apple is still at it
+    if state in ('license', 'broken'):
+        return state
+    if asked == 'already':
+        return 'broken'             # Apple says they are there, and no compiler is: only an update or a reinstall helps
+    if asked == 'failed':
+        return 'failed'
+    if asked == 'opened':
+        return 'closed' if window == 'closed' else 'waiting'
+    return 'missing'
+
+
 def wizard_question(args):
-    """--identify, --find-games or --plan-folder: answer into --out, exit 0 (2 for bad arguments)."""
+    """--identify, --find-games, --plan-folder or --tools: answer into --out, exit 0 (2 for bad arguments)."""
     if not args.out:
         raise SetupError('--out is required', 2)
     source = Path(args.payload) / 'source'
@@ -2626,6 +2778,13 @@ def wizard_question(args):
         except (OSError, ValueError, struct.error):
             # Unreadable in a way the checks above did not expect: say only that it is not the game.
             result = game_verdict('unknown', args.identify)
+    elif getattr(args, 'tools', None):
+        asked, words = mac_tools_install() if args.tools == 'install' else (args.tools_asked, '')
+        state, detail = mac_tools_state()
+        result = {'step': mac_tools_step(state, asked, args.tools_window), 'state': state, 'asked': asked,
+                  'detail': words or detail}
+        if detail or words:
+            print('Apple tools: ' + state + ' ' + (words or detail), file=sys.stderr, flush=True)
     elif args.find_games:
         roots = [(Path(r), 3) for r in args.search_root] if args.search_root else None
         result = {'games': find_games(source, roots)}
@@ -2658,6 +2817,9 @@ def main(argv=None):
     parser.add_argument('--search-root', action='append', help='Wizard: look only here (repeatable)')
     parser.add_argument('--plan-folder', action='store_true', help='Wizard: check (or suggest) an install folder')
     parser.add_argument('--folder', help='Wizard: the folder --plan-folder checks')
+    parser.add_argument('--tools', choices=['check', 'install'], help="Mac wizard: Apple's build tools")
+    parser.add_argument('--tools-asked', choices=['none', 'opened', 'already', 'failed'], default='none', help=argparse.SUPPRESS)
+    parser.add_argument('--tools-window', choices=['none', 'open', 'closed'], default='none', help=argparse.SUPPRESS)
     parser.add_argument('--source-root', help=argparse.SUPPRESS)
     parser.add_argument('--out')
     parser.add_argument('--uninstall', action='store_true')
@@ -2691,7 +2853,7 @@ def main(argv=None):
     args = parser.parse_args(argv)
     engine = None
     try:
-        if args.identify or args.find_games or args.plan_folder:
+        if args.identify or args.find_games or args.plan_folder or args.tools:
             return wizard_question(args)
         if args.steam:
             shortcuts = load_module('setup_steam_shortcuts', Path(__file__).resolve().parent / 'steam_shortcuts.py')

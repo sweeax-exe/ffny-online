@@ -163,7 +163,7 @@ def stage_macos(args, staging, source, toolkit):
     for name in ('engine.py', 'releases.py', 'transaction.py'):
         shutil.copyfile(ROOT / 'setup' / name, staging / 'engine' / name)
     if not (args.launcher / 'Contents/MacOS/DefJamLauncher').is_file():
-        raise ValueError('--launcher must be the built Def Jam Recompiled.app')
+        raise ValueError('--launcher must be the built FFNY Online.app')
     shutil.copytree(args.launcher, staging / 'launcher' / args.launcher.name, symlinks=True)
     provenance = macos.stage_python(staging, cache)
     tool_provenance, tools = macos.stage_tools(staging, cache)
@@ -242,7 +242,7 @@ def main(argv=None):
                         default='windows-x64' if sys.platform == 'win32'
                         else 'macos-arm64' if sys.platform == 'darwin' else 'linux-x64')
     parser.add_argument('--launcher', type=Path,
-                        help='built DefJamLauncher.exe (Windows) or Def Jam Recompiled.app (macOS); '
+                        help='built DefJamLauncher.exe (Windows) or FFNY Online.app (macOS); '
                              'Linux uses the script template in setup/linux')
     parser.add_argument('--runtime', type=Path, help='macOS: prebuilt runtime library prefix (see macos_payload.py)')
     parser.add_argument('--output', type=Path, default=ROOT / 'build/setup-payload.zip')
