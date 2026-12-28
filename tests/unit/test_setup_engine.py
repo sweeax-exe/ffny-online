@@ -870,6 +870,8 @@ def test_plan_folder_checks_and_fixes_in_plain_words(tmp_path, monkeypatch):
         monkeypatch.delenv(key, raising=False)
     for key in ('TEMP', 'TMP'):                         # pytest's folders live there
         monkeypatch.setenv(key, str(tmp_path / 'temp'))
+    if engine.IS_MACOS:                                 # they are in /private there; test_mac_setup.py has the Mac's rules
+        monkeypatch.setattr(engine, 'mac_folder_problem', lambda folder: None)
     dump = tmp_path / 'dump.iso'
     dump.write_bytes(b'x' * 1000)
     target = tmp_path / 'Games/FFNY Online'
@@ -887,7 +889,7 @@ def test_plan_folder_checks_and_fixes_in_plain_words(tmp_path, monkeypatch):
     short = engine.plan_folder(target, dump, hd=True)
     space = next(c for c in short['checks'] if c['id'] == 'space')
     assert not short['ok'] and not space['ok'] and 'HD textures' in space['fix']
-    if engine.IS_LINUX:
+    if not engine.IS_WINDOWS:
         return
     # OneDrive.
     monkeypatch.setattr(engine, 'drive_free', lambda path: 500 * 1024**3)
