@@ -5158,8 +5158,8 @@ static void on_start_as(const uint8_t *b, int len, int watching)
                     watching ? "the next fight's WATCH" : "this PC's START");
         }
     }
-    if (N.lobby && watching && !late && N.watching && N.match_live && (N.spec_from_late || N.viewer) && !N.spec_late && !N.spec_results && !N.spec_menu) {
-        /* late watching: the next fight came while the one this PC came late to loads or runs here: the same */
+    if (N.lobby && watching && !late && N.watching && N.match_live && feed_offered() && !N.spec_late && !N.spec_results && !N.spec_menu) {
+        /* late watching: the next fight came while this PC, behind the players, still runs or loads the last: the same */
         deferred = leaving = 1;
         fprintf(stderr, "[NETPLAY] late watching: the next match's WATCH while the last fight still runs here: leaving it first\n");
     }
@@ -8464,6 +8464,20 @@ void netplay_on_main_menu(void)
 int netplay_match_abandoned(void)
 {
     if (!N.lobby || !N.match_live || N.match_seen || N.lockstep) return 0;
+    if (N.hill_leave && InterlockedExchange(&N.start_deferred, 0)) {
+        /* a watcher (a slow PC) whose last fight was still being set up here when the next START came: there is
+         * no fight to leave and no way back to the menus to wait for; the next one is set up at once */
+        N.hill_leave = N.hill_called = 0;
+        N.spec_results = 0;
+        N.spec_menu = 0;
+        N.spec_leave = N.spec_rematch = N.spec_quit = 0;
+        N.hill_quit_at = 0;
+        fprintf(stderr, "[NETPLAY] the last watched fight was not set up yet: the next one instead%s\n", N.watching ? " (watched)" : "");
+        N.start_tick = GetTickCount64();
+        become_connected();
+        automatch_request(&N.deferred_m);
+        return 1;
+    }
     end_hub_match("The other player left before the fight started.");
     toast(6000, "The other player left before the fight started.");
     fprintf(stderr, "[NETPLAY] a player left before the match was set up; it is not started\n");
@@ -12897,12 +12911,13 @@ static void hill_leave_tick(void)
             SetEvent(N.arrived);
         }
         if (!N.start_deferred && N.watching && N.match_live && !N.match_seen) wait = "the fight still loads";
-        else if (tries > 600 || N.hill_quit_at) wait = "the fight is quit; the menus come";
+        else if (N.hill_quit_at) wait = "the fight is quit; the menus come";
+        else if (tries >= 600 && ++tries % 60) wait = "the fight screen does not take the Quit yet";     /* asked again each second */
         else {
             r = spec_quit_fight("watching the hill");
-            if (r > 0) { tries = 601; N.hill_quit_at = now; }
-            else if (r < 0 && ++tries == 600)
-                fprintf(stderr, "[NETPLAY] watching: the fight screen does not take the Quit; leaving at the summary\n");
+            if (r > 0) { tries = 0; N.hill_quit_at = now; }
+            else if (r < 0 && tries < 600 && ++tries == 600)
+                fprintf(stderr, "[NETPLAY] watching: the fight screen does not take the Quit; asked again until it does, or the summary\n");
             else if (r == 0) wait = "a screen loads";
         }
     } else if (sm >= 0x10000u && MEM32(sm + 0x24u) != 0) {
