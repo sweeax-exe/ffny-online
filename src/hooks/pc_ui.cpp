@@ -86,6 +86,9 @@ extern "C" {
 #include "run_end.h"
 #include "next_song.h"
 #include "button_glyphs.h"
+#if FFNY_PLATFORMS
+#include "platform_label.h"
+#endif
 extern "C" int texture_pack_active(void);      // xboxrecomp/src/nv2a/texture_pack.c
 
 #ifndef DEFJAM_VERSION
@@ -2242,7 +2245,13 @@ static void page_maintenance(UiMode mode)
         char message[512];
         UpdaterState state = updater_state();
         updater_message(message, sizeof(message));
+#if FFNY_PLATFORMS
+        char label[64];
+        platform_label(label, sizeof(label), updater_local_build());
+        ImGui::TextUnformatted(label);
+#else
         ImGui::Text("This is build %d.", updater_local_build());
+#endif
         if (state == UPDATER_DOWNLOADING || state == UPDATER_INSTALLING) {
             int build = 0;
             updater_info(&build, nullptr, 0, nullptr, 0);
@@ -3428,6 +3437,30 @@ static bool window_controls(ImVec2 o, float w, float s)
 }
 #endif
 
+#if FFNY_PLATFORMS
+// The platform's own small line drawing (a monitor, a console, a handheld) beside "Windows . Build 130";
+// `a` is the top left of a 20 x 14 box.
+static void platform_icon(ImDrawList *dl, ImVec2 a, float s, PlatformKind kind, ImU32 ink)
+{
+    auto at = [&](float x, float y) { return ImVec2(a.x + x * s, a.y + y * s); };
+    float w = 1.3f * s;
+    if (kind == PLATFORM_STEAM_DECK) {
+        dl->AddRect(at(0, 2), at(20, 12), ink, 3 * s, 0, w);
+        dl->AddRect(at(5.5f, 4.5f), at(14.5f, 9.5f), ink, 0.5f * s, 0, 1.1f * s);
+        dl->AddCircleFilled(at(3, 6), 1.0f * s, ink, 10);
+        dl->AddCircleFilled(at(17, 6), 1.0f * s, ink, 10);
+    } else if (kind == PLATFORM_XBOX) {
+        dl->AddRect(at(1, 3), at(19, 11), ink, 2 * s, 0, w);
+        dl->AddLine(at(4, 7), at(10, 7), ink, w);
+        dl->AddCircleFilled(at(15.5f, 7), 1.2f * s, ink, 10);
+    } else {
+        dl->AddRect(at(2, 0.5f), at(18, 10.5f), ink, 1.5f * s, 0, w);
+        dl->AddLine(at(6.5f, 13.5f), at(13.5f, 13.5f), ink, w);
+        dl->AddLine(at(10, 10.5f), at(10, 13.5f), ink, w);
+    }
+}
+#endif
+
 bool ui_launcher_caption(float x, float y)
 {
     if (!ImGui::GetCurrentContext() || ImGui::IsPopupOpen("", ImGuiPopupFlags_AnyPopupId | ImGuiPopupFlags_AnyPopupLevel))
@@ -3483,7 +3516,11 @@ static UiResult draw_launcher(float x, float y, float width, float height)
     g_controls_x = width;
     {
         char label[96];
+#if FFNY_PLATFORMS
+        platform_label(label, sizeof(label), updater_local_build());
+#else
         snprintf(label, sizeof(label), "FFNY Online  \xC2\xB7  build %d", updater_local_build());
+#endif
         float right = width;
 #if defined(_WIN32)
         right = width - 92 * s;
@@ -3493,6 +3530,9 @@ static UiResult draw_launcher(float x, float y, float width, float height)
         ImVec2 ts = text_size(ImGui::GetFont(), 13 * s, label);
         dl->AddText(ImGui::GetFont(), 13 * s, ImVec2(origin.x + right - ts.x - 18 * s, origin.y + (34 * s - ts.y) / 2),
                     col(k_white, 0.62f), label);
+#if FFNY_PLATFORMS
+        platform_icon(dl, ImVec2(origin.x + right - ts.x - 46 * s, origin.y + 10 * s), s, platform_kind(), col(k_white, 0.62f));
+#endif
     }
 
     // PLAY and the two small buttons under it.

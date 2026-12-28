@@ -292,6 +292,12 @@ if(DEFJAM_BUILD_GAME)
         target_link_options(${PROJECT_NAME} PRIVATE /DELAYLOAD:MFPlat.dll /DELAYLOAD:MFReadWrite.dll)
         target_link_libraries(${PROJECT_NAME} PRIVATE delayimp)
     endif()
+    # The launcher names its platform beside the build ("Windows, Build 130"; src/hooks/platform_label.h). Off until the
+    # Xbox and Linux versions work, like the setup's start page (the same option in setup/CMakeLists.txt).
+    option(FFNY_PLATFORMS "The launcher shows its platform beside the build number" OFF)
+    if(FFNY_PLATFORMS)
+        target_compile_definitions(${PROJECT_NAME} PRIVATE FFNY_PLATFORMS=1)
+    endif()
     # Debug-only diagnostics (toggle from the preset or command line)
     option(DEFJAM_ICALL_TRACE "Trace indirect calls (slow, verbose)" OFF)
     option(DEFJAM_VERBOSE_KERNEL "Log every kernel call" OFF)
