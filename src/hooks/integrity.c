@@ -91,7 +91,8 @@ static const char *tamper(void)
 static int say(void)
 {
     const char *t = tamper();
-    return !strcmp(t, "health") || !strcmp(t, "bait") || !strcmp(t, "code") || !strcmp(t, "clock");
+    return !strcmp(t, "health") || !strcmp(t, "bait") || !strcmp(t, "code") || !strcmp(t, "clock") ||
+           !strcmp(t, "show");      /* changes nothing: the log names what a clean fight finds */
 }
 
 void integrity_frame_done(void)
