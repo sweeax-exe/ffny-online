@@ -500,9 +500,10 @@ def compose(lists, read_bank, core, swap, own=None):
                 lo, hi = lists.row_ticks(first_row)["hit"]
                 if lo is not None and hi is not None and lo <= hi:
                     impact = (lo + hi + 1) // 2
-            for name, length, (poses, path, own_impact) in zip(named[move], lengths, actors):
+            for name, length, (poses, path, own_impact, hands) in zip(named[move], lengths, actors):
+                hands = hands and motion.held_hands(motion.warp_hands(hands, len(poses) - 1, own_impact, impact, length))
                 poses, path = motion.warp(poses, path, own_impact, impact, length)
-                tracks.update(motion.move_tracks(name, poses, path))
+                tracks.update(motion.move_tracks(name, poses, path, hands))
         data, links = motion.rewrite(files_bank, tracks)
         files = (files[0],) + _object(files_bank, data, files_bank.root, links)
     return lists.params[core - 1], b"".join(struct.pack("<3H", *r) for r in rows), files
@@ -564,7 +565,7 @@ def blazin_names(mnl):
 def blazin_files(archive, lists, blazin, animations):
     """{name: (.ord, .orl)}: the two animations of Blazin ``blazin`` rewritten to the fighter's own. ``archive``:
     the player's ``motion/blazin.viv`` (names(), read(entry)); ``animations``: ``motion.read_move``'s [(poses, root
-    path, landing tick)] (the attacker's, then the one it is done to), each timed to the Blazin: the own landing on
+    path, landing tick, hands)] (the attacker's, then the one it is done to), each timed to the Blazin: the own landing on
     its B row's, the end on each animation's own length."""
     from . import motion
     if len(animations) != 2:
@@ -573,12 +574,13 @@ def blazin_files(archive, lists, blazin, animations):
     names = blazin_names(archive.read(by_lower["blazin.mnl"]))
     impact = lists.row_ticks(BLAZIN_ROW + 2 * blazin + 1, other=True)["impact"]
     own = {}
-    for name, (poses, path, own_impact) in zip(names[2 * blazin:2 * blazin + 2], animations):
+    for name, (poses, path, own_impact, hands) in zip(names[2 * blazin:2 * blazin + 2], animations):
         files = [archive.read(by_lower[(name + p).lower()]) for p in (".ord", ".orl")]
         bank = Bank(struct.pack("<II", 1, 0) + name.encode("ascii") + b".", *files)
         length = bank.u16(bank.records[name + "_s"] + 10)
+        hands = hands and motion.held_hands(motion.warp_hands(hands, len(poses) - 1, own_impact, impact, length))
         poses, path = motion.warp(poses, path, own_impact, impact, length)
-        data, links = motion.rewrite(bank, motion.move_tracks(name, poses, path))
+        data, links = motion.rewrite(bank, motion.move_tracks(name, poses, path, hands))
         own[name.lower()] = tuple(_object(bank, data, bank.root, links))
     return own
 

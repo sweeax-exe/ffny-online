@@ -443,20 +443,156 @@ MAX_MOVE_TICKS = 600            # 20 s
 IDENTITY = [0.0, 0.0, 0.0, 1.0]
 
 
-def move_tracks(name, poses, path):
-    """``rewrite``'s groups for an own move animation ``name``: its body (``_s``), its root's place (``_t``) and its
-    turn (``_d``: none, the body turns in ``_s``)."""
+# -- the hands (``_h``) ---------------------------------------------------------------------------------------
+# Every move has a track of its own for the fingers: two curves of type 25 (left hand, right hand), each a list of
+# (tick, number of a hand shape). The 32 shapes a hand, 15 finger joints each, are one file for all fighters
+# (``assets/misc.viv``: ``share_hp.o``). The body track never moves a finger.
+
+HAND_FILE, HAND_ARCHIVE = "share_hp.o", "assets/misc.viv"
+SHAPES, JOINTS = 32, 15
+FIST, FLAT, POINT, GRAB, LOOSE, SPREAD = 3, 2, 4, 20, 21, 1        # shapes by what they look like
+MAX_HAND_KEYS = 64
+HAND_CHANGE = 4                 # ticks a hand takes from one shape to the next
+
+
+def hand_shapes(blob):
+    """[(bone numbers, [[(x, y, z, w)] * JOINTS] * SHAPES)] of the left and the right hand (``share_hp.o``)."""
+    bank = blob[struct.unpack_from("<I", blob, struct.unpack_from("<I", blob, 32)[0] + 40 + 16)[0]:]
+    size, out = 16 * JOINTS * SHAPES, []
+    for at in (0, size + 48):
+        flat = struct.unpack_from("<%df" % (4 * JOINTS * SHAPES), bank, at)
+        dest = struct.unpack_from("<%dH" % JOINTS, bank, at + size)
+        if any(x % 12 != 4 or x // 12 >= BONES for x in dest):
+            raise MotionError("the hand shapes are not as expected")
+        out.append(([x // 12 for x in dest], [[flat[4 * (s * JOINTS + j):4 * (s * JOINTS + j) + 4] for j in range(JOINTS)]
+                                              for s in range(SHAPES)]))
+    return out
+
+
+def hand_keys(bank, name):
+    """[[(tick, shape)] of the left hand, of the right hand] of the track ``name`` (``..._h``)."""
+    group, out = bank.records[name], [[], []]
+    for i in range(bank.u16(group + 8)):
+        curve = bank.pointers[group + 12 + 4 * i]
+        count, hand = struct.unpack_from("<HB", bank.data, curve + 4)
+        if bank.u16(curve) != 25 or hand > 1:
+            raise MotionError("the hands of %s have a curve this version cannot read" % name)
+        shapes, times = bank.pointers[curve + 8], bank.pointers[curve + 12]
+        out[hand] = list(zip(struct.unpack_from("<%dH" % count, bank.data, times), bank.data[shapes:shapes + count]))
+    return out
+
+
+def hold_hands(frames, shapes, keys):
+    """The fingers of ``frames`` (one pose a tick, changed in place) as the hands' ``keys`` hold them."""
+    for (bones, poses), row in zip(shapes, keys):
+        k = 0
+        for t, frame in enumerate(frames if row else ()):
+            while k + 1 < len(row) and row[k + 1][0] <= t:
+                k += 1
+            now, nxt = row[k], row[min(k + 1, len(row) - 1)]
+            w = (t - now[0]) / (nxt[0] - now[0]) if nxt[0] > now[0] and t > now[0] else 0.0
+            for bone, a, b in zip(bones, poses[now[1]], poses[nxt[1]]):
+                frame[bone] = _nlerp(a, b, w)
+    return frames
+
+
+def held_hands(keys):
+    """The keys of an own move as the game needs them: it goes evenly from one shape to the next, so each shape gets a
+    second key where the hand starts to change, ``HAND_CHANGE`` ticks before the next."""
+    out = []
+    for row in keys:
+        held = list(row[:1])
+        for (t, s), key in zip(row, row[1:]):
+            if key[0] - HAND_CHANGE > t and key[1] != s:
+                held.append((key[0] - HAND_CHANGE, s))
+            held.append(key)
+        out.append(held)
+    return out
+
+
+def hand_problems(keys):
+    """What is wrong with the hands' keys, or ""."""
+    if len(keys) != 2:
+        return "there are two hands"
+    for row in keys:
+        if not 1 <= len(row) <= MAX_HAND_KEYS or row[0][0] != 0:
+            return "a hand has 1 to %d shapes, the first at the start" % MAX_HAND_KEYS
+        if any(not 0 <= s < SHAPES for _, s in row) or any(b[0] <= a[0] for a, b in zip(row, row[1:])):
+            return "the hands' shapes are not in order"
+    return ""
+
+
+def _spread(count, *keys):
+    """Hand keys inside an animation of ``count`` poses, each a tick after the one before; what is left at its end goes."""
+    row = []
+    for t, s in keys:
+        t = max(0 if not row else row[-1][0] + 1, int(t))
+        if t < count:
+            row.append((t, s))
+    return row
+
+
+def strike_hands(limb, hit, count):
+    """Both hands' keys for a strike whose file has none: loose while it winds up, a fist from before the hit until
+    after it, the other hand closed in the guard. ``limb``: "right hand", "left foot", ..."""
+    guard = _spread(count, (0, FIST))
+    if not limb or not limb.endswith("hand"):
+        return [guard, list(guard)]
+    blow = _spread(count, (0, FIST), (hit * 0.35, LOOSE), (hit * 0.75, FIST), (hit + 12, LOOSE), (hit + 22, FIST))
+    return [blow, guard] if limb.startswith("left") else [guard, blow]
+
+
+def throw_hands(impact, count):
+    """[the thrower's hands' keys, the thrown one's] for a throw whose file has none: the thrower grabs and lets go as
+    the other lands, whose hands open in the air."""
+    grab = _spread(count, (0, LOOSE), (min(8, impact * 0.3), GRAB), (impact + 3, LOOSE))
+    fall = _spread(count, (0, LOOSE), (impact * 0.5, SPREAD), (impact + 6, LOOSE))
+    return [[grab, list(grab)], [fall, list(fall)]]
+
+
+def _hand(side, row):
+    """A child builder: the type 25 curve of one hand."""
+    def build(data):
+        s_at = _put(data, bytes(s for _, s in row), 4)
+        t_at = _put(data, struct.pack("<%dH" % len(row), *(t for t, _ in row)), 4)
+        at = _put(data, struct.pack("<HHHBBII", 25, 0, len(row), side, 0, s_at, t_at), 16)
+        return at, [at + 8, at + 12]
+    return build
+
+
+def retime(t, last, own_impact, impact, length):
+    """Where ``warp`` puts tick ``t`` of an animation of ``last`` ticks (the way back: the arguments mirrored)."""
+    if impact is None or own_impact is None or not 0 < impact < length or not 0 < own_impact < last:
+        return t * length / last
+    if t <= own_impact:
+        return t * impact / own_impact
+    return impact + (t - own_impact) * (length - impact) / (last - own_impact)
+
+
+def warp_hands(keys, last, own_impact, impact, length):
+    """The hands' keys moved as ``warp`` moves the poses of an animation of ``last`` ticks."""
+    return [sorted({min(length, int(round(retime(t, last, own_impact, impact, length)))): s for t, s in row}.items())
+            for row in keys]
+
+
+def move_tracks(name, poses, path, hands=None):
+    """``rewrite``'s groups for an own move animation ``name``: its body (``_s``), its root's place (``_t``), its
+    turn (``_d``: none, the body turns in ``_s``) and its hands (``_h``; None: the move's as they are)."""
     if not 2 <= len(poses) <= MAX_MOVE_TICKS + 1 or len(path) != len(poses):
         raise MotionError("a move's animation has 2 to %d poses and a place for each" % (MAX_MOVE_TICKS + 1))
     ticks = len(poses) - 1
-    return {name + "_s": (ticks, [_rotations(poses)]),
-            name + "_t": (ticks, [_path(path)]),
-            name + "_d": (ticks, [_rotations([[IDENTITY]] * 2, bones=[0])])}
+    out = {name + "_s": (ticks, [_rotations(poses)]),
+           name + "_t": (ticks, [_path(path)]),
+           name + "_d": (ticks, [_rotations([[IDENTITY]] * 2, bones=[0])])}
+    if hands:
+        out[name + "_h"] = (ticks, [_hand(side, row) for side, row in enumerate(hands)])
+    return out
 
 
-def pack_move(animations, impact=None):
+def pack_move(animations, impact=None, hands=None):
     """The bytes of an own move file for [(poses, root path)] (a throw: the thrower's, then the thrown's);
-    ``impact``: the tick the thrown one lands (None: ``find_impact``)."""
+    ``impact``: the tick the thrown one lands (None: ``find_impact``). ``hands``: per animation the hands' keys
+    (``hand_keys``), or None for the hands of the move it replaces."""
     if not 1 <= len(animations) <= 4:
         raise MotionError("a move has 1 to 4 animations")
     count = len(animations[0][0])
@@ -464,25 +600,51 @@ def pack_move(animations, impact=None):
         raise MotionError("a move lasts 2 to %d poses" % (MAX_MOVE_TICKS + 1))
     if impact is not None and not 0 < impact < count - 1:
         raise MotionError("the landing must be inside the move")
-    out = bytearray(MOVE_MAGIC + struct.pack("<HHBBH", BONES, count, len(animations), 0,
+    out = bytearray(MOVE_MAGIC + struct.pack("<HHBBH", BONES, count, len(animations), 1 if hands else 0,
                                              NO_IMPACT if impact is None else impact))
     for poses, path in animations:
         if len(poses) != count or len(path) != count or any(len(p) != 3 for p in path):
             raise MotionError("the animations of a move have the same number of poses and places")
         out += _f32([c for pose in _continuous(poses) for q in pose for c in q]).tobytes()
         out += _f32([c for p in path for c in p]).tobytes()
+    if hands:
+        out += _pack_hands(hands, len(animations), count)
+    return bytes(out)
+
+
+def _pack_hands(hands, n, count):
+    if len(hands) != n:
+        raise MotionError("every animation of a move has its own hands")
+    out = b""
+    for keys in hands:
+        why = hand_problems(keys) or ("the hands go on after the move" if any(r[-1][0] >= count for r in keys) else "")
+        if why:
+            raise MotionError(why)
+        for row in keys:
+            out += struct.pack("<H", len(row)) + b"".join(struct.pack("<HH", t, s) for t, s in row)
+    return out
+
+
+def with_hands(blob, hands):
+    """The move file ``blob`` with other hands: the hands' keys of every animation, or None for none of its own."""
+    read_move(blob)
+    _, count, n = struct.unpack_from("<HHB", blob, 8)
+    out = bytearray(blob[:16 + n * count * (16 * BONES + 12)])
+    out[13] = 1 if hands else 0
+    if hands:
+        out += _pack_hands(hands, n, count)
     return bytes(out)
 
 
 def read_move(blob):
-    """[(poses, root path, impact tick)] from an own move file (the impact the file's, else for a throw
-    ``find_impact``'s and for a strike None; the same for every animation); MotionError when it is not one."""
+    """[(poses, root path, impact tick, hands' keys or None)] from an own move file (the impact the file's, else for a
+    throw ``find_impact``'s and for a strike None; the same for every animation); MotionError when it is not one."""
     if blob[:8] != MOVE_MAGIC or len(blob) < 16:
         raise MotionError("not a move file")
-    bones, count, n, zero, impact = struct.unpack_from("<HHBBH", blob, 8)
+    bones, count, n, handed, impact = struct.unpack_from("<HHBBH", blob, 8)
     size = count * (16 * bones + 12)
-    if bones != BONES or not 2 <= count <= MAX_MOVE_TICKS + 1 or not 1 <= n <= 4 or zero \
-            or len(blob) != 16 + n * size or (impact != NO_IMPACT and not 0 < impact < count - 1):
+    if bones != BONES or not 2 <= count <= MAX_MOVE_TICKS + 1 or not 1 <= n <= 4 or handed > 1 \
+            or (len(blob) < 16 + n * size if handed else len(blob) != 16 + n * size) or (impact != NO_IMPACT and not 0 < impact < count - 1):
         raise MotionError("the move file is damaged")
     out = []
     for i in range(n):
@@ -496,10 +658,31 @@ def read_move(blob):
         out.append((_continuous(poses), path))
     if impact == NO_IMPACT:
         impact = find_impact(out[-1][1]) if n > 1 else None
-    return [(poses, path, impact) for poses, path in out]
+    hands = _read_hands(blob, 16 + n * size, n, count) if handed else [None] * n
+    return [(poses, path, impact, keys) for (poses, path), keys in zip(out, hands)]
 
 
-MAX_MOVE_FILE = 16 + 4 * (MAX_MOVE_TICKS + 1) * (16 * BONES + 12)
+def _read_hands(blob, at, n, count):
+    out = []
+    try:
+        for _ in range(n):
+            keys = []
+            for _ in range(2):
+                k = struct.unpack_from("<H", blob, at)[0]
+                flat = struct.unpack_from("<%dH" % (2 * k), blob, at + 2)
+                keys.append(list(zip(flat[0::2], flat[1::2])))
+                at += 2 + 4 * k
+            if hand_problems(keys) or any(row[-1][0] >= count for row in keys):
+                raise MotionError("the move file is damaged")
+            out.append(keys)
+    except struct.error as e:
+        raise MotionError("the move file is damaged") from e
+    if at != len(blob):
+        raise MotionError("the move file is damaged")
+    return out
+
+
+MAX_MOVE_FILE = 16 + 4 * ((MAX_MOVE_TICKS + 1) * (16 * BONES + 12) + 2 * (2 + 4 * MAX_HAND_KEYS))
 
 # The limbs a strike hits with: (label, the skeleton's bone)
 LIMBS = (("left hand", "L_hand"), ("right hand", "R_hand"), ("left foot", "L_foot"), ("right foot", "R_foot"))
@@ -555,6 +738,8 @@ def strike(skeleton, names, poses, path, tick=None):
         tick = k
         while tick + 1 < len(poses) - 1 and reach[tick + 1] >= reach[tick]:
             tick += 1
+        while tick - 1 > k and reach[tick - 1] >= 0.96 * reach[tick]:       # as soon as it is there, not when it leaves
+            tick -= 1
         tick = max(1, min(len(poses) - 2, tick))
     return ends[j][0], tick
 

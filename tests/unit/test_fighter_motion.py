@@ -243,7 +243,7 @@ def test_a_pack_with_an_own_throw_is_composed(tmp_path):
     (pack / "install.json").write_text(json.dumps(info), encoding="utf-8")
     (pack / "motion").mkdir()
     thrower, thrown = (wave(75, seed=4), path_of(75, 0)), (wave(75, seed=5), path_of(75))
-    (pack / ms.own_file(1)).write_bytes(mo.pack_move([thrower, thrown]))
+    (pack / ms.own_file(1)).write_bytes(mo.pack_move([thrower, thrown], hands=HANDS))
     data = tmp_path / "data"
     data.mkdir()
     got = content_compose.compose(data, GAME, [record(pack, "p", 1, 101)])
@@ -251,13 +251,71 @@ def test_a_pack_with_an_own_throw_is_composed(tmp_path):
     own = viv.Archive(str(composed(data, ms.BANK_FILE)))
     bank = ms.Bank(*(own.read("wres1000.%s" % p) for p in ms.BANK_PARTS))
     stored = mo.read_move((pack / ms.own_file(1)).read_bytes())
-    for name, length, (poses, path, impact) in zip(("N04F4_A", "N04F4_B"), (73, 85), stored):
+    for name, length, (poses, path, impact) in zip(("N04F4_A", "N04F4_B"), (73, 85), [s[:3] for s in stored]):
         assert bank.u16(bank.records[name + "_s"] + 10) == length          # the move's own lengths
         want, want_path = mo.warp(poses, path, impact, 38, length)
         rest = [[0.0, 0.0, 0.0, 1.0]] * mo.BONES
         assert close(mo.sample(bank, name + "_s", rest), mo._continuous(want), 1e-3)
         assert max(abs(x - y) for p, q in zip(mo.sample_path(bank, name + "_t"), want_path)
                    for x, y in zip(p, q)) < 0.02
+        assert mo.hand_keys(bank, name + "_h") == warped(stored, name == "N04F4_B", 38, length)
+
+
+# -- the hands ------------------------------------------------------------------------------------------------------
+
+HANDS = [[[(0, 3), (20, 20)], [(0, 21)]], [[(0, 1)], [(0, 21), (40, 1), (60, 3)]]]
+
+
+def warped(stored, thrown, impact, length):
+    """The hands' keys the composed bank must hold: the file's own, as long as the game's move."""
+    poses, _, own, hands = stored[thrown]
+    return mo.held_hands(mo.warp_hands(hands, len(poses) - 1, own, impact, length))
+
+
+def test_the_hands_travel_with_the_move_file():
+    a, b = (wave(75, seed=2), path_of(75, 0)), (wave(75, seed=3), path_of(75))
+    blob = mo.pack_move([a, b], impact=50, hands=HANDS)
+    assert [g[3] for g in mo.read_move(blob)] == HANDS and len(blob) <= mo.MAX_MOVE_FILE
+    assert [g[3] for g in mo.read_move(mo.pack_move([a, b], impact=50))] == [None, None]
+    for bad in (blob[:-1], blob + b"\0"):
+        with pytest.raises(mo.MotionError):
+            mo.read_move(bad)
+    for keys in ([[(1, 3)], [(0, 3)]], [[(0, 32)], [(0, 3)]], [[(0, 3), (0, 4)], [(0, 3)]], [[(0, 3), (75, 4)], [(0, 3)]],
+                 [[(0, 3)]]):
+        with pytest.raises(mo.MotionError):
+            mo.pack_move([a], impact=50, hands=[keys])
+
+
+def test_the_hands_keep_time_with_the_hit():
+    assert mo.warp_hands([[(0, 3), (20, 1), (40, 3)], [(0, 3)]], 40, 20, 10, 60) == \
+        [[(0, 3), (10, 1), (60, 3)], [(0, 3)]]
+    for limb, hit, count in (("right hand", 28, 55), ("left hand", 3, 12), ("left foot", 9, 30), ("right hand", 1, 3)):
+        keys = mo.strike_hands(limb, hit, count)
+        assert mo.hand_problems(keys) == "" and all(r[-1][0] < count for r in keys)
+    assert mo.held_hands([[(0, 3), (20, 1), (22, 3)], [(0, 3), (30, 3)]]) == \
+        [[(0, 3), (16, 3), (20, 1), (22, 3)], [(0, 3), (30, 3)]]
+    left, right = mo.strike_hands("right hand", 28, 55)
+    assert left == [(0, mo.FIST)] and max(s for s in right if s[0] <= 28)[1] == mo.FIST
+    for keys in mo.throw_hands(40, 75) + mo.throw_hands(2, 5):
+        assert mo.hand_problems(keys) == ""
+
+
+@needs_game
+def test_the_games_hand_shapes_are_read():
+    shapes = mo.hand_shapes(viv.Archive(str(GAME / mo.HAND_ARCHIVE)).read(mo.HAND_FILE))
+    assert [len(bones) for bones, _ in shapes] == [15, 15] and not set(shapes[0][0]) & set(shapes[1][0])
+    assert all(abs(math.sqrt(sum(c * c for c in q)) - 1) < 1e-3 for _, poses in shapes for p in poses for q in p)
+    frames = [[list(mo.IDENTITY)] * mo.BONES for _ in range(11)]
+    mo.hold_hands(frames, shapes, [[(0, mo.FLAT), (10, mo.FIST)], [(0, mo.GRAB)]])
+    (left, lp), (right, rp) = shapes
+    assert close([[frames[0][b] for b in left]], [lp[mo.FLAT]], 1e-6)
+    assert close([[frames[10][b] for b in left]], [lp[mo.FIST]], 1e-6)
+    assert close([[frames[7][b] for b in right]], [rp[mo.GRAB]], 1e-6)
+    lists, bank = ms.MoveLists((GAME / ms.LISTS).read_bytes()), \
+        ms.Bank(*(viv.Archive(str(GAME / ms.BANKS)).read("wres010.%s" % p) for p in ms.BANK_PARTS))
+    name = bank.motions[lists.places(10, len(bank.motions))[88][0]]
+    keys = mo.hand_keys(bank, name + "_h")
+    assert mo.hand_problems(keys) == ""
 
 
 # -- own strikes ----------------------------------------------------------------------------------------------------
@@ -412,7 +470,7 @@ def test_a_pack_with_an_own_blazin_is_composed(tmp_path):
     assert own.read("N0607_A.ord") == game.read("N0607_A.ord")           # every other Blazin is the game's
     stored = mo.read_move((pack / ms.BLAZIN_OWN_FILE).read_bytes())
     rest = [[0.0, 0.0, 0.0, 1.0]] * mo.BONES
-    for name, (poses, path, impact) in zip(("N06I6_A", "N06I6_B"), stored):
+    for name, (poses, path, impact) in zip(("N06I6_A", "N06I6_B"), [s[:3] for s in stored]):
         bank = ms.Bank(b"\1\0\0\0\0\0\0\0" + name.encode() + b".", own.read(name + ".ord"), own.read(name + ".orl"))
         assert bank.u16(bank.records[name + "_s"] + 10) == 421
         want, want_path = mo.warp(poses, path, impact, 342, 421)
