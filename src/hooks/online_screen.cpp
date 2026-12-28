@@ -77,6 +77,7 @@
 #include "rts_social_rules.h"
 #include "fight_hud_rules.h"
 #include "hud_stats.h"
+#include "spectate_rules.h"
 #include "start_countdown.h"
 #include "milestones.h"
 #include "season_search.h"
@@ -7075,6 +7076,7 @@ void eight_gallery_room(const std::string &p)
 #include "rings_ui.inc"
 #include "tset_ui.inc"
 #include "tournament_ui.inc"      // build 129: TOURNAMENTS
+#include "spectate_ui.inc"        // the spectator overlay over a watched fight
 #include "delay_hud_ui.inc"
 #include "milestones_ui.inc"
 #include "music_ui.inc"
@@ -7225,6 +7227,9 @@ void gallery_step()
                                          // tournament sets (tset_ui.inc)
                                          "hub-tset", "tset-coin", "tset-select", "tset-why", "tset-pick", "tset-pick-wait",
                                          "tset-intro", "tset-waiting", "tset-over", "tset-grid", "tset-watch", "tset-watch-late", "tset-watch-get",
+                                         // the spectator overlay (spectate_ui.inc)
+                                         "spectate", "spectate-late", "spectate-room", "spectate-long", "spectate-team",
+                                         "spectate-typing", "spectate-typing-room", "spectate-leave", "spectate-hidden",
                                          // build 129: TOURNAMENTS (tournament_ui.inc)
                                          "hub-tourn", "hub-tourn-ready", "tourn-list", "tourn-list-banner", "tourn-list-empty",
                                          "tourn-list-off", "tourn-open", "tourn-startgg", "tourn-checkin", "tourn-checkedin",
@@ -7445,6 +7450,7 @@ void gallery_step()
         S.fsearch_on = false;
         S.fsearch.clear();
         ranked_stats_tab() = 0;
+        if (spec_gallery(p)) return;        // (first: it also ends its own sample)
         if (music_gallery(p)) return;
         if (milestones_gallery(p)) return;
         if (towers_gallery(p)) return;
@@ -8792,6 +8798,7 @@ bool versus_wanted()
 void draw_versus(ImDrawList *dl, ImVec2 display)
 {
     if (g_versus_up) versus_page(dl, display, g_versus);
+    if (g_versus_up) spec_prepare();        // a watcher's: the overlay's pictures and names, before the fight
 }
 
 // ---- the spectator HUD over a watched hill fight (build 70) --------------------------------------------
@@ -9205,6 +9212,11 @@ bool draw_pages(ImVec2 display)
     NetRoom room;
     lobby_room(&room);
     enum NetplayState st = net_state();
+    if (gallery_on() && SP.sample) {            // the spectator overlay's pages: over a stand-in for the fight and its HUD
+        backdrop(dl, f, display, true, LOOK_MATCH);
+        spec_gallery_draw(dl, display);
+        return true;
+    }
     if (gallery_on() && G_hill_hud.count) {     // the spectator HUD's pages: over a stand-in for the fight
         backdrop(dl, f, display, true, LOOK_MATCH);
         hill_hud(dl, f, G_hill_hud, room);
@@ -9787,6 +9799,9 @@ void draw_hill_results(ImDrawList *, ImVec2) {}
 bool leave_hud_wanted() { return false; }
 void draw_leave_hud(ImDrawList *, ImVec2) {}
 bool fight_hud_wanted() { return false; }
+bool spectate_wanted() { return false; }
+bool spectate_hidden() { return false; }
+void draw_spectate(ImDrawList *, ImVec2, bool) {}
 void draw_fight_hud(ImDrawList *, ImVec2) {}
 bool take_towers_request() { return false; }
 bool draw_towers_window(ImVec2) { return true; }

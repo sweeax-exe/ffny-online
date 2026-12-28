@@ -557,7 +557,7 @@ void fh_arena(ImDrawList *dl, ImVec2 display)
 void draw_fight_hud(ImDrawList *dl, ImVec2 display)
 {
     if (FH.arena_on || FH.arena_won) fh_arena(dl, display);
-    if (FH.tags) fh_tags(dl, display);
+    if (FH.tags && !spec_up()) fh_tags(dl, display);        // the spectator overlay's bar has the names, in the same place
     if (FH.boss) fh_boss_tag(dl, display);
     if (FH.count >= 0) fh_countdown(dl, menu_frame(display), FH.count, FH.count_t);
     if (FH.banner) {
