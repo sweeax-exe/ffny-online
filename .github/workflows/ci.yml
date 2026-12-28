@@ -226,7 +226,7 @@ jobs:
       - uses: actions/checkout@v4
       - uses: actions/setup-python@v5
         with: { python-version: "3.12" }
-      - run: pip install pyxbe capstone pytest cryptography==50.0.2 cffi==2.0.0 pycparser==2.23 Pillow==12.3.0
+      - run: pip install pyxbe capstone pytest cryptography==50.0.2 cffi==2.0.0 pycparser==2.23 Pillow==12.3.0 numpy==2.5.2
       - run: python -m pytest -q tests/unit
       - run: python -m py_compile scripts/verify-dump.py
 

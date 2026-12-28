@@ -13,7 +13,8 @@ sys.path.insert(0, str(ROOT / 'tests/crossplatform'))
 import arith_print  # noqa: E402
 
 CC = shutil.which('cl') if sys.platform == 'win32' else shutil.which('clang') or shutil.which('cc')
-needs_cc = pytest.mark.skipif(not CC, reason='no C compiler on PATH')
+TOOLKIT = ROOT / 'tools/xboxrecomp/CMakeLists.txt'          # not there where CI only runs the script tests
+needs_cc = pytest.mark.skipif(not CC or not TOOLKIT.is_file(), reason='needs a C compiler and the toolkit submodule')
 KNOWN = arith_print.parse((ROOT / 'tests/crossplatform/arith_print.txt').read_text(encoding='utf-8'))
 
 

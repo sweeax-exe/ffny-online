@@ -9,7 +9,8 @@ from pathlib import Path
 import pytest
 
 ROOT = Path(__file__).resolve().parents[2]
-pytestmark = pytest.mark.skipif(sys.platform == 'win32', reason='the Windows build does not use it')
+pytestmark = [pytest.mark.skipif(sys.platform == 'win32', reason='the Windows build does not use it'),
+              pytest.mark.skipif(not (ROOT / 'tools/xboxrecomp/CMakeLists.txt').is_file(), reason='needs the toolkit submodule')]
 
 DRIVER = r'''
 #include "online_posix.h"
