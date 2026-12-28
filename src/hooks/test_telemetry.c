@@ -1033,7 +1033,7 @@ void defjam_test_ai_seed(uint32_t stack)
  * file. The picture is of the first frame presented at or after that step, which
  * may show the state one or two steps later: the game runs up to four steps a
  * frame. Steps are counted from the match start, so the list restarts with each
- * match. */
+ * match. Steps that went by while a picture was written are left out, so a name stays true. */
 #define SHOT_MAX 2048
 static LONG64 s_shot_steps[SHOT_MAX];
 static int s_shot_count = -1, s_shot_next;
@@ -1062,6 +1062,9 @@ long defjam_test_shot_due(void)
         s_shot_match = s_match;
         s_shot_next = 0;
     }
+    while (s_shot_next + 1 < s_shot_count && s_shot_steps[s_shot_next + 1] <= step
+           && s_shot_steps[s_shot_next + 1] - s_shot_steps[s_shot_next] <= 4)
+        s_shot_next++;
     if (s_shot_next < s_shot_count && step >= s_shot_steps[s_shot_next]) {
         long due = (long)s_shot_steps[s_shot_next++];
         if (budget()) {

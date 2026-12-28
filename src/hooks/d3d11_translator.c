@@ -994,7 +994,9 @@ static void capture_backbuffer(IDirect3DDevice8 *dev)
         return;
     }
 
-    f = fopen(path, "wb");
+    /* The picture is made in memory and written at once: a row of captures for a video must not hold up the game. */
+    uint8_t *pic = (uint8_t *)calloc(h, row), *dst;
+    f = pic ? fopen(path, "wb") : NULL;
     if (f) {
         size = 54 + row * h;
         memset(hdr, 0, sizeof(hdr));
@@ -1011,10 +1013,10 @@ static void capture_backbuffer(IDirect3DDevice8 *dev)
          * is the mean of the block of target pixels it covers -- what the
          * window shows. (sc x sc for the usual 4:3 target.) */
         for (y = 0; y < h; y++) {
-            uint32_t written = 0;
             uint32_t sy0 = (uint32_t)(((uint64_t)(h - 1 - y) * sh) / h);
             uint32_t sy1 = (uint32_t)(((uint64_t)(h - y) * sh) / h);
             if (sy1 <= sy0) sy1 = sy0 + 1;
+            dst = pic + (size_t)y * row;
             /* The runtime's swap chain is R8G8B8A8 (d3d8_device.c), so the
              * locked bytes run R, G, B, A and a BMP wants B, G, R. Written in
              * the locked order, every capture had red and blue swapped -- skin
@@ -1037,18 +1039,17 @@ static void capture_backbuffer(IDirect3DDevice8 *dev)
                      * the window shows (recomp_manual.c). */
                     extern uint8_t g_recomp_gamma[3][256];
                     extern int g_recomp_gamma_on;
-                    sum[c] /= (sx1 - sx0) * (sy1 - sy0);
+                    if (w != sw || h != sh)
+                        sum[c] /= (sx1 - sx0) * (sy1 - sy0);
                     if (g_recomp_gamma_on)
                         sum[c] = g_recomp_gamma[c][sum[c] & 0xFF];
                 }
-                fputc((int)sum[2], f);   /* B */
-                fputc((int)sum[1], f);   /* G */
-                fputc((int)sum[0], f);   /* R */
-                written += 3;
+                *dst++ = (uint8_t)sum[2];   /* B */
+                *dst++ = (uint8_t)sum[1];   /* G */
+                *dst++ = (uint8_t)sum[0];   /* R */
             }
-            while (written++ < row)
-                fputc(0, f);
         }
+        fwrite(pic, row, h, f);
         fclose(f);
         fprintf(stderr, "[TRANS] captured the back buffer to %s\n", path);
         {
@@ -1072,6 +1073,7 @@ static void capture_backbuffer(IDirect3DDevice8 *dev)
         if (!step_shot && ++next >= nwant)
             _putenv_s("RECOMP_TRANS_SHOT", "");   /* every requested frame taken */
     }
+    free(pic);
     surf->lpVtbl->UnlockRect(surf);
     fflush(stderr);
 }
