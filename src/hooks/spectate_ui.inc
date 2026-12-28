@@ -479,7 +479,8 @@ void spec_fill(SpecShow &s, bool toast)
         if (SP.tn.found) s.tournament = SP.tn.name;
     } else {
         spectate_set(&SP.set, w.fight, nullptr);
-        s.head = SP.room.settings.name[0] ? tn_upper(SP.room.settings.name) : "PRIVATE ROOM";
+        const char *room = SP.room.settings.name;
+        s.head = !room[0] ? "PRIVATE ROOM" : !strncmp(room, "Quick: ", 7) ? "QUICK MATCH" : tn_upper(room);
         for (int i = 0; i < 2; i++)
             if (w.slot[i] >= 0) {
                 char streak[24] = "";

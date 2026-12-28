@@ -3830,7 +3830,8 @@ void fight_bar_draw(ImDrawList *dl, const Frame &f, const std::string &draft, in
     if ((GetTickCount64() / 500) % 2 == 0) rect(dl, f, lx - shift + cw + 1, by + 6, 1.5f, 14, GOLD_TEXT);
     dl->PopClipRect();
     text(dl, f, g_body, 7.5f, bx + bw - 8, by + 10, IM_COL32(242, 230, 200, 153), keys, RIGHT, 0);
-    text(dl, f, g_body, 8.5f, bx + bw + 10, by + 9, IM_COL32(242, 230, 200, 140),
+    if (note) rect(dl, f, bx + bw + 5, by + 5, text_width(f, g_body, 8.5f, note) + 10, 17, IM_COL32(0, 0, 0, 150), 4);
+    text(dl, f, g_body, 8.5f, bx + bw + 10, by + 9, IM_COL32(242, 230, 200, note ? 225 : 140),
          note ? note : "While you type, the keyboard does not control the game", LEFT, 0);
 }
 
