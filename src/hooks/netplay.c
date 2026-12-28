@@ -2401,7 +2401,7 @@ static unsigned pad_signature(const XBOX_GAMEPAD *g)
 
 static void send_active(ULONGLONG now)
 {
-    uint8_t b[6 + 8 + NETLOBBY_ACTIVE_LEN];
+    uint8_t b[6 + 8 + NETLOBBY_ACTIVE_LEN + 1];      /* + the flags byte */
     ULONGLONG last = (ULONGLONG)L97.input_at;
     unsigned idle, search;
     int n;
@@ -6533,7 +6533,7 @@ static DWORD WINAPI net_thread(LPVOID unused)
         /* King of the Hill: this PC's RESULT, repeated until a HILL shows the fight over */
         if (N.lobby && N.have_token && N.koth_winner >= 0 && now - N.koth_sent >= RETRY_MS) {
             if (N.koth_tries++ < RESULT_TRIES) {
-                uint8_t rb[6 + 8 + 5 + 1 + MAXP + 7];
+                uint8_t rb[6 + 8 + 5 + 2 + 7 + 1 + MAXP];    /* the seed and winner, illegal tech, tower, order */
                 int n = header(rb, T_RESULT), k;
                 memcpy(rb + n, N.token, 8); n += 8;
                 put32(rb + n, N.start_seed); n += 4;

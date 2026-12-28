@@ -215,3 +215,13 @@ def test_relay_agrees():
     # ROOMLIST's seats: max ping in 10 ms units and the wait, three bytes a room after the More pings
     assert 'b = append(b, byte(min(q.MaxPing/10, 255)))' in (RELAY / 'protocol_roomlist.go').read_text(encoding='utf-8')
     assert 'seat_max[k] = b[p] * 10;' in _src('src/hooks/netplay_servers.c')
+
+
+def test_active_has_room_for_the_flags_byte():
+    """ACTIVE is header, token, body and since build 109 a flags byte. The buffer had no room for that byte:
+    Windows' padding hid it, macOS stopped the game with "stack buffer overflow" as soon as a lobby opened."""
+    source = (ROOT / 'src/hooks/netplay.c').read_text(encoding='utf-8')
+    body = source[source.index('static void send_active('):]
+    body = body[:body.index('send_raw(b, n);')]
+    assert 'uint8_t b[6 + 8 + NETLOBBY_ACTIVE_LEN + 1];' in body
+    assert body.count('b[n++]') == 1
