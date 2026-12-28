@@ -161,4 +161,24 @@ A throw (grab moves 1..20) plays one animation per fighter from the thrower's ba
 
 * Own hit timing beyond one sync point (a row of its own), the other strike ids (57/58, 59..62, 74..79).
 * Where the thrown one starts relative to the thrower is the game's (not the creator's spacing).
-* Face and hands stay the base throw's; the base throw's sounds (`audio/animtags.dat`, by name) play at its ticks.
+* The face stays the base move's; the base throw's sounds (`audio/animtags.dat`, by name) play at its ticks.
+
+## 11. Hands and face
+
+* `_h` is two type 25 curves, destination 0 the left hand (bones 21..35), 1 the right one (42..56): a list of (tick,
+  shape number 0..31). The 32 shapes of each hand, 15 finger joints each, are one file for every fighter:
+  `assets/misc.viv`, `share_hp.o` ("PosePaletteBank"; per hand 32 x 15 quaternions, then the 15 bone numbers). [V decode]
+  Some shapes: 3 fist, 21 loose, 2 flat, 1 spread, 20 grab, 18 wide grip, 16 tight grip, 6 point.
+* No body track (`_s`) of the game moves a finger; the wrist is the hand bone and is in `_s` [V decode].
+* Between two keys the game goes evenly from one shape to the other [I, not measured]. So the composer writes each shape
+  a second time 4 ticks before the next one (`motion.held_hands`): a hand holds and then changes.
+* An own move file may carry hands (header byte 13 = 1; per animation and hand a u16 count and count x (u16 tick, u16
+  shape)). They are timed with the poses. A file without them keeps the replaced move's hands.
+* Not possible through this track: a finger pose that is not one of the 32 shapes. A rotation curve for the finger bones
+  in `_h` or `_s` has not been tried in the game [U].
+* `_f` is two type 25 curves over a palette of the fighter (`V2IP_xxxA_F.o`): 15 expressions made of the jaw, the
+  brows and a corner of the mouth (bones 70, 74, 76, 79). The eyes, the lids and the jaw have rotations in `_s` too
+  [V decode].
+* The game's own strikes do not start in the stance of the fighter using them: the same animation serves several
+  fighters, and first poses are on average up to 21 degrees a joint (one joint up to 140) away from a fighter's plain
+  punch (cores 3, 10, 20, 54, moves 54..93) [V data]. So the game must blend into and out of a move itself [I].
