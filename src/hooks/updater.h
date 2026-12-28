@@ -5,7 +5,7 @@
  * yes downloads the setup, checks it against the manifest's SHA-256 and starts it in its
  * update mode (setup/main.cpp --update), which rebuilds the game from the installed game
  * files. The game itself is never downloaded: every PC builds its own from its own dump.
- * See docs/updates.md. Windows only. */
+ * See docs/updates.md. */
 #ifndef DEFJAM_UPDATER_H
 #define DEFJAM_UPDATER_H
 
@@ -54,9 +54,13 @@ int updater_beta_with_everyone(void);
  * install that does not take can not go round and round. */
 int updater_beta_auto(void);
 
-/* The newest build everyone gets, 0 while not known. Only this one makes a build outdated for online play: a beta that
+/* The newest build everyone on this system gets, 0 while not known or none is out for it. Only this one makes a build outdated for online play: a beta that
  * waits to be installed does not. */
 int updater_public_build(void);
+
+/* A build newer than this one that is out for Windows but not for this system (the state is then UPDATER_CURRENT: there is
+ * nothing to install); 0 none. Always 0 on Windows. */
+int updater_elsewhere_build(void);
 
 /* The offered build: its number, version text and release notes. */
 void updater_info(int *build, char *version, int version_size, char *notes, int notes_size);

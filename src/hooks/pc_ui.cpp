@@ -83,6 +83,7 @@ extern "C" {
 #include "rts.h"
 #include "hd_build.h"
 #include "updater.h"
+#include "online_platform.h"
 #include "beta_files.h"
 #include "run_end.h"
 #include "next_song.h"
@@ -2855,7 +2856,10 @@ static void game_card(ImVec2 a, ImVec2 b, float s, UiResult &result)
     case UPDATER_CURRENT:
         status_dot(dl, at, s, k_green);
         card_line(dl, head, s, k_white, "Ready to play", true);
-        snprintf(line, sizeof(line), "Build %d  \xC2\xB7  up to date", local);
+        if (updater_elsewhere_build())      // out for Windows only: nothing to press here
+            snprintf(line, sizeof(line), "Build %d is not on " ONLINE_PLATFORM_NAME " yet", updater_elsewhere_build());
+        else
+            snprintf(line, sizeof(line), "Build %d  \xC2\xB7  up to date", local);
         break;
     case UPDATER_AVAILABLE: {
         char title[64];
@@ -2930,8 +2934,9 @@ static void game_card(ImVec2 a, ImVec2 b, float s, UiResult &result)
     }
 #if FFNY_PLATFORMS
     // the badge (platform_badge) has this build's number: these lines leave it out
-    if (state == UPDATER_CURRENT) snprintf(line, sizeof(line), "Up to date");
-    else if (state == UPDATER_AVAILABLE) snprintf(line, sizeof(line), "Press Update to get it");
+    if (state == UPDATER_CURRENT) {
+        if (!updater_elsewhere_build()) snprintf(line, sizeof(line), "Up to date");
+    } else if (state == UPDATER_AVAILABLE) snprintf(line, sizeof(line), "Press Update to get it");
     else if (state == UPDATER_STARTED) snprintf(line, sizeof(line), "v%s", DEFJAM_VERSION);
     else if (state == UPDATER_IDLE || state == UPDATER_CHECKING) snprintf(line, sizeof(line), "Looking for updates...");
 #endif
@@ -5010,12 +5015,8 @@ static bool update_notice(char *out, size_t size)
         }
     }
     if (!until || now >= until) return false;
-#if defined(__linux__)
-    updater_message(out, (int)size);        // whether the build is out for Linux too
-#else
     snprintf(out, size, updater_is_beta() ? "Beta build %d is ready for you: close the game and the launcher installs it."
                                           : "Build %d is out: close the game and the launcher installs it.", shown_build);
-#endif
     return true;
 }
 #endif

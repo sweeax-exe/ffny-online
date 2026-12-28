@@ -67,6 +67,9 @@ int main(int argc, char **argv)
     while (updater_state() == UPDATER_CHECKING) Sleep(10);
     updater_info(&build, version, sizeof(version), notes, sizeof(notes));
     printf("state|%d|%d|%d|%d|%s|%s\n", (int)updater_state(), build, updater_is_beta(), updater_public_build(), version, notes);
+    updater_message(notes, sizeof(notes));
+    printf("elsewhere|%d|%s\n", updater_elsewhere_build(), notes);
+    if (atoi(argv[2]) == 2) { updater_install(); Sleep(50); printf("after|%d\n", (int)updater_state()); return 0; }
     if (atoi(argv[2]) == 1) {        /* the launcher's window: a few frames */
         int i, on = 0;
         for (i = 0; i < 100; i++) { on = updater_beta_auto(); Sleep(5); }
@@ -127,15 +130,15 @@ class Env:
             answer = answer.replace(c, f'\\u{ord(c):04x}')
         (self.folder / 'answer.json').write_text(answer, encoding='utf-8', newline='')
 
-    def run(self, local=126, status=200, download=0):
+    def run(self, local=126, status=200, download=0, system=''):
         import os
-        out = subprocess.run([str(self.exe), str(status), str(download)], cwd=self.folder, capture_output=True, text=True,
+        out = subprocess.run([str(self.other if system else self.exe), str(status), str(download)], cwd=self.folder, capture_output=True, text=True,
                              encoding='utf-8', check=True, timeout=60, env=dict(os.environ, RECOMP_TEST_LOCAL_BUILD=str(local),
                                       TEMP=str(self.folder / 'temp'), TMP=str(self.folder / 'temp'))).stdout
         got = {}
         for line in out.splitlines():
             tag, *rest = line.split('|')
-            if tag in ('state', 'download', 'asked', 'auto', 'everyone'):
+            if tag in ('state', 'download', 'asked', 'auto', 'everyone', 'elsewhere', 'after'):
                 got[tag] = rest
             elif tag == 'part':
                 got.setdefault('part', []).append(rest)
@@ -187,11 +190,15 @@ def env(tmp_path_factory):
     (folder / 'driver.c').write_text(DRIVER, encoding='utf-8')
     (folder / 'setup.bin').write_bytes(SETUP)
     e.exe = folder / 'updbeta.exe'
-    built = subprocess.run([compiler, '/nologo', '/W3', '/TC', '/utf-8', '/DUNICODE', '/D_UNICODE', '/D_CRT_SECURE_NO_WARNINGS',
-                            '/I' + str(ROOT / 'src/hooks'), '/I' + str(ROOT / 'src'), 'driver.c', 'update_sig.c',
-                            '/Fe:' + str(e.exe), '/link', 'user32.lib', 'shell32.lib', 'bcrypt.lib', 'winhttp.lib'],
-                           cwd=folder, capture_output=True, text=True)
-    assert built.returncode == 0, built.stdout + built.stderr
+    # the same source as another system's game takes it: the Xbox one, the only other that has Windows' headers. What it does
+    # there is the same on Linux and the Mac: everything hangs on ONLINE_PLATFORM (online_platform.h).
+    e.other = folder / 'updother.exe'
+    for exe, more in ((e.exe, []), (e.other, ['/DDEFJAM_XBOX=1'])):
+        built = subprocess.run([compiler, '/nologo', '/W3', '/TC', '/utf-8', '/DUNICODE', '/D_UNICODE', '/D_CRT_SECURE_NO_WARNINGS',
+                                *more, '/I' + str(ROOT / 'src/hooks'), '/I' + str(ROOT / 'src'), 'driver.c', 'update_sig.c',
+                                '/Fe:' + str(exe), '/link', 'user32.lib', 'shell32.lib', 'bcrypt.lib', 'winhttp.lib'],
+                               cwd=folder, capture_output=True, text=True)
+        assert built.returncode == 0, built.stdout + built.stderr
     yield e
     server.shutdown()
 
@@ -307,3 +314,49 @@ def test_a_waiting_beta_does_not_close_online_play():
         src = (ROOT / 'src/hooks' / name).read_text(encoding='utf-8')
         assert 'updater_public_build()' in src
         assert 'updater_info(&newer' not in src
+
+
+def own(build, **more):
+    """latest.json's keys of the other system (docs/crossplay.md)."""
+    return {'xbox_build': build, 'xbox_setup': f'DefJamSetup-{build}-xbox.zip', 'xbox_sha256': 'c' * 64, 'xbox_size': 5000, **more}
+
+
+def test_a_build_that_is_not_out_for_this_system(env):
+    """A Steam Deck, 2026-12-28: "Update available", INSTALL NOW and "check failed" for a build without a Linux setup."""
+    env.public(130)
+    got = env.run(local=129, status=404, download=2, system='xbox')
+    # nothing to install, no build number and no notes for the news card, and nobody is outdated online
+    assert got['state'] == [str(CURRENT), '0', '0', '0', '', '']
+    assert got['elsewhere'] == ['130', 'Build 130 is not on Xbox yet.']
+    assert got['after'] == [str(CURRENT)]           # even asked to install
+    got = env.run(local=130, status=404, system='xbox')
+    assert got['state'][:4] == [str(CURRENT), '0', '0', '0'] and got['elsewhere'] == ['0', 'You have the newest version (build 130).']
+    # the Windows game of the same manifest is offered it, as ever
+    got = env.run(local=129, status=404)
+    assert got['state'][:4] == [str(AVAILABLE), '130', '0', '130'] and got['elsewhere'][0] == '0'
+
+
+def test_each_system_has_its_own_newest_build(env):
+    env.public(131, **own(130, xbox_version='0.7-xbox.130', xbox_notes='For the console'))
+    got = env.run(local=129, status=404, system='xbox')
+    assert got['state'] == [str(AVAILABLE), '130', '0', '130', '0.7-xbox.130', 'For the console']
+    got = env.run(local=130, status=404, system='xbox')     # up to date here; 131 is not on this system
+    assert got['state'][:4] == [str(CURRENT), '130', '0', '130'] and got['elsewhere'] == ['131', 'Build 131 is not on Xbox yet.']
+    env.public(131, **own(130))         # an older build never shows the newer one's notes
+    assert env.run(local=129, status=404, system='xbox')['state'][4:] == ['130', '']
+    env.public(131, **own(131))         # the same build: the same version and notes
+    assert env.run(local=130, status=404, system='xbox')['state'][4:] == ['0.7-remaster.131', 'Say "hi" to <new> & old']
+    # the Windows game takes its own keys wherever the others stand
+    assert env.run(local=130, status=404)['state'][:4] == [str(AVAILABLE), '131', '0', '131']
+
+
+def test_the_signature_is_as_strict_there(env):
+    env.public(131, **own(131))
+    env.files['/latest.json'] = env.files['/latest.json'].replace(b'"xbox_build":131', b'"xbox_build":999')
+    got = env.run(local=130, status=404, system='xbox')
+    assert got['state'][0] == str(FAILED) and got['state'][3] == '0'
+    env.public(126)
+    env.beta(140)                       # a beta without a setup for this system is not offered
+    assert env.run(local=126, system='xbox')['state'][:4] == [str(CURRENT), '0', '0', '0']
+    env.beta(140, **own(140))
+    assert env.run(local=126, system='xbox')['state'][:4] == [str(AVAILABLE), '140', '1', '0']

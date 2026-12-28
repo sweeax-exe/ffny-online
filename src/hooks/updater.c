@@ -20,6 +20,7 @@
 #include <stdlib.h>
 #include <string.h>
 #include "updater.h"
+#include "online_platform.h"
 #include "account.h"
 #include "update_sig.h"
 #include "pc_launcher_saves.h"
@@ -43,6 +44,7 @@ int updater_is_beta(void) { return 0; }
 int updater_beta_auto(void) { return 0; }
 int updater_beta_with_everyone(void) { return 0; }
 int updater_public_build(void) { return 0; }
+int updater_elsewhere_build(void) { return 0; }
 void updater_info(int *b, char *v, int vs, char *n, int ns) { if (b) *b = 0; if (vs > 0) v[0] = 0; if (ns > 0) n[0] = 0; }
 int updater_can_install(void) { return 0; }
 void updater_install(void) {}
@@ -99,7 +101,7 @@ static volatile LONG g_state = UPDATER_IDLE;
 static char g_message[512];
 static int g_build, g_beta;           /* g_beta: only for this player's account (updater_is_beta) */
 static int g_beta_online;             /* the public build that beta plays online as; 0: only with itself */
-static int g_here = 1;            /* the offered build has a setup for this system (Linux: see read_offer) */
+static volatile LONG g_elsewhere; /* a newer build that is out for Windows but not for this system; 0 none */
 static volatile LONG g_public_build;
 static char g_version[64], g_notes[1024], g_setup[96], g_sha256[65];
 static unsigned long long g_size;
@@ -399,12 +401,13 @@ static int safe_name(const char *name)
 
 typedef struct {
     int build, beta, online;
-    int here;                   /* the manifest has a setup for this system */
+    int newest;                 /* the newest build of any system: Windows' */
+    int here;                   /* the manifest has a build with its setup for this system; 0: build is 0 too */
     unsigned long long size;
     char version[64], notes[1024], setup[96], sha256[65];
 } Offer;
 
-/* A manifest whose signature held: 1 when it names a complete update. */
+/* A manifest whose signature held: 1 when it can be used; o->build is then this system's newest build. */
 static int read_offer(const char *manifest, Offer *o)
 {
     memset(o, 0, sizeof(*o));
@@ -417,21 +420,38 @@ static int read_offer(const char *manifest, Offer *o)
     json_string(manifest, "setup", o->setup, sizeof(o->setup));
     json_string(manifest, "sha256", o->sha256, sizeof(o->sha256));
     o->here = 1;
-#if defined(__linux__)
-    /* The same build's Linux setup stands beside the Windows one under keys of its own (docs/updates.md): flat ones,
-     * because every launcher since build 11 takes the first "setup" it finds. A manifest without them: this build is not
-     * out for Linux (yet), and the player is told so. */
-    {
-        char name[96] = "", sum[65] = "";
-        long long size = json_number(manifest, "linux_size");
-        json_string(manifest, "linux_setup", name, sizeof(name));
-        json_string(manifest, "linux_sha256", sum, sizeof(sum));
-        o->here = safe_name(name) && strlen(sum) == 64 && size > 0;
-        if (o->here) {
-            memcpy(o->setup, name, sizeof(name));
-            memcpy(o->sha256, sum, sizeof(sum));
-            o->size = (unsigned long long)size;
+    o->newest = o->build;
+#if ONLINE_PLATFORM
+    /* This system's newest build stands beside the Windows one under keys of its own (docs/crossplay.md): flat ones,
+     * because every launcher since build 11 takes the first "setup" it finds. It has its own number: a build that is only
+     * out for Windows is not an update here. Without usable keys there is nothing to install (here 0). */
+    if (o->build > 0) {
+#define OWN(key) ONLINE_PLATFORM_KEY "_" key
+        Offer own;
+        memset(&own, 0, sizeof(own));
+        own.newest = o->newest;
+        own.beta = o->beta;
+        own.online = o->online;
+        own.build = (int)json_number(manifest, OWN("build"));
+        own.size = json_number(manifest, OWN("size")) > 0 ? (unsigned long long)json_number(manifest, OWN("size")) : 0;
+        json_string(manifest, OWN("setup"), own.setup, sizeof(own.setup));
+        json_string(manifest, OWN("sha256"), own.sha256, sizeof(own.sha256));
+        own.here = own.build > 0 && safe_name(own.setup) && strlen(own.sha256) == 64 && own.size != 0 && own.size <= SETUP_MAX;
+        if (!own.here) {
+            own.build = 0;
+            own.size = 0;
+            own.setup[0] = own.sha256[0] = 0;
+        } else {
+            json_string(manifest, OWN("version"), own.version, sizeof(own.version));
+            json_string(manifest, OWN("notes"), own.notes, sizeof(own.notes));
+            /* the same build as on Windows: one set of notes. An older one never shows the newer one's. */
+            if (own.build == o->build && !own.version[0]) memcpy(own.version, o->version, sizeof(own.version));
+            if (own.build == o->build && !own.notes[0]) memcpy(own.notes, o->notes, sizeof(own.notes));
+            if (!own.version[0]) snprintf(own.version, sizeof(own.version), "%d", own.build);
         }
+        *o = own;
+#undef OWN
+        return 1;
     }
 #endif
     return o->build > 0 && safe_name(o->setup) && strlen(o->sha256) == 64 && o->size != 0 && o->size <= SETUP_MAX;
@@ -475,7 +495,10 @@ static DWORD WINAPI check_thread(LPVOID unused)
         else
             known = 1;
     }
-    if (known) InterlockedExchange(&g_public_build, offer.build);
+    if (known) {
+        InterlockedExchange(&g_public_build, offer.build);
+        InterlockedExchange(&g_elsewhere, offer.newest > offer.build && offer.newest > local ? offer.newest : 0);
+    }
     if (beta_offer(local, &beta) && beta.build > local && (!known || beta.build > offer.build)) {
         offer = beta;
         known = 1;
@@ -488,17 +511,16 @@ static DWORD WINAPI check_thread(LPVOID unused)
     g_build = offer.build;
     g_beta = offer.beta;
     g_beta_online = offer.online;
-    g_here = offer.here;
     g_size = offer.size;
     memcpy(g_version, offer.version, sizeof(g_version));
     memcpy(g_notes, offer.notes, sizeof(g_notes));
     memcpy(g_setup, offer.setup, sizeof(g_setup));
     memcpy(g_sha256, offer.sha256, sizeof(g_sha256));
     LeaveCriticalSection(&g_cs);
-    if (offer.build <= local)
+    if (offer.build <= local && g_elsewhere)
+        say(UPDATER_CURRENT, "Build %d is not on " ONLINE_PLATFORM_NAME " yet.", (int)g_elsewhere);
+    else if (offer.build <= local)
         say(UPDATER_CURRENT, "You have the newest version (build %d).", local);
-    else if (!offer.here)
-        say(UPDATER_AVAILABLE, "Build %d is out for Windows; its Linux version is not ready yet. You have build %d.", offer.build, local);
     else
         say(UPDATER_AVAILABLE, "%s %s (build %d) is available; you have build %d.", offer.beta ? "Beta version" : "Version",
             offer.version, offer.build, local);
@@ -669,7 +691,6 @@ static DWORD install_run(void)
     Download d;
     pid_t pid;
     int i, ok, code = 0;
-    if (!g_here) { say(UPDATER_FAILED, "Build %d is not out for Linux yet. Please look again later.", g_build); return 0; }
     if (!find_install(install, sizeof(install), data, sizeof(data))) {
         say(UPDATER_FAILED, "This copy was not installed by setup; update it from its source instead.");
         return 0;
@@ -1012,6 +1033,7 @@ int updater_beta_auto(void)
 }
 
 int updater_public_build(void) { return (int)g_public_build; }
+int updater_elsewhere_build(void) { return (int)g_elsewhere; }
 
 void updater_info(int *build, char *version, int version_size, char *notes, int notes_size)
 {
