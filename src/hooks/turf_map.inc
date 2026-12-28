@@ -282,7 +282,7 @@ void tm_paint_fill(ImDrawList *dl, const TmView &v, const ImVec2 *world, int n, 
     float x0 = FLT_MAX, y0 = FLT_MAX, x1 = -FLT_MAX, y1 = -FLT_MAX;
     for (int i = 0; i < n; i++) { x0 = std::min(x0, world[i].x); y0 = std::min(y0, world[i].y); x1 = std::max(x1, world[i].x); y1 = std::max(y1, world[i].y); }
     float span = std::max(1.0f, std::max(x1 - x0, y1 - y0));
-    dl->PushTexture(ImTextureRef((ImTextureID)(intptr_t)t.srv));
+    dl->PushTexture(ImTextureRef(OS_TEX(t.srv)));
     dl->PrimReserve((int)tris.size(), n);
     unsigned base = dl->_VtxCurrentIdx;
     for (int i = 0; i < n; i++)
@@ -297,7 +297,7 @@ void tm_grain(ImDrawList *dl, ImVec2 a, ImVec2 b, int alpha)
     if (!g_grain.srv) return;
     for (float y = a.y; y < b.y; y += g_grain.h)
         for (float x = a.x; x < b.x; x += g_grain.w)
-            dl->AddImage((ImTextureID)(intptr_t)g_grain.srv, ImVec2(x, y), ImVec2(x + g_grain.w, y + g_grain.h), ImVec2(0, 0),
+            dl->AddImage(OS_TEX(g_grain.srv), ImVec2(x, y), ImVec2(x + g_grain.w, y + g_grain.h), ImVec2(0, 0),
                          ImVec2(1, 1), IM_COL32(255, 255, 255, alpha));
 }
 

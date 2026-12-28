@@ -263,10 +263,10 @@ void spec_face(ImDrawList *dl, const Frame &f, float cx, float cy, float r, cons
     dl->AddCircleFilled(c, rs + 1.4f * f.s(), IM_COL32(0, 0, 0, 200), 40);
     const Tex *p = pic && pic->srv ? nullptr : spec_portrait(fighter);
     if (pic && pic->srv) {
-        dl->AddImageRounded((ImTextureID)(intptr_t)pic->srv, a, b, ImVec2(0, 0), ImVec2(1, 1), IM_COL32_WHITE, rs);
+        dl->AddImageRounded(OS_TEX(pic->srv), a, b, ImVec2(0, 0), ImVec2(1, 1), IM_COL32_WHITE, rs);
     } else if (p) {
         dl->AddCircleFilled(c, rs, IM_COL32(46, 40, 38, 255), 40);
-        dl->AddImageRounded((ImTextureID)(intptr_t)p->srv, a, b, ImVec2(0, 0), ImVec2(1, std::min(1.0f, p->w / p->h)),
+        dl->AddImageRounded(OS_TEX(p->srv), a, b, ImVec2(0, 0), ImVec2(1, std::min(1.0f, p->w / p->h)),
                             IM_COL32_WHITE, rs);
     } else {
         draw_avatar(dl, f, cx, cy, r, 0, name);

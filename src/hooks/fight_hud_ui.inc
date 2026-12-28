@@ -127,7 +127,7 @@ void fh_grain(ImDrawList *dl, const Frame &f, const Tex &g, ImVec2 a, ImVec2 b, 
     dl->PushClipRect(a, b, true);
     for (float y = y0; y < b.y; y += step)
         for (float x = x0; x < b.x; x += step)
-            dl->AddImage((ImTextureID)(intptr_t)g.srv, ImVec2(x, y), ImVec2(x + step, y + step), ImVec2(0, 0), ImVec2(1, 1), tint);
+            dl->AddImage(OS_TEX(g.srv), ImVec2(x, y), ImVec2(x + step, y + step), ImVec2(0, 0), ImVec2(1, 1), tint);
     dl->PopClipRect();
 }
 

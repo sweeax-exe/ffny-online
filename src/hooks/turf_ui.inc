@@ -691,7 +691,7 @@ void turf_detail_hero(ImDrawList *dl, const Frame &f, const TurfMap &m, const Tu
     ImVec2 a = f.p(x + 1, y + 1), b = f.p(x + w - 1, y + h);
     float r = 9 * f.s();
     const Tex &t = venue_tex(v.id);
-    if (t.srv) dl->AddImageRounded((ImTextureID)(intptr_t)t.srv, a, b, ImVec2(0.10f, 0.21f), ImVec2(0.80f, 0.457f),
+    if (t.srv) dl->AddImageRounded(OS_TEX(t.srv), a, b, ImVec2(0.10f, 0.21f), ImVec2(0.80f, 0.457f),
                                    IM_COL32(225, 220, 215, 255), r, ImDrawFlags_RoundCornersTop);
     else dl->AddRectFilled(a, b, IM_COL32(30, 24, 30, 255), r, ImDrawFlags_RoundCornersTop);
     // the holder's wash from the left, the foot darkened for the words

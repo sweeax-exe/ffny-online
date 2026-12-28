@@ -286,7 +286,7 @@ void draw_avatar(ImDrawList *dl, const Frame &f, float cx, float cy, float r, lo
     ImVec2 c = f.p(cx, cy);
     float rs = r * f.s();
     if (a && a->tex.srv) {
-        dl->AddImageRounded((ImTextureID)(intptr_t)a->tex.srv, ImVec2(c.x - rs, c.y - rs), ImVec2(c.x + rs, c.y + rs),
+        dl->AddImageRounded(OS_TEX(a->tex.srv), ImVec2(c.x - rs, c.y - rs), ImVec2(c.x + rs, c.y + rs),
                             ImVec2(0, 0), ImVec2(1, 1), IM_COL32(255, 255, 255, (int)(255 * alpha)), rs);
     } else {
         dl->AddCircleFilled(c, rs, with_alpha(avatar_colour(id, name), alpha), 24);

@@ -585,7 +585,7 @@ void fw_image_fade(ImDrawList *dl, const Frame &f, const Tex &t, float x, float 
 {
     ImU32 cl = with_alpha(tint, a_left * ((tint >> IM_COL32_A_SHIFT) & 0xFF) / 255.0f);
     ImU32 cr = with_alpha(tint, a_right * ((tint >> IM_COL32_A_SHIFT) & 0xFF) / 255.0f);
-    dl->PushTextureID((ImTextureID)(intptr_t)t.srv);
+    dl->PushTexture(ImTextureRef(OS_TEX(t.srv)));
     dl->PrimReserve(6, 4);
     ImDrawIdx i0 = (ImDrawIdx)dl->_VtxCurrentIdx;
     dl->PrimWriteIdx(i0); dl->PrimWriteIdx((ImDrawIdx)(i0 + 1)); dl->PrimWriteIdx((ImDrawIdx)(i0 + 2));
