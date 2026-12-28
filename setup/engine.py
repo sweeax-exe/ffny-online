@@ -878,20 +878,22 @@ class Engine:
             missing.insert(0, 'a C compiler (clang)')
         if missing:
             return 'missing ' + ', '.join(missing)
-        # One probe for the three libraries the game links and their headers.
+        # One probe for the libraries the game links and their headers (curl and OpenSSL: online play).
         probe = self.version_root / 'toolchain-check'
         probe.mkdir(parents=True, exist_ok=True)
         (probe / 'check.c').write_text(
             '#include <SDL3/SDL.h>\n#include <vulkan/vulkan.h>\n#include <shaderc/shaderc.h>\n'
-            'int main(void) { SDL_GetVersion(); shaderc_compiler_release(0);\n'
+            '#include <curl/curl.h>\n#include <openssl/evp.h>\n'
+            'int main(void) { SDL_GetVersion(); shaderc_compiler_release(0); curl_version(); EVP_sha256();\n'
             '  return (int)vkGetInstanceProcAddr(0, "vkCreateInstance") == 0; }\n', encoding='utf-8')
         try:
-            self.run([compiler, '-o', probe / 'check', probe / 'check.c', '-lSDL3', '-lvulkan', '-lshaderc_shared'],
+            self.run([compiler, '-o', probe / 'check', probe / 'check.c', '-lSDL3', '-lvulkan', '-lshaderc_shared',
+                      '-lcurl', '-lcrypto'],
                      log_output=True)
         except SetupError as ex:
             if ex.code == 6:
                 raise
-            return 'the SDL3, Vulkan or shaderc development files are missing'
+            return 'the SDL3, Vulkan, shaderc, curl or OpenSSL development files are missing'
         self.env.setdefault('CC', compiler)
         return None
 

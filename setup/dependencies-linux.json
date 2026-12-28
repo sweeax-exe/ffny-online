@@ -26,7 +26,8 @@
       "shaderc",
       "vulkan-headers",
       "vulkan-icd-loader",
-      "openssl"
+      "openssl",
+      "curl"
     ]
   }
 }
