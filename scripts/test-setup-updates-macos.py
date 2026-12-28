@@ -75,7 +75,7 @@ def main():
         receipt=json.loads((app/'installed.json').read_text());expected=json.loads((package/'manifest.json').read_text())['version']
         assert receipt['version']==expected and not (app/'.setup-transaction').exists()
         marker=data/'launcher-marker.txt';marker.unlink(missing_ok=True)
-        launcher=app/'Def Jam Recompiled.app/Contents/MacOS/DefJamLauncher'
+        launcher=app/'FFNY Online.app/Contents/MacOS/DefJamLauncher'
         subprocess.run([launcher],check=True)
         lines=marker.read_text().splitlines();assert lines==[expected,str(data),receipt['source']],lines
         reports.append(dict(case=label,version=expected,exit_code=result.returncode,seconds=round(time.time()-started,2),actual_launcher=lines,source=receipt['source']))

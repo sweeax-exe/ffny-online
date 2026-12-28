@@ -433,7 +433,7 @@ def test_macos_launcher_bundle_shortcuts_follow_the_choices_and_stay_in_the_home
     assert any('--make-alias' in call for call in calls) == desktop
     receipt = json.loads((setup.install / 'installed.json').read_text())
     assert str(applications) in receipt['shortcuts']
-    assert (str(home / 'Desktop' / 'Def Jam Recompiled') in receipt['shortcuts']) == desktop
+    assert (str(home / 'Desktop' / 'FFNY Online') in receipt['shortcuts']) == desktop
     assert str(bundle) in capsys.readouterr().out
     assert not (setup.install / 'installed.ini').exists()
 
@@ -469,7 +469,7 @@ def test_macos_uninstall_removes_only_recorded_shortcuts_that_still_name_this_in
     (setup.data / 'settings.ini').write_text('keep')
     engine.uninstall(setup.install)
     assert mine.is_dir()                      # not ours any more: left alone
-    assert not (home / 'Desktop/Def Jam Recompiled').exists()
+    assert not (home / 'Desktop/FFNY Online').exists()
     assert not (setup.install / engine.LAUNCHER_BUNDLE).exists()
     assert (setup.data / 'settings.ini').read_text() == 'keep'
 
