@@ -64,16 +64,16 @@ def source_allowed(name, toolkit=False):
 # The part of branding/ each platform's setup uses at install time: the Windows game build embeds the
 # .ico and its launcher shows the logo, the background with its blurred copy for the glass, and the
 # Anton display font (src/hooks/pc_launcher.cpp, pc_ui.cpp), the POSIX game build the
-# window icon, and the Linux setup also installs the 256 px icon, shows the 128 px one in its wizard and
-# places the Steam artwork. The rest (masters, macOS icons, previews) is for the repository, and a
+# window icon, and the Linux setup also installs the 256 px icon and places the Steam artwork. The rest (masters, macOS icons, previews) is for the repository, and a
 # payload that carried it would be megabytes larger.
 BRANDING_FOR = {
     'windows-x64': ('branding/icon/defjam.ico', 'branding/steam/hero.png', 'branding/fan/steam/logo.png',
                     'ffny-branding/logo-512.png', 'ffny-branding/ffny.ico', 'ffny-branding/launcher-bg.jpg',
                     'ffny-branding/launcher-bg-blur.jpg', 'ffny-branding/fonts/'),
     'macos-arm64': ('branding/icon/window/window-128-macos.rgba',),
-    'linux-x64': ('branding/icon/window/window-128.rgba', 'branding/icon/png/defjam-128.png',
-                  'branding/icon/png/defjam-256.png', 'branding/steam/', 'branding/fan/steam/'),
+    'linux-x64': ('branding/icon/window/window-128.rgba', 'branding/steam/', 'branding/fan/steam/',
+                  'ffny-branding/logo-512.png', 'ffny-branding/icon-256.png', 'ffny-branding/launcher-bg.jpg',
+                  'ffny-branding/launcher-bg-blur.jpg', 'ffny-branding/fonts/'),
 }
 
 
@@ -183,15 +183,14 @@ def stage_macos(args, staging, source, toolkit):
 
 
 def stage_linux(args, staging, source, toolkit):
-    """Python (with Tk), the wheels, the wizard, the engine and the launcher template; no binaries."""
+    """Python, the wheels, the engine, the launcher script, the compiler and the libraries the game links."""
     spec = importlib.util.spec_from_file_location('linux_payload', ROOT / 'scripts/linux_payload.py')
     linux = importlib.util.module_from_spec(spec)
     spec.loader.exec_module(linux)
     cache = args.cache / 'linux'
     cache.mkdir(parents=True, exist_ok=True)
     provenance = linux.stage(staging, cache)
-    # The launcher and overlay are drawn with Dear ImGui, built from this source with the game:
-    # the build container has no network.
+    # The launcher and overlay are drawn with Dear ImGui, built from this source with the game.
     provenance.append(stage_imgui_source(args, source))
     (staging / 'licenses').mkdir(exist_ok=True)
     notice = staging / 'python/lib' / next(p.name for p in (staging / 'python/lib').iterdir()

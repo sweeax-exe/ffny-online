@@ -150,8 +150,7 @@ def test_each_platforms_payload_carries_only_the_branding_it_uses():
     assert 'branding/icon/defjam.ico' in wanted('windows-x64')
     assert 'branding/icon/window/window-128-macos.rgba' in wanted('macos-arm64')
     linux = wanted('linux-x64')
-    for name in ('branding/icon/window/window-128.rgba', 'branding/icon/png/defjam-128.png',
-                 'branding/icon/png/defjam-256.png', 'branding/steam/hero.png', 'branding/steam/icon.png',
+    for name in ('branding/icon/window/window-128.rgba', 'branding/steam/hero.png', 'branding/steam/icon.png',
                  'branding/fan/steam/portrait.png', 'branding/fan/steam/wide.png', 'branding/fan/steam/logo.png'):
         assert name in linux
     # ...the repository-only files are not, and a payload outside branding/ is unfiltered.

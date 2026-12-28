@@ -1,22 +1,22 @@
 #!/usr/bin/env python3
-"""Assemble the app's Linux AppImage from the built program and the setup payload.
+"""Assemble the Linux setup's AppImage from the built window and the setup payload.
 
-    python scripts/package-appimage.py --program build/app-linux/defjam_app \\
-        --payload <unpacked setup payload> --out DefJamRecompiled.AppImage
+    python scripts/package-appimage.py --program build/app-linux/ffny-setup \\
+        --payload <unpacked setup payload> --out DefJamSetup.AppImage
 
 The image (a gzip squashfs, made with mksquashfs) holds:
 
-    defjam_app                   the program (scripts/build-app-linux.sh)
-    AppRun -> defjam_app         what the AppImage runtime starts
+    ffny-setup                   the program (src/app_linux, scripts/build-app-linux.sh)
+    AppRun -> ffny-setup         what the AppImage runtime starts
+    fonts/                       the window's fonts
     payload/                     the setup payload, file for file as the setup archive carries it
-    DefJamRecompiled.desktop     the name and icon desktops show for the file
-    DefJamRecompiled.png, .DirIcon -> DefJamRecompiled.png
+    FFNY-Online.desktop          the name and icon desktops show for the file
+    FFNY-Online.png, .DirIcon -> FFNY-Online.png
 
 It is appended to the AppImage type 2 runtime pinned in setup/dependencies-linux.json
 (appimage_runtime, checked by SHA-256). The program finds the payload beside itself. gzip, not
-zstd, so setup/releases.py (read_appimage) can read the image in Python, with nothing run.
-scripts/check-setup-assets.py --app then checks the result file by file against the inspected
-payload before writing the release asset DefJamRecompiled-<version>-linux-x86_64.AppImage.
+zstd, so scripts/appimage.py can read the image in Python, with nothing run. From upstream's
+scripts/package-appimage.py at 989d0f03 (MIT).
 """
 import argparse
 import importlib.util
@@ -39,7 +39,7 @@ def load(name, path):
     return module
 
 
-releases = load('package_appimage_releases', ROOT / 'setup/releases.py')
+reader = load('package_appimage_reader', ROOT / 'scripts/appimage.py')
 shared = load('package_appimage_shared', ROOT / 'scripts/macos_payload.py')
 
 # The only libraries the program may load itself: the C library's parts. SDL3 loads the display,
@@ -49,10 +49,10 @@ SYSTEM_LIBRARIES = {'libc.so.6', 'libm.so.6', 'libdl.so.2', 'libpthread.so.0', '
 
 DESKTOP = """[Desktop Entry]
 Type=Application
-Name=Def Jam Recompiled
+Name=FFNY Online
 Comment=Def Jam: Fight for NY, built on this computer from your own copy of the game
-Exec=defjam_app
-Icon=DefJamRecompiled
+Exec=ffny-setup
+Icon=FFNY-Online
 Categories=Game;
 Terminal=false
 X-AppImage-Version={version}
@@ -68,12 +68,12 @@ def needed(program):
 def check_program(program):
     data = Path(program).read_bytes()
     if data[:4] != b'\x7fELF':
-        raise ValueError('The app program is not a Linux program')
+        raise ValueError('The setup program is not a Linux program')
     if re.search(rb'sub_[0-9A-Fa-f]{8}', data) or b'recomp_dispatch' in data:
-        raise ValueError('The app program contains lifted game code')
+        raise ValueError('The setup program contains lifted game code')
     for name in needed(program):
         if name not in SYSTEM_LIBRARIES:
-            raise ValueError('The app program loads a library it does not carry: ' + name)
+            raise ValueError('The setup program loads a library it does not carry: ' + name)
 
 
 def runtime(cache):
@@ -91,16 +91,20 @@ def package(program, payload, out, cache):
     with tempfile.TemporaryDirectory() as temporary:
         appdir = Path(temporary) / 'AppDir'
         appdir.mkdir()
-        shutil.copyfile(program, appdir / 'defjam_app')
-        (appdir / 'defjam_app').chmod(0o755)
-        os.symlink('defjam_app', appdir / 'AppRun')
+        shutil.copyfile(program, appdir / reader.PROGRAM)
+        (appdir / reader.PROGRAM).chmod(0o755)
+        os.symlink(reader.PROGRAM, appdir / 'AppRun')
+        (appdir / 'fonts').mkdir()
+        for font in (payload / 'source/ffny-branding/fonts/Anton-Regular.ttf', payload / 'deps/fonts/D-DIN.ttf',
+                     payload / 'deps/fonts/D-DIN-Bold.ttf'):
+            shutil.copyfile(font, appdir / 'fonts' / font.name)
         shutil.copytree(payload, appdir / 'payload', symlinks=True)
         for path in (appdir / 'payload').rglob('*'):
             if path.is_symlink():
                 raise ValueError('The setup payload holds a link: ' + str(path))
-        (appdir / 'DefJamRecompiled.desktop').write_text(DESKTOP.format(version=manifest['version']), encoding='utf-8')
-        shutil.copyfile(ROOT / 'branding/icon/png/defjam-256.png', appdir / 'DefJamRecompiled.png')
-        os.symlink('DefJamRecompiled.png', appdir / '.DirIcon')
+        (appdir / 'FFNY-Online.desktop').write_text(DESKTOP.format(version=manifest['version']), encoding='utf-8')
+        shutil.copyfile(ROOT / 'ffny-branding/icon-256.png', appdir / 'FFNY-Online.png')
+        os.symlink('FFNY-Online.png', appdir / '.DirIcon')
         image = Path(temporary) / 'image.squashfs'
         # Root-owned, no extended attributes and fixed times: the same inputs give the same image.
         subprocess.run(['mksquashfs', str(appdir), str(image), '-comp', 'gzip', '-root-owned', '-noappend',
@@ -115,7 +119,7 @@ def package(program, payload, out, cache):
                 shutil.copyfileobj(source, target)
         pending.chmod(0o755)
         pending.replace(out)
-    releases.read_appimage(out.read_bytes())             # the shape the updater will check
+    reader.read_appimage(out.read_bytes())
     return out
 
 
