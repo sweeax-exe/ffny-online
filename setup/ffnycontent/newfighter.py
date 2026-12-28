@@ -28,7 +28,7 @@ One implementation for both sides: FFNY Studio (``ffnystudio/newfighter.py``) an
 import re
 import struct
 
-from . import fighterart, fightervoice
+from . import fighterart, fightervoice, motion, moveset
 from .sod import Sod, name_hash
 from .sodwrite import name_above
 
@@ -314,12 +314,13 @@ def picture_copies(archive, template_fe_id, fe_id, rename_inner=True, replace_ex
     return out
 
 
-def model_banks(v2ta, template_model, model):
+def model_banks(v2ta, template_model, model, bodies=None):
     """[(entry, bytes)]: the template model's camera banks in ``assets/v2ta.viv`` (``CE_109A.viv``, the entrance,
     and ``CI_109A.viv``, the intro; loaded by the model's code) copied for ``model`` with their inner entries
     renamed (``CE_109A_EYE.o`` -> ``CE_7K3A_EYE.o``) and the symbols in them. Without them a fight with the new
     model stalls in the intro with no fighters (measured 2026-11-11). ``v2ta``: anything with ``names()`` and
-    ``read(name)`` (a ``viv.Archive``); the bytes are plain archives."""
+    ``read(name)`` (a ``viv.Archive``); the bytes are plain archives. ``bodies`` {"CI_" or "CE_": poses}: the
+    body's own animation in that bank (``motion.replace_body``) instead of the template's."""
     from . import viv
     old = template_model.upper().replace("V2IP_", "")
     new = model.upper().replace("V2IP_", "")
@@ -336,6 +337,10 @@ def model_banks(v2ta, template_model, model):
         files = [(re.sub(re.escape(old), new, e.name, flags=re.I),
                   viv.unwrap(inner.raw(e)).replace(b"_" + old.encode("latin-1"), b"_" + new.encode("latin-1")))
                  for e in inner.entries]
+        if (bodies or {}).get(prefix):
+            body = ("%s%s.o" % (prefix, new)).lower()
+            files = [(n, motion.replace_body(b, prefix + new, bodies[prefix]) if n.lower() == body else b)
+                     for n, b in files]
         # laid out as every retail bank (128-byte entries, the L231 trailer; newvenue.retail_bank_layout): at
         # alignment 1 without the trailer a venue's camera bank corrupted the heap after a BLAZIN' (2026-11-15)
         out.append(("%s%s.viv" % (prefix, new), viv.build_archive(files, magic=inner.magic, align=128,
@@ -433,7 +438,9 @@ BANK_ARCHIVE = "assets/v2ta.viv"
 SCREENS_ARCHIVE = "screens/screens.viv"
 OP = "new-fighter"
 OP_KEYS = ("op", "template_fe_id", "template_model", "model", "name")
-OP_OPTIONAL = ("gameplay",)     # the fighter's own stats, styles, Blazins and voice (``gameplay_problems``)
+OP_OPTIONAL = ("gameplay", "moves", "motions")  # the fighter's own stats, styles, Blazins and voice
+#   (``gameplay_problems``); single moves swapped for other fighters' (``moveset.problems``); its own entrance and
+#   victory pose (``motion_problems``: the pack's ``MOTION_FILES``)
 MODEL_SUFFIXES = (".o", ".xsh", "_F.o")
 TEMPLATE_MODEL = re.compile(r"^V2IP_[0-9]{3}[A-Z]$")
 NEW_MODEL = re.compile(r"^V2IP_7[0-9A-Z]{2}A$")
@@ -480,14 +487,34 @@ def model_for(pack_id):
     return "V2IP_7%s%sA" % (alphabet[n % 36], alphabet[(n // 36) % 36])
 
 
-def make_op(template_fe_id, template_model, model, name, fe_id=None, gameplay=None):
+def make_op(template_fe_id, template_model, model, name, fe_id=None, gameplay=None, moves=None, motions=None):
     op = {"op": OP, "template_fe_id": int(template_fe_id), "template_model": template_model, "model": model,
           "name": name}
     if fe_id is not None:
         op["fe_id"] = int(fe_id)
     if gameplay is not None:
         op["gameplay"] = gameplay
+    if moves is not None:
+        op["moves"] = moves
+    if motions is not None:
+        op["motions"] = motions
     return op
+
+
+MOTIONS_VERSION = 1
+MOTION_FILES = {"intro": "motion/intro.ffnymot", "victory": "motion/victory.ffnymot"}
+MOTION_BANKS = {"intro": "CI_", "victory": "CE_"}
+
+
+def motion_problems(m):
+    """What is wrong with an op's ``motions`` ({"version": 1, "own": ["intro", "victory"]}: the animations the pack
+    brings, in ``MOTION_FILES``)."""
+    if not isinstance(m, dict) or set(m) != {"version", "own"} or m.get("version") != MOTIONS_VERSION:
+        return ["motions are {\"version\": %d, \"own\": [...]}" % MOTIONS_VERSION]
+    own = m["own"]
+    if not isinstance(own, list) or not own or len(set(own)) != len(own) or any(k not in MOTION_FILES for k in own):
+        return ["own names one or both of %s" % ", ".join(MOTION_FILES)]
+    return []
 
 
 def op_problems(op, allow_fe_id=False):
@@ -517,6 +544,10 @@ def op_problems(op, allow_fe_id=False):
     out += ["name: " + p for p in name_problems(op.get("name"))]
     if "gameplay" in op:
         out += ["gameplay: " + p for p in gameplay_problems(op["gameplay"])]
+    if "moves" in op:
+        out += ["moves: " + p for p in moveset.problems(op["moves"])]
+    if "motions" in op:
+        out += ["motions: " + p for p in motion_problems(op["motions"])]
     return out
 
 
@@ -572,7 +603,11 @@ def apply_op(files, op, fe_id, pictures=True, pack=None, new=False, logical=Fals
     ``logical``: a community fighter beyond the places (``fe_id`` its logical ID, ``unlimited.py``): no Character
     row; the edits end with ("logical", None, None, record) for ``unlimited.add_records``, and an own voice goes
     in under the fighter's ID (``unlimited.logical_voice_files``; the bank it is bound to speaks with it).
-    ``taken_models``: models of earlier logical fighters."""
+    ``taken_models``: models of earlier logical fighters.
+
+    An op with ``moves`` ends with ("moves", None, None, {fighter, core, swap, own}): the caller builds the own list
+    and animation bank from the player's motion files (``moveset.compose``; ``own``: the pack's own move animations,
+    ``moveset.own_file``)."""
     problems = op_problems(op, allow_fe_id=True)
     if problems:
         raise FighterError(problems[0])
@@ -627,7 +662,20 @@ def apply_op(files, op, fe_id, pictures=True, pack=None, new=False, logical=Fals
     if nis is None:
         raise FighterError("%s has no %s" % (NIS_ARCHIVE, INTRO_EXTRO))
     edits.append(("replace", NIS_ARCHIVE, nis, add_taunt(files.current(NIS_ARCHIVE, nis), template, model)))
-    banks = model_banks(_View(files, BANK_ARCHIVE), template, model)
+    bodies = {}
+    for kind in (op.get("motions") or {}).get("own", ()):
+        if pack is None:
+            raise FighterError("this new fighter's own animations need the pack's files")
+        try:
+            bodies[MOTION_BANKS[kind]] = motion.read_motion(pack(MOTION_FILES[kind]))
+        except (KeyError, OSError):
+            raise FighterError("the pack has no %s" % MOTION_FILES[kind])
+        except motion.MotionError as e:
+            raise FighterError("%s: %s" % (kind, e))
+    try:
+        banks = model_banks(_View(files, BANK_ARCHIVE), template, model, bodies)
+    except motion.MotionError as e:
+        raise FighterError("animation: %s" % e)
     if len(banks) != 2:
         raise FighterError("the camera banks of %s are missing, or %s has its own already" % (template, model))
     edits += [("add", BANK_ARCHIVE, n, data) for n, data in banks]
@@ -656,7 +704,38 @@ def apply_op(files, op, fe_id, pictures=True, pack=None, new=False, logical=Fals
     if logical:
         edits.append(("logical", None, None, {"id": fe_id, "template_fe_id": template_fe_id, "name": name,
                                               "model": model, "edits": dict(words or {})}))
+    if "moves" in op:
+        animations = {}
+        for move, rel in sorted(moveset.own_moves(op["moves"]).items()):
+            if pack is None:
+                raise FighterError("this new fighter's own moves need the pack's files")
+            try:
+                animations[move] = motion.read_move(pack(rel))
+            except (KeyError, OSError):
+                raise FighterError("the pack has no %s" % rel)
+            except motion.MotionError as e:
+                raise FighterError("move %d: %s" % (move, e))
+        blazin = None
+        if moveset.own_blazin(op["moves"]):
+            number, rel = moveset.own_blazin(op["moves"])
+            if pack is None:
+                raise FighterError("this new fighter's own Blazin needs the pack's files")
+            try:
+                blazin = (number, motion.read_move(pack(rel)))
+            except (KeyError, OSError):
+                raise FighterError("the pack has no %s" % rel)
+            except motion.MotionError as e:
+                raise FighterError("the own Blazin: %s" % e)
+        edits.append(("moves", None, None, {"fighter": fe_id, "swap": moveset.swaps(op["moves"]),
+                                            "core": fights_as(op, rows[template_fe_id]["core_id"]),
+                                            "own": animations, "blazin": blazin}))
     return edits
+
+
+def fights_as(op, template_core):
+    """The coreID whose moves the op's fighter starts from: its template's, or its style combination's."""
+    n = moveset_of((op.get("gameplay") or {}).get("styles"))
+    return ARCHETYPE_FIRST + n if n else template_core
 
 
 # -- the fighter's own gameplay (stats, fighting styles, Blazins) ---------------------------------------------------
