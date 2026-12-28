@@ -6084,9 +6084,10 @@ void draw_room(ImDrawList *dl, const Frame &f, const Pad &pad, const NetRoom &r)
         if (mouse_click(f, cx, cy, cw, ch)) kick_click = s;
     }
     // who watches (spectator mode), on the hints' line at the right
-    if (r.spectator_count > 0) {
+    if (r.spectator_count > 0 || r.watchers > 0) {
         std::string line = "WATCHING:";
         for (int i = 0; i < r.spectator_count; i++) line += std::string(i ? ", " : " ") + r.spectators[i];
+        if (r.watchers > r.spectator_count) line = "WATCHING: " + std::to_string(r.watchers);     // more than are named
         float size = fit_size(f, g_title, 11, line.c_str(), 250);
         text(dl, f, g_title, size, 590, 396, GREY, line.c_str(), RIGHT, 0.6f);
     }

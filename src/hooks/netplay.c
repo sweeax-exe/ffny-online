@@ -410,7 +410,7 @@ void netplay_crowd_update(void) { sub_00081170(); }
 #define WINNER_VOID   0xFEu
 #define T_FEEDGET     0x4B      /* late watching (netplay_late_watch.h; relay feed.go): a watcher asks for a running fight's steps */
 #define T_FEED        0x4C
-#define T_LEAVEFIGHT  0x4D      /* leaving a fight for the room (netplay_leave_fight.h; relay leavefight.go) */
+#define T_LEAVEFIGHT  0x4F      /* leaving a fight for the room (netplay_leave_fight.h; relay leavefight.go) */
 #define T_LEAVESTATE  0x4E
 #define TSET_RETRY_MS 2000      /* TJOIN again while no answer came (the relay asks the account service) */
 #define TSET_TRIES    15
@@ -564,8 +564,11 @@ uint32_t netplay_client_caps(void)
                                  * sends a voided game's RESULT as WINNER_VOID with IT_RESULT */
 #define EXT_MODES     8u        /* build 115: COMMUNITY rooms and searches, both ways (relay fighter_modes.go) */
 #define EXT_8WAY      16u       /* 8-way rooms (5 to 8 fighters), both ways (relay eightway.go) */
+#define T_VIEWERS     0x4D      /* how many watch the room, and whether this PC is one of its viewers (netplay_late_watch.h) */
+#define EXT_HILL_FEED 128u      /* late watching in hill rooms, both ways: a WATCH to a player who joins during a fight */
+#define EXT_VIEW      64u       /* viewers, both ways: watchers past the spectators' places, from the relay's log */
 #define EXT_FEED      32u       /* late watching, both ways: the relay's log of a running fight (netplay_late_watch.h) */
-#define EXT_LEAVE     64u      /* leaving a fight for the room, both ways (netplay_leave_fight.h) */
+#define EXT_LEAVE     256u     /* leaving a fight for the room, both ways (netplay_leave_fight.h) */
 #define CAPS_EXT_TRIES 2
 #define WINNER_DRAW   0xFFu
 #define SET_MENU_MS   4000u     /* a ranked set's game: the results' Rematch menu goes back to the room by itself */
@@ -1036,6 +1039,8 @@ static struct {
     /* netplay_late_watch.h: this fight was under way when this PC came and it is not live yet; the updates of the
      * catching up run now; back in the room, ask for the WATCHLATE again */
     int spec_catch, catching, spec_rearm, spec_from_late;
+    int viewer; uint32_t view_delay;    /* this PC is a viewer of its room (T_VIEWERS), steps behind the players */
+    int view_count;                     /* how many watch the room, 0: those ROOM names */
     /* build 70, a hill room's waiting player: the watched match is a hill fight run here (hill_watch); it is
      * being left for the hill screen (hill_leave: this PC is called, the fight is over, START, the next
      * fight came), since hill_leave_at; the fight whose WATCH is not run again (START took this PC back
@@ -2284,7 +2289,7 @@ static void request(uint8_t type, const uint8_t *body, int len)
     if (!N.lobby || !N.have_token || len < 0 || len > (int)sizeof(b) - 14) return;
     if (type == T_CREATE || type == T_JOIN || type == T_SPECTATE || type == T_QUICK || type == T_CREWJOIN ||
         type == T_RANKED)
-        N.left_room[0] = 0;     /* into a room again (maybe the one just left): its ROOM counts */
+        N.left_room[0] = 0, N.viewer = N.view_count = 0;   /* into a room again (maybe the one just left): its ROOM counts */
     n = header(b, type);
     memcpy(b + n, N.token, 8); n += 8;
     if (len) memcpy(b + n, body, (size_t)len);
@@ -2931,6 +2936,10 @@ static void feed_reset(void);
 static void feed_tick(ULONGLONG now);
 static void on_feed(const uint8_t *b, int len);
 static int feed_offered(void);
+static int viewer_here(void);
+static int viewer_feed_ended(void);
+static int viewer_buffer_steps(uint32_t s);
+static void on_viewers(const uint8_t *b, int len);
 static void spec_sum_put(int from, uint32_t match, uint32_t step, uint32_t hash);
 static void spec_sums_due(uint32_t s);
 static void spec_catch_begin(uint32_t match);
@@ -3038,7 +3047,7 @@ static void spec_remote_hash(int from, const NetCheck *in)
 {
     unsigned k;
     if (from < 0 || from >= MAXP || !in->step || in->step % HASH_EVERY) return;
-    if (N.spec_late || N.spec_catch) spec_sum_put(from, in->match, in->step, in->hash);
+    if (N.watching && feed_offered()) spec_sum_put(from, in->match, in->step, in->hash);
     k = (in->step / HASH_EVERY) % SPEC_HASHES;
     g_spec_rh[from][k] = *in;
     spec_compare(k);
@@ -4506,6 +4515,7 @@ static void on_room(const uint8_t *b, int len)
     if (NETPLAY_IS_HILL(v.settings.mode) && N.roomv.in_room && !memcmp(N.roomv.code, v.code, 6))
         v.hill = N.roomv.hill;
     if (N.watching && N.match_live && N.roomv.in_room && N.roomv.phase == 2 && v.phase != 2) InterlockedExchange(&g_spec_room_over, 1);
+    if (N.view_count > v.watchers) v.watchers = N.view_count;       /* the viewers are not named (T_VIEWERS) */
     N.roomv = v;
     N.slot = v.you;
     {   /* created fighters: a slot nobody holds any more has no record */
@@ -5266,8 +5276,8 @@ static void on_start_as(const uint8_t *b, int len, int watching)
                     watching ? "the next fight's WATCH" : "this PC's START");
         }
     }
-    if (N.lobby && watching && !late && N.watching && N.match_live && N.spec_from_late && !N.spec_late && !N.spec_results && !N.spec_menu) {
-        /* late watching: the next fight came while the one this PC came late to loads or runs here: the same */
+    if (N.lobby && watching && !late && N.watching && N.match_live && feed_offered() && !N.spec_late && !N.spec_results && !N.spec_menu) {
+        /* late watching: the next fight came while this PC, behind the players, still runs or loads the last: the same */
         deferred = leaving = 1;
         fprintf(stderr, "[NETPLAY] late watching: the next match's WATCH while the last fight still runs here: leaving it first\n");
     }
@@ -5907,6 +5917,9 @@ static void on_packet(const uint8_t *b, int len)
     case T_WATCHLATE:   /* spectator mode: a match that runs already; this PC watches its next fight */
         if (N.lobby && !NETPLAY_IS_HILL(N.roomv.settings.mode) && SPECTATOR_HERE()) on_start_as(b + 6, len - 6, 2);
         break;
+    case T_VIEWERS:
+        if (N.lobby) on_viewers(b + 6, len - 6);
+        break;
     case T_FEED:        /* late watching: the steps this PC missed */
         if (N.lobby) on_feed(b + 6, len - 6);
         break;
@@ -6328,7 +6341,7 @@ static DWORD WINAPI net_thread(LPVOID unused)
                                    (getenv("RECOMP_TEST_NO_IT_ENFORCE") ? 0u : EXT_IT_ENFORCE) |
                                    (getenv("RECOMP_TEST_NO_MODES") ? 0u : EXT_MODES) |
                                    (getenv("RECOMP_TEST_NO_8WAY") ? 0u : EXT_8WAY) |
-                                   (getenv("RECOMP_TEST_NO_FEED") ? 0u : EXT_FEED) |
+                                   (getenv("RECOMP_TEST_NO_FEED") ? 0u : EXT_FEED | EXT_VIEW | EXT_HILL_FEED) |
                                    (getenv("RECOMP_TEST_NO_LEAVE") ? 0u : EXT_LEAVE);
                     if (ext) { put32(cb + n, ext); n += 4; }
                 }
@@ -8577,6 +8590,20 @@ void netplay_on_main_menu(void)
 int netplay_match_abandoned(void)
 {
     if (!N.lobby || !N.match_live || N.match_seen || N.lockstep) return 0;
+    if (N.hill_leave && InterlockedExchange(&N.start_deferred, 0)) {
+        /* a watcher (a slow PC) whose last fight was still being set up here when the next START came: there is
+         * no fight to leave and no way back to the menus to wait for; the next one is set up at once */
+        N.hill_leave = N.hill_called = 0;
+        N.spec_results = 0;
+        N.spec_menu = 0;
+        N.spec_leave = N.spec_rematch = N.spec_quit = 0;
+        N.hill_quit_at = 0;
+        fprintf(stderr, "[NETPLAY] the last watched fight was not set up yet: the next one instead%s\n", N.watching ? " (watched)" : "");
+        N.start_tick = GetTickCount64();
+        become_connected();
+        automatch_request(&N.deferred_m);
+        return 1;
+    }
     end_hub_match("The other player left before the fight started.");
     toast(6000, "The other player left before the fight started.");
     fprintf(stderr, "[NETPLAY] a player left before the match was set up; it is not started\n");
@@ -9276,18 +9303,18 @@ static DWORD WINAPI autostart_thread(LPVOID unused)
                 Sleep(100);
                 continue;
             }
-            if (r.in_room && ready_spectators > 0 && r.spectator_count < ready_spectators && !N.match_live &&
+            if (r.in_room && ready_spectators > 0 && r.watchers < ready_spectators && !N.match_live &&
                 !NETPLAY_IS_HILL(r.settings.mode)) {
                 if (!told_spec) {
                     fprintf(stderr, "[NETPLAY] tests: %d of %d spectators in the room; not ready until all are\n",
-                            r.spectator_count, ready_spectators);
+                            r.watchers, ready_spectators);
                     told_spec = 1;
                 }
                 Sleep(100);
                 continue;
             }
             if (told_spec) {
-                fprintf(stderr, "[NETPLAY] tests: %d spectators watch the room; readying\n", r.spectator_count);
+                fprintf(stderr, "[NETPLAY] tests: %d spectators watch the room; readying\n", r.watchers);
                 told_spec = 0;
             }
             if (r.in_room && r.player_count >= ready_players && told_wait) {
@@ -10801,21 +10828,22 @@ static int spec_stop_pressed(void)
  * feed ends there). */
 static void spec_fill(uint32_t s)
 {
-    uint32_t want = s + (uint32_t)spec_buffer_steps();
-    ULONGLONG since = GetTickCount64();
+    int view = viewer_buffer_steps(s);
+    uint32_t want = s + (uint32_t)(view ? view : spec_buffer_steps());
+    ULONGLONG since = GetTickCount64(), limit = view ? (ULONGLONG)view * 25u : SPEC_FILL_MS;    /* 60 steps: a second, and half more */
     LARGE_INTEGER t0, t1;
     int full = 0;
     if (!g_spec_play.fill_due || want == s) return;
     g_spec_play.fill_due = 0;
     if (N.fighting_seen && MEM32(G_MATCH_PHASE) >= 2u) return;
     QueryPerformanceCounter(&t0);
-    while (N.lockstep && GetTickCount64() - since < SPEC_FILL_MS) {
+    while (N.lockstep && GetTickCount64() - since < limit) {
         int i;
         full = 1;
         EnterCriticalSection(&g_cs);
         for (i = 0; i < N.players; i++) if (!spec_entry(i, want, NULL)) full = 0;
         LeaveCriticalSection(&g_cs);
-        if (full) break;
+        if (full || viewer_feed_ended()) break;
         WaitForSingleObject(N.arrived, 4);
         if (spec_stop_pressed()) {
             fprintf(stderr, "[NETPLAY] watching: stopped with START at step %u\n", s);
@@ -10872,7 +10900,7 @@ static void spec_step(uint32_t s)
     LARGE_INTEGER t0, t1;
     int waited_long = 0, waited = 0;
     spec_own_hash(s);
-    if (N.hill_watch && s % 60 == 0 && !N.hill_leave) {
+    if (N.hill_watch && s % 60 == 0 && !N.hill_leave && !N.spec_catch) {
         /* build 70: a hill watcher far behind the fighters (a slow load, a slow PC) drops to the hill screen:
          * the next fight is called before it sees this one end */
         uint32_t ahead = 0;
@@ -13037,12 +13065,13 @@ static void hill_leave_tick(void)
             SetEvent(N.arrived);
         }
         if (!N.start_deferred && N.watching && N.match_live && !N.match_seen) wait = "the fight still loads";
-        else if (tries > 600 || N.hill_quit_at) wait = "the fight is quit; the menus come";
+        else if (N.hill_quit_at) wait = "the fight is quit; the menus come";
+        else if (tries >= 600 && ++tries % 60) wait = "the fight screen does not take the Quit yet";     /* asked again each second */
         else {
             r = spec_quit_fight("watching the hill");
-            if (r > 0) { tries = 601; N.hill_quit_at = now; }
-            else if (r < 0 && ++tries == 600)
-                fprintf(stderr, "[NETPLAY] watching: the fight screen does not take the Quit; leaving at the summary\n");
+            if (r > 0) { tries = 0; N.hill_quit_at = now; }
+            else if (r < 0 && tries < 600 && ++tries == 600)
+                fprintf(stderr, "[NETPLAY] watching: the fight screen does not take the Quit; asked again until it does, or the summary\n");
             else if (r == 0) wait = "a screen loads";
         }
     } else if (sm >= 0x10000u && MEM32(sm + 0x24u) != 0) {

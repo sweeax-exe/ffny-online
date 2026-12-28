@@ -209,7 +209,7 @@ typedef struct NetRoom {
     int player_count;
     NetRoomPlayer players[NETPLAY_ROOM_SLOTS];
     NetHill hill;                   /* King of the Hill and FFA rotation rooms only */
-    int watchers;                   /* how many watch (spectators names the first of them) */
+    int watchers;                   /* how many watch, viewers too (relay viewers.go); spectators names the first of them */
     int spectator_count;            /* spectator mode: who watches (relays with NETPLAY_CAP_SPECTATE) */
     char spectators[NETPLAY_MAX_SPECTATORS][25];
     char error[96];                 /* the last refusal, "" if none */

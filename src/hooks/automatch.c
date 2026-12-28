@@ -270,6 +270,10 @@ static void run_sequence(void)
     netplay_lineup_agree(&g_req);       /* build 95: a fighter a player has no row for plays its template or Doc */
     if (netplay_match_abandoned()) {     /* the other player left while this PC got here */
         g_running = 0;
+        if (g_armed) {      /* and the next match came meanwhile: still on the menu, it settles again */
+            g_on_menu = 1;
+            g_quiet = g_ticks = 0;
+        }
         return;
     }
     difficulty_for_online(m->count > 4 && !netplay_active() ? m->cpu_level : -1);

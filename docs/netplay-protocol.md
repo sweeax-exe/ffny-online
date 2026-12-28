@@ -465,6 +465,12 @@ Same header and version; a relay without it drops `SPECTATE` silently.
   into the slots, `u32` that player's checksum}; then to the end blocks {`u32` first step, `u8` steps, `u16` bytes, the
   entries: slot by slot, each entry against the one before, the first against zeros: `0x80|n` n equal ones, else a mask of
   changed groups of 8 bytes and per group a mask of changed bytes and those bytes}. Only to a room's spectators.
+- **Extension bit 6 (`64`, `EXT_VIEW`)**, both ways, with bit 5: a `SPECTATE` of a room whose spectator places are taken
+  makes a viewer instead of `ERROR 2`. `VIEWERS` (0x4D, relay -> client): `u16` how many watch the room (0: those `ROOM`
+  names), `u8` 1 for a viewer, `u16` how far behind the players a viewer plays, ms. A viewer gets everything a spectator
+  gets but the players' `P_STEPS`, `P_HASH` and voice; it asks for the steps with `FEEDGET`.
+- **Extension bit 7 (`128`, `EXT_HILL_FEED`)**, both ways, with bit 5: a player who joins a hill room during a fight gets
+  its `WATCH` and may ask with `FEEDGET`.
 - A Rematch the players choose on their results runs on in the same relay match (no new `START`),
   so the watchers get its entries too. Since build 47 a client that sends `CAPS` bit 6 (`64`, client
   only, not answered) also gets, as a watcher, the players' `P_REMATCH` (8: `u32` START seed, `u32`

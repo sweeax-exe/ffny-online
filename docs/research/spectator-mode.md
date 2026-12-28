@@ -242,7 +242,46 @@ restart: the bit is not answered to games that connect from then on, no log is k
 - Ranked rooms; spectators in the room list (`ROOMS` shows players only); talking spectators.
 - (Leaving mid-fight in one press: START, since build 47.)
 
-## 10. Decisions for the owner
+## 10. Viewers: many watchers of one room
+
+Every spectator costs a copy of each of the players' packets (section 6), sent with the players' own. So a room takes few
+of them. Whoever comes when those places are taken, with a game that knows how, is a **viewer** (`relay/viewers.go`,
+`viewer_here` in `src/hooks/netplay_late_watch.h`): the game fetches the fight from the relay's log (section 8) twice a
+second and plays it 3 s behind the players' newest step, so a lost or late packet does not stop it. Entering during a
+fight it catches up to that distance.
+
+- The relay's code that forwards a fight never sees viewers. What they need besides the log (`ROOM`, `TSET`, `WATCH`,
+  the agreed input delay, the rematch choices, room chat, a cut player's notice) is collected and sent five times a
+  second from the log's goroutine, under one limit of bytes a second for the relay.
+- No voice. Chat as every spectator.
+- `ROOM` names the spectators only (an older game reads at most 16). `VIEWERS` carries the number of all who watch; the
+  room shows "WATCHING: 37" when they are more than it names. Players get it in the room, never in a fight.
+- Relay flags: `-viewers` (100 a room; 0 off), `-viewers-all` (300 a relay), `-viewer-delay` (3 s), `-viewer-bytes` (2 MB a
+  second), `-viewers-first` (whoever can be a viewer is one, the spectators' places stay for older games). The file
+  `late-watch-off` sends them back to the lobby.
+- Extension bit 6 (64), both ways, besides bit 5.
+
+**Measured** (2026-12-26, relay and simulated clients on one PC over loopback, `viewers_load_test.go`, two fighters at 60
+steps a second and one live spectator; four runs of 45 s each without and with 100 viewers, in turn; the PC was not idle):
+
+| | 0 viewers | 100 viewers |
+|---|---|---|
+| the fighters' forward delay, p50 | 0.16 to 0.19 ms | 0.12 to 0.15 ms |
+| p99 | 0.37 to 0.76 ms | 0.33 to 0.66 ms |
+| the longest of 5,400 | 1.2 to 5.5 ms | 0.5 to 5.2 ms |
+| relay CPU, of one core | 0.6 to 1.7 % | 2.7 to 4.6 % |
+| relay working set | 14 to 15 MB (56 in the first run) | 16 to 17 MB |
+
+All 100 viewers together got 33 kB/s and 250 packets/s (payload, without UDP/IP headers) and asked 200 times a second; none
+missed a step. A real network, and rooms with more fighters, were not measured.
+
+### Hill rooms
+
+King of the Hill and FFA rotation: a player who joins the line during a fight gets that fight's `WATCH` at once and
+catches up (extension bit 7, 128, both ways; before: from the next fight). So does a waiting player whose PC loaded the
+fight long. A call, START and the fight's end take it out of the fight as out of any watched hill fight.
+
+## 11. Decisions for the owner
 
 1. **How many spectators per room** (v1: 4, `-spectators`), and whether spectating is on at all on
    the public relays at first.

@@ -12,17 +12,31 @@
  * the clean point between two updates) runs updates without drawing and without sound, as a rollback's re-run does
  * (rollback_to), until this PC is nearly live, and it goes on as any watcher. A PC too slow for that, a log that does
  * not come and a fight that ends far ahead of it leave the fight for the room as START does, and the watching goes on
- * with the players' next fight, as before. Nothing of this is sent to the players. */
+ * with the players' next fight, as before. Nothing of this is sent to the players.
+ *
+ * A viewer (relay viewers.go; T_VIEWERS says so) is a watcher past the room's few spectator places: none of the
+ * players' packets come to it, so everything is fetched here, twice a second, and it plays view_delay steps behind
+ * the players' newest: a late or lost packet does not stop it. Its START, the agreed delay and the rematch choices
+ * come as a spectator's; catching up ends at that distance.
+ *
+ * In a hill room (EXT_HILL_FEED) a waiting player who joined during the fight gets that fight's WATCH and is hundreds of
+ * steps behind once it loaded: the same catching up, begun by hill_catch_begin. A call, START or the fight's end takes it
+ * out of the fight as out of any watched hill fight (lockstep 0, hill_leave_tick). */
 
 #define FEED_PACKETS     8          /* per FEEDGET; the relay sends at most 100 a second */
 #define FEED_AGAIN_MS    200        /* no (complete) answer: ask again */
 #define FEED_GAP_MS      300        /* a watcher that is not late: a hole in its entries this old is asked for */
 #define FEED_FRESH_MS    2000       /* a fight whose players sent nothing this long is not started late */
-#define CATCH_NEAR       20u        /* steps behind the players' newest entries: nearly live */
+#define CATCH_NEAR       (viewer_here() ? N.view_delay : 20u)   /* steps behind the players' newest entries: nearly live */
+#define FEED_VIEW_MS     500        /* a viewer that has all there is asks again after this */
+#define FEED_NONE_MS     1000       /* and after this when there is no log yet */
 #define CATCH_STEPS      16         /* updates per frame at most */
 #define CATCH_MS         11.0       /* and their time per frame */
 #define CATCH_OVER_STEPS 600u       /* the fight is over and this PC further behind than this: the next one */
+#define HILL_CATCH_FROM  300u       /* a hill fight's watcher this far behind catches up */
 #define CATCH_WINDOW_MS  5000u      /* the pace is judged this often */
+#define LAG_STEPS        600u       /* a watcher further behind than this ... */
+#define LAG_MS           60000u     /* ... for this long: caught up again, or on to the players' newest fight */
 #define CATCH_LEFT_S     120.0      /* longer to go than this at that pace: too slow */
 
 #define SPEC_SUMS (SPEC_CHUNK * SPEC_CHUNKS / HASH_EVERY + 1u)
@@ -32,7 +46,7 @@ static struct {
     uint32_t match, next;           /* the fight asked for (0 none), its first step that is not here */
     uint32_t end;                   /* the log's last step */
     ULONGLONG asked, next_at;       /* the last FEEDGET; when `next` last moved */
-    int got, none;                  /* FEED packets since; the relay has no log of it */
+    int got, none, ended;           /* FEED packets since; the relay has no log of it; the log is complete */
     uint32_t skip;                  /* a fight given up: not started late again */
     int skipping;                   /* that one is what the players are in */
     unsigned asks, packets, bytes, bad;
@@ -49,6 +63,39 @@ static DWORD g_catch_tid;
 int netplay_catching_up(void) { return N.catching && GetCurrentThreadId() == g_catch_tid; }
 
 static int feed_offered(void) { return N.relay_caps > 0 && (N.relay_ext & EXT_FEED) != 0; }
+
+static int viewer_here(void) { return N.viewer && SPECTATOR_HERE(); }
+
+/* The relay's T_VIEWERS: u16 watchers of the room, u8 this PC is a viewer, u16 how far behind it plays (ms). */
+static void on_viewers(const uint8_t *b, int len)
+{
+    int you, ms;
+    if (len < 5) return;
+    you = b[2] & 1;
+    ms = b[3] | b[4] << 8;
+    EnterCriticalSection(&g_cs);
+    if (you && !N.viewer) fprintf(stderr, "[NETPLAY] watching as a viewer: from the relay's log, %d ms behind the players\n", ms);
+    N.view_count = b[0] | b[1] << 8;
+    if (N.roomv.in_room) {
+        int all = N.view_count > N.roomv.spectator_count ? N.view_count : N.roomv.spectator_count;
+        if (N.roomv.watchers != all) N.roomv.version++;
+        N.roomv.watchers = all;
+    }
+    N.viewer = you;
+    N.view_delay = (uint32_t)(ms < 500 ? 500 : ms > 20000 ? 20000 : ms) * 60u / 1000u;
+    LeaveCriticalSection(&g_cs);
+}
+
+/* The steps a viewer wants past step s before it plays on: its whole distance at the fight's start, a second after a
+ * stop. 0: not a viewer. */
+static int viewer_buffer_steps(uint32_t s)
+{
+    if (!viewer_here()) return 0;
+    return s <= (uint32_t)N.delay + 1u ? (int)N.view_delay : 60;
+}
+
+static int viewer_feed_ended(void) { return viewer_here() && g_feed.ended; }
+
 
 static int spec_no_log(void)        /* the fight under way will not be shown: no log of it, or given up */
 {
@@ -99,8 +146,8 @@ static void feed_tick(ULONGLONG now)
 {
     uint8_t b[6 + 8 + 4 + 4 + 1];
     uint32_t match = 0, live = 0xFFFFFFFFu, from;
-    int i, n, late = N.spec_late, players = N.players < MAXP ? N.players : MAXP;
-    if (!N.watching || N.hill_watch || !feed_offered() || !N.have_token || players < 1) return;
+    int i, n, late = N.spec_late, players = N.players < MAXP ? N.players : MAXP, view = viewer_here();
+    if (!N.watching || !feed_offered() || !N.have_token || players < 1) return;
     EnterCriticalSection(&g_cs);
     if (late) {
         uint32_t cur = 0, f;
@@ -114,16 +161,25 @@ static void feed_tick(ULONGLONG now)
     } else {
         match = N.spec_catch ? g_feed.match : N.lockstep && N.step ? N.match : 0;
     }
-    if (!match) { LeaveCriticalSection(&g_cs); return; }
+    if (!match && !(view && late)) { LeaveCriticalSection(&g_cs); return; }     /* 0: whichever runs now */
     if (match != g_feed.match) {
         g_feed.match = match;
         g_feed.next = 1;
         g_feed.next_at = now;
         g_feed.end = 0;
         g_feed.asked = 0;
-        g_feed.none = 0;
+        g_feed.none = g_feed.ended = 0;
     }
-    for (;;) {
+    if (view) {
+        /* asked again at once while there is more, after a while for what is new, and until the fight's log is there */
+        ULONGLONG wait = g_feed.none || !match ? FEED_NONE_MS : g_feed.next > g_feed.end ? FEED_VIEW_MS :
+                         g_feed.got >= FEED_PACKETS ? 0 : FEED_AGAIN_MS;
+        if (now - g_feed.asked < wait || (g_feed.ended && g_feed.next > g_feed.end)) {
+            LeaveCriticalSection(&g_cs);
+            return;
+        }
+    }
+    while (match) {
         for (i = 0; i < players && spec_has(i, g_feed.next, match); i++) {}
         if (i < players) break;
         g_feed.next++;
@@ -134,13 +190,13 @@ static void feed_tick(ULONGLONG now)
         else if (g_steps_last[i] < live) live = g_steps_last[i];
     if (live < g_feed.end) live = g_feed.end;       /* the log goes on past what came here (a short cut) */
     from = g_feed.next;
-    if (from > live || g_feed.none || from >= SPEC_CHUNK * SPEC_CHUNKS ||
+    if (from >= SPEC_CHUNK * SPEC_CHUNKS || (!view && (from > live || g_feed.none ||
         (!late && !N.spec_catch && now - g_feed.next_at < FEED_GAP_MS) ||
-        (now - g_feed.asked < FEED_AGAIN_MS && g_feed.got < FEED_PACKETS)) {
+        (now - g_feed.asked < FEED_AGAIN_MS && g_feed.got < FEED_PACKETS)))) {
         LeaveCriticalSection(&g_cs);
         return;
     }
-    if (!g_feed.asks++) fprintf(stderr, "[NETPLAY] late watching: asking the relay for fight %08X from step %u (live at %u)\n", match, from, live);
+    if (!g_feed.asks++ && match) fprintf(stderr, "[NETPLAY] late watching: asking the relay for fight %08X from step %u (live at %u)\n", match, from, live);
     g_feed.asked = now;
     g_feed.got = 0;
     LeaveCriticalSection(&g_cs);
@@ -167,15 +223,32 @@ static void on_feed(const uint8_t *b, int len)
     for (i = 0; i < n; i++) pos[i] = p[i] < ROOMSLOTS ? N.pos_of_slot[p[i]] : -1;
     p += n;
     EnterCriticalSection(&g_cs);
-    if (match != g_feed.match) { LeaveCriticalSection(&g_cs); return; }
+    if (viewer_here() && N.spec_late && !g_feed.match && !(b[8] & 3) && match != g_feed.skip && n >= N.players) {
+        for (i = 0; i < n; i++) if (pos[i] >= 0 && pos[i] < MAXP) g_steps_match[pos[i]] = match;   /* the fight that runs now */
+        g_feed.match = match;
+        g_feed.next = 1;
+    }
+    if (match != g_feed.match || !match) { LeaveCriticalSection(&g_cs); return; }
     g_feed.got++;
     g_feed.packets++;
     g_feed.bytes += (unsigned)len;
     if (b[8] & 2) {                 /* the relay has no log of it (switched off, too long) */
-        if (!g_feed.none) fprintf(stderr, "[NETPLAY] late watching: the relay has no log of fight %08X\n", match);
+        if (!g_feed.none && !viewer_here()) fprintf(stderr, "[NETPLAY] late watching: the relay has no log of fight %08X\n", match);
         g_feed.none = 1;
         LeaveCriticalSection(&g_cs);
         return;
+    }
+    if (viewer_here()) {            /* what the players' own packets say to a spectator */
+        g_feed.none = 0;
+        g_feed.ended = b[8] & 1;
+        for (i = 0; i < n; i++) {
+            if (pos[i] < 0 || pos[i] >= MAXP) continue;
+            if (g_steps_match[pos[i]] != match || get32(b + 9) > g_steps_last[pos[i]]) {
+                g_steps_match[pos[i]] = match;
+                g_steps_last[pos[i]] = get32(b + 9);
+                g_steps_at[pos[i]] = GetTickCount64();
+            }
+        }
     }
     if (get32(b + 9) > g_feed.end) g_feed.end = get32(b + 9);
     h = *p++;
@@ -206,6 +279,12 @@ static void spec_catch_stop(const char *why, const char *say)
     fprintf(stderr, "[NETPLAY] late watching: given up at step %u, the players at %u (%s; %u updates in %.0f ms)\n", N.step,
             g_catch.live, why, g_catch.updates, g_catch.ms);
     N.spec_catch = 0;
+    if (N.hill_watch) {
+        InterlockedExchange(&N.lockstep, 0);
+        hill_stop_watching(why);
+        toast(8000, "%s The next fight shows on your screen again.", say);
+        return;
+    }
     N.spec_rearm = 1;
     EnterCriticalSection(&g_cs);
     g_feed.skip = N.match;
@@ -268,6 +347,64 @@ static void spec_catch_run(uint32_t steps, double budget)
     if (N.step - first > g_catch.most) g_catch.most = N.step - first;
 }
 
+/* Game thread: a watched hill fight this PC is far behind of (it joined during it, or loaded long), once per fight. */
+static void hill_catch_begin(void)
+{
+    static uint32_t begun;
+    uint32_t live = 0xFFFFFFFFu;
+    int i;
+    if (N.spec_catch || N.step < 1u || begun == N.match || !feed_offered() || N.hill_leave || !N.lockstep) return;
+    EnterCriticalSection(&g_cs);
+    for (i = 0; i < N.players && i < MAXP; i++)
+        if (g_steps_match[i] != N.match) live = 0;
+        else if (g_steps_last[i] < live) live = g_steps_last[i];
+    if (live > N.step + HILL_CATCH_FROM && g_feed.match == N.match && !g_feed.none) {
+        begun = N.match;
+        memset(&g_catch, 0, sizeof(g_catch));
+        N.spec_catch = 1;
+    }
+    LeaveCriticalSection(&g_cs);
+}
+
+/* Game thread, a watched fight that is not being caught up with: a PC too slow to follow falls behind more with every
+ * fight of a set. After LAG_MS it catches up (without drawing), or, the players being in a later fight, leaves this one
+ * and comes back late to that one. */
+static void spec_lag(ULONGLONG now)
+{
+    static ULONGLONG since, seen;
+    static unsigned limit;
+    uint32_t live = 0xFFFFFFFFu, mine = 0;
+    int i, newer = 0, have_log;
+    if (!N.lobby || !N.watching || N.hill_watch || !N.match_live || !N.lockstep || N.step < 1u || !feed_offered()) return;
+    if (!limit) limit = getenv("RECOMP_TEST_LAG_MS") ? (unsigned)atoi(getenv("RECOMP_TEST_LAG_MS")) : LAG_MS;
+    if (now - seen > 60000) since = 0;          /* another room, another evening */
+    seen = now;
+    EnterCriticalSection(&g_cs);
+    for (i = 0; i < N.players && i < MAXP; i++) {
+        if (g_steps_match[i] != N.match) {
+            if (!mine) mine = spec_fight_of(N.match);
+            if (mine && spec_fight_of(g_steps_match[i]) > mine) newer = 1;
+            live = 0;
+        } else if (g_steps_last[i] < live) live = g_steps_last[i];
+    }
+    have_log = g_feed.match == N.match && !g_feed.none;
+    if (have_log && live < g_feed.end) live = g_feed.end;
+    LeaveCriticalSection(&g_cs);
+    if (!newer && live <= N.step + LAG_STEPS) { since = 0; return; }
+    if (!since) since = now;
+    if (now - since < limit || (!newer && !have_log)) return;
+    if (N.fighting_seen && MEM32(G_MATCH_PHASE) >= 2u) return;      /* decided: its end first */
+    since = 0;
+    if (newer) {
+        memset(&g_catch, 0, sizeof(g_catch));
+        g_catch.live = live;
+        spec_catch_stop("the players are in a later fight", "This PC fell behind.");
+    } else {
+        fprintf(stderr, "[NETPLAY] late watching: %u steps behind for %u s: catching up\n", live - N.step, limit / 1000u);
+        spec_catch_begin(N.match);
+    }
+}
+
 /* Game thread, once per update at its clean point, while N.spec_catch. */
 static void spec_catch_up(void)
 {
@@ -275,6 +412,8 @@ static void spec_catch_up(void)
     uint32_t live = 0xFFFFFFFFu, have, behind;
     int i, over = N.roomv.phase != 2;
     static int most = -1;
+    if (N.hill_watch) hill_catch_begin();
+    if (!N.spec_catch) spec_lag(now);
     if (!N.spec_catch) return;
     if (!N.lobby || !N.watching || !N.match_live) { N.spec_catch = 0; return; }
     if (N.match != g_feed.match || N.step < 1u) return;         /* the venue still loads */
@@ -312,7 +451,7 @@ static void spec_catch_up(void)
                 g_catch.starved, g_feed.packets, g_feed.bytes, g_feed.bad);
         N.spec_catch = 0;
         N.toast_until = 0;
-        g_spec_play.fill_due = 1;
+        g_spec_play.fill_due = !viewer_here();      /* a viewer holds more than that already */
         return;
     }
     if (now - g_catch.win_at >= CATCH_WINDOW_MS) {
