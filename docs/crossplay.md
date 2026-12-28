@@ -41,3 +41,15 @@ STATUS, ROOMLIST, PLAYERLIST and RINGS carry the same number, so that a player's
 It stands in what was padding: STATUS in the first reserved byte (offset 18 of the packet), ROOMLIST in the byte after the caps
 (23), RINGS too (22), PLAYERLIST in bits 8 to 15 of its flags word (19), which then has to have a flag set. Windows leaves it 0:
 its packets are what they were. A relay from before this change ignores or drops such a question from another system.
+
+## What has to be the same on every system
+
+Everything that changes a fight step: the arithmetic (`src/detmath`), the rules, and what a fighter's input becomes. Code
+for one system only (`#if defined(_WIN32)`) may draw, play sound or read files another way, but never change a step. The
+start countdown was such a case until 2026-12-28: it held the fighters on Windows only, and a press in the first three
+seconds parted the match. A test between two systems therefore has to press buttons from the first step on
+(`HARNESS_FIGHT_EXTRA="right:1:1200:0.7:0.4"` with `dj.py scenario online`).
+
+The room check compares the build number and 13 files that decide a fight (`k_fight_files` in `src/hooks/netplay.c`). The
+patched main menu (`<data>/override/screens/screens.viv`) is not one of them: a player with it and one without it meet and
+stay in step.
