@@ -39,7 +39,7 @@ typedef struct HttpRequest {
     int (*sink)(void *ctx, const char *data, unsigned n);   /* or each piece to this; nonzero stops */
     void *ctx;
     HttpCancel *cancel;         /* NULL: not cancelable */
-    const char *user_agent;     /* NULL: "FFNY-Online-Launcher/1" */
+    const char *user_agent;     /* NULL: "FFNY-Online-Launcher/1 (Linux; build N)" */
 } HttpRequest;
 
 /* The HTTP status, or 0 when the service could not be reached, the transfer failed or was

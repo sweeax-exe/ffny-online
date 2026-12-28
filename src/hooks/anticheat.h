@@ -33,7 +33,7 @@ int ac_json(char *json, int size, int n);
  * not fit, and nothing on Linux or under Wine. */
 int ac_device_json(char *json, int size, int n);
 /* The PC fingerprint (the same hash the reports carry as "pc") as 16 bytes, for the relay's one session
- * per PC (build 46); 0 when there is none (no MachineGuid, or not Windows). */
+ * per PC (build 46); 0 when there is none (no MachineGuid; on Linux no machine-id; macOS). */
 int ac_pc_id(uint8_t out[16]);
 
 #endif

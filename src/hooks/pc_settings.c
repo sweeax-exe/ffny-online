@@ -1313,6 +1313,9 @@ int pc_settings_init(void)
         if (wine_info_read(&wine))
             fprintf(stderr, "[SYSTEM] under Wine %s on %s %s\n", wine.version, wine.host[0] ? wine.host : "(unknown)",
                     wine.release);
+#if defined(__linux__)
+        fprintf(stderr, "[SYSTEM] the Linux build\n");
+#endif
     }
     check_started_outside_launcher(have_root);
 #if defined(_WIN32)

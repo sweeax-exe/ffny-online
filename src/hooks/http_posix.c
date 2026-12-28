@@ -3,6 +3,7 @@
 /* HTTPS on Linux and macOS through libcurl (http_posix.h). Not built on Windows. */
 #if !defined(_WIN32)
 #include "http_posix.h"
+#include "updater.h"
 #include <curl/curl.h>
 #include <pthread.h>
 #include <stdio.h>
@@ -49,6 +50,21 @@ void http_posix_cancel(HttpCancel *c)
     if (c) __atomic_store_n(&c->canceled, 1, __ATOMIC_SEQ_CST);
 }
 
+/* The game's own name, with the system and the build behind it: the account service takes any text after the prefix and
+ * can tell a Linux player's game by it (the match reports' platform). */
+static char s_agent[64];
+static pthread_once_t s_agent_once = PTHREAD_ONCE_INIT;
+static void name_agent(void)
+{
+#if defined(__APPLE__)
+    const char *system = "macOS";
+#else
+    const char *system = "Linux";
+#endif
+    snprintf(s_agent, sizeof(s_agent), "FFNY-Online-Launcher/1 (%s; build %d)", system, updater_local_build());
+}
+static const char *game_agent(void) { pthread_once(&s_agent_once, name_agent); return s_agent; }
+
 int http_posix_request(const HttpRequest *r, int *len)
 {
     CURL *c;
@@ -67,7 +83,7 @@ int http_posix_request(const HttpRequest *r, int *len)
     snprintf(url, sizeof(url), "%s://%s:%d%s", r->secure ? "https" : "http", r->host, r->port,
              r->path && r->path[0] == '/' ? r->path : "/");
     curl_easy_setopt(c, CURLOPT_URL, url);
-    curl_easy_setopt(c, CURLOPT_USERAGENT, r->user_agent ? r->user_agent : "FFNY-Online-Launcher/1");
+    curl_easy_setopt(c, CURLOPT_USERAGENT, r->user_agent ? r->user_agent : game_agent());
     curl_easy_setopt(c, CURLOPT_NOSIGNAL, 1L);
     curl_easy_setopt(c, CURLOPT_CONNECTTIMEOUT_MS, (long)(2 * connect_ms));     /* resolve + connect */
     /* WinHTTP's receive timeout is per wait: here a transfer that moves under one byte a second for

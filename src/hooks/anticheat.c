@@ -1,7 +1,8 @@
 /* SPDX-License-Identifier: GPL-3.0-or-later
  * Copyright (c) 2026 sweeax-exe (FFNY Online) */
 /*
- * Anti-cheat facts for the online match reports (anticheat.h). Windows only, like online play.
+ * Anti-cheat facts for the online match reports (anticheat.h). What follows is Windows; the Linux game sends the PC's
+ * fingerprint and the standstills only (the lower half of this file).
  *
  * Freezes: the online thread passes its loop at least every 20 ms (select() timeout). When a pass
  * comes more than AC_FREEZE_MS after the one before, the whole process stood still: suspended
@@ -390,6 +391,107 @@ int ac_json(char *json, int size, int n)
     ReleaseSRWLockExclusive(&g_lock);
     return n < size ? n : size - 1;
 }
+
+#elif defined(__linux__) && DEFJAM_ONLINE_POSIX
+
+/* The Linux game: the PC's fingerprint, so that the service's and the relay's rules per PC (one session, new accounts,
+ * bans) hold here as they do on Windows, and the standstills. No process list, no hardware values, no memory checks. */
+#include "host.h"
+#include "online_posix.h"
+
+#define AC_FREEZE_MS 2000u      /* the online thread never waits this long on its own */
+
+static SRWLOCK g_lock = SRWLOCK_INIT;
+static uint64_t g_last_tick;
+static int g_armed, g_looked;
+static uint32_t g_froze_ms, g_freezes, g_longest_ms;
+static uint8_t g_id[16];
+static int g_has_id;
+
+/* systemd's machine-id, new with every installation as MachineGuid is on Windows. Its manual asks programs to pass on
+ * only a hash made with a text of their own. Called with g_lock held. */
+static void look_at_pc(void)
+{
+    static const char *const files[] = { "/etc/machine-id", "/var/lib/dbus/machine-id" };
+    char id[40] = "", text[80];
+    uint8_t digest[32];
+    int i, k;
+    if (g_looked) return;
+    g_looked = 1;
+    for (i = 0; i < 2; i++) {
+        FILE *f = fopen(files[i], "r");
+        if (!f) continue;
+        if (!fgets(id, sizeof id, f)) id[0] = 0;
+        fclose(f);
+        for (k = 0; (id[k] >= '0' && id[k] <= '9') || (id[k] >= 'a' && id[k] <= 'f'); k++) {}
+        id[k] = 0;
+        if (k == 32) break;
+        id[0] = 0;              /* "uninitialized", or empty in a container */
+    }
+    if (id[0]) {
+        snprintf(text, sizeof text, "ffny-linux-pc:%s", id);
+        if (BCryptHash(NULL, NULL, 0, (unsigned char *)text, (unsigned)strlen(text), digest, sizeof digest) == 0) {
+            memcpy(g_id, digest, sizeof g_id);
+            g_has_id = 1;
+        }
+    }
+    memset(id, 0, sizeof id);
+    memset(text, 0, sizeof text);
+}
+
+int ac_pc_id(uint8_t out[16])
+{
+    int ok;
+    AcquireSRWLockExclusive(&g_lock);
+    look_at_pc();
+    ok = g_has_id;
+    if (ok) memcpy(out, g_id, sizeof g_id);
+    ReleaseSRWLockExclusive(&g_lock);
+    return ok;
+}
+
+void ac_match_begin(const char *key, int (*running)(void))
+{
+    (void)key; (void)running;
+    AcquireSRWLockExclusive(&g_lock);
+    g_froze_ms = g_freezes = g_longest_ms = 0;
+    g_last_tick = 0;
+    g_armed = 1;
+    look_at_pc();
+    ReleaseSRWLockExclusive(&g_lock);
+}
+
+void ac_match_end(void) {}
+void ac_tell(void) {}
+
+void ac_net_tick(uint64_t now_ms)
+{
+    uint64_t gap = g_armed && g_last_tick ? now_ms - g_last_tick : 0;
+    g_last_tick = now_ms;
+    if (gap < AC_FREEZE_MS) return;
+    AcquireSRWLockExclusive(&g_lock);
+    g_freezes++;
+    g_froze_ms += (uint32_t)gap;
+    if (gap > g_longest_ms) g_longest_ms = (uint32_t)gap;
+    ReleaseSRWLockExclusive(&g_lock);
+    fprintf(stderr, "[ANTICHEAT] the whole game stood still for %llu ms during the fight\n", (unsigned long long)gap);
+}
+
+int ac_json(char *json, int size, int n)
+{
+    char add[256], id[33] = "";
+    int i, len;
+    AcquireSRWLockExclusive(&g_lock);
+    for (i = 0; g_has_id && i < 16; i++) snprintf(id + 2 * i, 3, "%02x", g_id[i]);
+    len = snprintf(add, sizeof add, ",\"ac\":{\"froze_ms\":%u,\"freezes\":%u,\"longest_ms\":%u,\"copies\":0,\"game_copies\":0,"
+                   "\"pc\":\"%s\",\"tools\":[]}", g_froze_ms, g_freezes, g_longest_ms, id);
+    ReleaseSRWLockExclusive(&g_lock);
+    if (n < 0 || n + len >= size) return n;     /* no room: nothing, never half a field */
+    memcpy(json + n, add, (size_t)len + 1);
+    return n + len;
+}
+
+int ac_device_json(char *json, int size, int n) { (void)json; (void)size; return n; }
 
 #else
 
