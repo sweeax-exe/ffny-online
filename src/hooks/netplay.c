@@ -3579,6 +3579,24 @@ static void make_data_print(void)
             if (overridden && o < (int)sizeof(over)) o += snprintf(over + o, sizeof(over) - (size_t)o, " %s", k_own[i]);
         }
     }
+    {   /* own Blazins: every archive the list names (the game uses no other); a missing one counts as 0 */
+        uint8_t list[FM_BLAZIN_LIMIT];
+        char path[32];
+        int overridden = 0, count, k;
+        size_t size = 0;
+        FILE *f = netplay_open_fight_file(FM_BLAZIN_FILE, &overridden);
+        if (f) { size = fread(list, 1, sizeof(list), f); fclose(f); }
+        count = fighter_moves_blazin_entry(list, (uint32_t)size, -1);
+        for (k = 0; k < count; k++) {
+            int fighter = fighter_moves_blazin_entry(list, (uint32_t)size, k);
+            uint32_t p;
+            if (!fighter_moves_blazin_path(k, path, (int)sizeof(path))) continue;
+            p = file_print(path, &overridden);
+            h = mix32(h ^ p ^ mix32((uint32_t)fighter ^ 0x46425A31u));
+            if (n < (int)sizeof(text)) n += snprintf(text + n, sizeof(text) - (size_t)n, ", %s %08X", path, p);
+            if (overridden && o < (int)sizeof(over)) o += snprintf(over + o, sizeof(over) - (size_t)o, " %s", path);
+        }
+    }
     snprintf(g_data_over, sizeof(g_data_over), "%s", o ? over + 1 : "");
     g_data_print = h ? h : 1;
     fprintf(stderr, "[NETPLAY] game files %08X (%u ms): %s%s%s\n", g_data_print,

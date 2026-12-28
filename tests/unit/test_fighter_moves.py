@@ -16,7 +16,7 @@ sys.path.insert(0, str(ROOT / "setup"))
 sys.path.insert(0, str(Path(__file__).parent))
 
 import content_compose  # noqa: E402
-from ffnycontent import moveset as ms, newfighter as nf, viv  # noqa: E402
+from ffnycontent import moveset as ms, newfighter as nf, unlimited, viv  # noqa: E402
 from test_new_fighter_pack import GAME, composed, make_pack, record  # noqa: E402
 
 needs_game = pytest.mark.skipif(GAME is None, reason="needs the user's own dump")
@@ -48,6 +48,8 @@ def test_constants_match_the_game():
     text = lambda name: re.search(r'#define %s\s+"([^"]+)"' % name, h).group(1).replace("\\\\", "/")
     number = lambda name: int(re.search(r"#define %s\s+(\d+)" % name, h).group(1))
     assert (text("FM_SIDE_FILE"), text("FM_BANK_FILE")) == (ms.SIDE_FILE, ms.BANK_FILE)
+    assert text("FM_BLAZIN_FILE") == ms.BLAZIN_LIST
+    assert number("FM_MAX_FIGHTERS") >= 2 * unlimited.OWN_MAX
     assert number("FM_CORES") == ms.CORES and number("FM_LIST") == 6 * ms.ENTRIES
     assert number("FM_FIRST_BANK") == ms.FIRST_BANK
     assert len(ms.BANK_FILE) == len(ms.BANKS)       # the loader's archive name is overwritten in place
@@ -175,6 +177,16 @@ int main(int argc, char **argv)
     uint32_t n = (uint32_t)fread(d, 1, sizeof(d), f);
     int i, count = fighter_moves_parse(d, n, -1, NULL);
     fclose(f);
+    if (argc > 2) {     /* the list of own Blazins */
+        char path[24];
+        printf("%d\n", count = fighter_moves_blazin_entry(d, n, -1));
+        for (i = 0; i < count; i++)
+            printf("%d %s\n", fighter_moves_blazin_entry(d, n, i),
+                   fighter_moves_blazin_path(i, path, (int)sizeof(path)) ? path : "-");
+        printf("%d %d %d\n", fighter_moves_blazin_entry(d, n, count), fighter_moves_blazin_path(-1, path, 24),
+               fighter_moves_blazin_path(1, path, 17));
+        return 0;
+    }
     printf("%d\n", count);
     for (i = 0; i <= count; i++) {
         FighterMoves m;
@@ -200,9 +212,9 @@ def reader(tmp_path_factory):
                            capture_output=True, text=True)
     assert built.returncode == 0, built.stdout + built.stderr
 
-    def run(blob):
+    def run(blob, *more):
         (folder / "in.dat").write_bytes(blob)
-        return subprocess.run([str(exe), "in.dat"], cwd=folder, capture_output=True, text=True,
+        return subprocess.run([str(exe), "in.dat", *more], cwd=folder, capture_output=True, text=True,
                               check=True).stdout.split("\n")[:-1]
     return run
 
@@ -215,3 +227,16 @@ def test_the_game_reads_the_side_file(reader):
         assert reader(bad)[0] == "0"
     for core, number in ((0, 1000), (142, 1000), (10, 999), (10, 10000)):
         assert reader(ms.side_file([(101, core, number, bytes(64), bytes(780))])) == ["1", "-", "-"]
+
+
+def test_the_game_reads_the_list_of_own_blazins(reader):
+    class NoArchive:
+        names = staticmethod(lambda: [])
+
+    out = ms.blazin_output([(91314, {}), (101, {})], NoArchive, lambda entries, align: b"")
+    good = out.pop(ms.BLAZIN_LIST)
+    assert [f.replace("/", "\\") for f in out] == ["motion\\bz0000.viv", "motion\\bz0001.viv"]
+    assert reader(good, "b") == ["2", "101 motion\\bz0000.viv", "91314 motion\\bz0001.viv", "-1 0 0"]
+    for bad in (b"", good[:8], good[:-1], good + b"\0", b"FBZ2" + good[4:], good[:4] + bytes(4) + good[8:],
+                good[:8] + good[12:] + good[8:12], good[:8] + good[8:12] * 2):
+        assert reader(bad, "b")[0] == "0"

@@ -530,8 +530,8 @@ def output(moves, build_archive):
 # "blazin" at 0x2A0CCC: "motion/<set>.viv", "<set>.mnl", "<name>.ord/.orl"; Blazin k = names 2k (attacker, _A) and
 # 2k + 1 (the one it is done to, _B)), into the global motions 709 + n; their hit rows are the second FZUI's
 # 709 + n (the B row has the landing, +0x64). A fighter with an own Blazin gets an archive of its own,
-# motion/bzNNNN.viv (NNNN its feID): the game's Blazins with its own one's two animations rewritten, and the
-# game is given its set name when the fighter is in the match (src/hooks/fighter_moves.c).
+# motion/bzNNNN.viv (NNNN its place in ownblazins.dat): the game's Blazins with its own one's two animations
+# rewritten, and the game is given its set name when the fighter is in the match (src/hooks/fighter_moves.c).
 
 BLAZINS = 82
 BLAZIN_ROW = 709
@@ -539,9 +539,13 @@ BLAZIN_ARCHIVE = "motion/blazin.viv"
 BLAZIN_OWN_FILE = "motion/blazin.ffnymov"       # the pack's own Blazin (``motion.pack_move``: attacker, done to)
 
 
-def blazin_set(fighter):
-    """The set name of a fighter's own Blazin archive: as long as "blazin" (the game's string has that room)."""
-    return "bz%04d" % fighter
+def blazin_set(index):
+    """The set name of an own Blazin archive: as long as "blazin" (the game's string has that room)."""
+    return "bz%04d" % index
+
+
+def blazin_file(index):
+    return "motion/%s.viv" % blazin_set(index)
 
 
 def blazin_names(mnl):
@@ -552,17 +556,16 @@ def blazin_names(mnl):
     return names
 
 
-def blazin_archive(archive, lists, fighter, blazin, animations, build_archive):
-    """{path: bytes}: the fighter's own Blazin archive. ``archive``: the player's ``motion/blazin.viv`` (names(),
-    read(entry)); ``animations``: ``motion.read_move``'s [(poses, root path, landing tick)] (the attacker's, then
-    the one it is done to), each timed to the Blazin: the own landing on its B row's, the end on each animation's
-    own length."""
+def blazin_files(archive, lists, blazin, animations):
+    """{name: (.ord, .orl)}: the two animations of Blazin ``blazin`` rewritten to the fighter's own. ``archive``:
+    the player's ``motion/blazin.viv`` (names(), read(entry)); ``animations``: ``motion.read_move``'s [(poses, root
+    path, landing tick)] (the attacker's, then the one it is done to), each timed to the Blazin: the own landing on
+    its B row's, the end on each animation's own length."""
     from . import motion
     if len(animations) != 2:
         raise MovesetError("an own Blazin needs two animations (the attacker and the one it is done to)")
     by_lower = {n.lower(): n for n in archive.names()}
-    mnl = archive.read(by_lower["blazin.mnl"])
-    names = blazin_names(mnl)
+    names = blazin_names(archive.read(by_lower["blazin.mnl"]))
     impact = lists.row_ticks(BLAZIN_ROW + 2 * blazin + 1, other=True)["impact"]
     own = {}
     for name, (poses, path, own_impact) in zip(names[2 * blazin:2 * blazin + 2], animations):
@@ -571,18 +574,33 @@ def blazin_archive(archive, lists, fighter, blazin, animations, build_archive):
         length = bank.u16(bank.records[name + "_s"] + 10)
         poses, path = motion.warp(poses, path, own_impact, impact, length)
         data, links = motion.rewrite(bank, motion.move_tracks(name, poses, path))
-        own[name.lower()] = _object(bank, data, bank.root, links)
-    set_name = blazin_set(fighter)
-    out = [(set_name + ".mnl", mnl)]
-    for entry in archive.names():
-        stem, _, ext = entry.rpartition(".")
-        if entry.lower() == "blazin.mnl":
-            continue
-        if stem.lower() in own and ext.lower() in ("ord", "orl"):
-            out.append((entry, own[stem.lower()][0 if ext.lower() == "ord" else 1]))
-        else:
-            out.append((entry, archive.read(entry)))
-    return {"motion/%s.viv" % set_name: build_archive(out, align=BANK_ALIGN)}
+        own[name.lower()] = tuple(_object(bank, data, bank.root, links))
+    return own
+
+
+BLAZIN_LIST = "motion/ownblazins.dat"   # whose archives they are: the game uses, and prints for its fight files,
+#   exactly the archives of this list (src/hooks/fighter_moves.c, netplay.c)
+
+
+def blazin_output(blazins, archive, build_archive):
+    """The files of the own Blazins [(fighter number, ``blazin_files``)]: {path: bytes}, the same for the same
+    fighters in any order. ``ownblazins.dat`` is "FBZ1", the count and the fighters' numbers in order; the k-th
+    one's archive is ``blazin_file(k)`` (a player's own fighter has a number of five digits, more than the set name
+    has room for), the game's Blazins with the fighter's own files in place of theirs."""
+    blazins = sorted(blazins, key=lambda b: b[0])
+    game = [(entry, archive.read(entry)) for entry in archive.names()]
+    out = {BLAZIN_LIST: b"FBZ1" + struct.pack("<%dI" % (len(blazins) + 1), len(blazins), *(f for f, _ in blazins))}
+    for index, (_, own) in enumerate(blazins):
+        entries = [(blazin_set(index) + ".mnl", data) for entry, data in game if entry.lower() == "blazin.mnl"]
+        for entry, data in game:
+            stem, _, ext = entry.lower().rpartition(".")
+            if entry.lower() == "blazin.mnl":
+                continue
+            if stem in own and ext in ("ord", "orl"):
+                data = own[stem][0 if ext == "ord" else 1]
+            entries.append((entry, data))
+        out[blazin_file(index)] = build_archive(entries, align=BANK_ALIGN)
+    return out
 
 
 SIDE_FILE = "motion/ownmoves.dat"

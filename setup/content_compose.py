@@ -353,14 +353,15 @@ class Work:
         self.archives = {}          # path key -> [path, {entry key: [name, bytes]}, [[name, bytes]]]
         self.logical = []           # records of the fighters beyond the places (unlimited.add_records), in order
         self.moves = []             # own move lists: (fighter number, coreID, parameters, list, bank files), in order
+        self.blazins = []           # own Blazins: (fighter number, its files), in order
 
     def snapshot(self):
         return ({k: list(v) for k, v in self.loose.items()},
                 {k: [v[0], dict(v[1]), list(v[2])] for k, v in self.archives.items()}, list(self.logical),
-                list(self.moves))
+                list(self.moves), list(self.blazins))
 
     def restore(self, snap):
-        self.loose, self.archives, self.logical, self.moves = snap
+        self.loose, self.archives, self.logical, self.moves, self.blazins = snap
 
     def _archive(self, rel):
         key = rel.lower()
@@ -668,20 +669,22 @@ def add_moves(work, wanted):
     if wanted['swap'] or wanted.get('own'):
         work.moves.append((wanted['fighter'], wanted['core'])
                           + moveset.own(work.bases.read, wanted['core'], wanted['swap'], wanted.get('own')))
-    if wanted.get('blazin'):        # an own Blazin: an archive of its own (moveset.blazin_archive)
+    if wanted.get('blazin'):        # an own Blazin: an archive of its own (finish_moves)
         number, animations = wanted['blazin']
         lists = moveset.MoveLists(work.bases.read(moveset.LISTS))
-        for rel, data in moveset.blazin_archive(work.bases.archive(moveset.BLAZIN_ARCHIVE), lists, wanted['fighter'],
-                                                number, animations, viv.build_archive).items():
-            work.set_loose(rel, data)
+        work.blazins.append((wanted['fighter'], moveset.blazin_files(work.bases.archive(moveset.BLAZIN_ARCHIVE),
+                                                                     lists, number, animations)))
 
 
 def finish_moves(work, log):
-    if not work.moves:
-        return
-    for rel, data in moveset.output(work.moves, viv.build_archive).items():
-        work.set_loose(rel, data)
-    log('[compose] own moves: %d fighters' % len(work.moves))
+    if work.moves:
+        for rel, data in moveset.output(work.moves, viv.build_archive).items():
+            work.set_loose(rel, data)
+    if work.blazins:
+        for rel, data in moveset.blazin_output(work.blazins, work.bases.archive(moveset.BLAZIN_ARCHIVE),
+                                               viv.build_archive).items():
+            work.set_loose(rel, data)
+    log('[compose] own moves: %d fighters, own Blazins: %d' % (len(work.moves), len(work.blazins)))
 
 
 def write_files(folder, work, only=None):
@@ -875,7 +878,7 @@ def run_packs(bases, chosen, log, new=()):
             log('[compose] %s skipped: %s' % (p['id'], reason))
     if work.logical:
         finish_logical(work, applied, skipped, log)
-    if work.moves:
+    if work.moves or work.blazins:
         finish_moves(work, log)
     return work, applied, skipped
 
@@ -896,6 +899,7 @@ def finish_logical(work, applied, skipped, log):
                 log('[compose] %s skipped: %s' % (p['id'], error))
         work.logical = []
         work.moves = [m for m in work.moves if m[0] not in ids]
+        work.blazins = [b for b in work.blazins if b[0] not in ids]
         return
     work.set_loose(newfighter.SOD_PATH, sod)
     work.set_loose(unlimited.SIDE_FILE, side)

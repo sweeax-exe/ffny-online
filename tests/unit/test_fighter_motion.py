@@ -3,6 +3,7 @@ The bank tests need the user's own dump. docs/research/fighter-motion.md."""
 import json
 import math
 import random
+import struct
 import sys
 from pathlib import Path
 
@@ -387,21 +388,26 @@ def test_blazin_rows_give_the_landing():
 @needs_game
 def test_a_pack_with_an_own_blazin_is_composed(tmp_path):
     from ffnycontent import moveset as ms
-    pack = make_pack(tmp_path / "p", "V2IP_7A1A", "First")
-    info = json.loads((pack / "install.json").read_text(encoding="utf-8"))
-    info["ops"][0]["moves"] = {"version": 1, "blazin": {"id": 4, "file": ms.BLAZIN_OWN_FILE}}
-    (pack / "install.json").write_text(json.dumps(info), encoding="utf-8")
-    (pack / "motion").mkdir()
     attacker, victim = (wave(120, seed=7), path_of(120, 0)), (wave(120, seed=8), path_of(120))
-    (pack / ms.BLAZIN_OWN_FILE).write_bytes(mo.pack_move([attacker, victim]))
+    first, pack = make_pack(tmp_path / "q", "V2IP_7A2A", "Second"), make_pack(tmp_path / "p", "V2IP_7A1A", "First")
+    for folder in (first, pack):
+        info = json.loads((folder / "install.json").read_text(encoding="utf-8"))
+        info["ops"][0]["moves"] = {"version": 1, "blazin": {"id": 4, "file": ms.BLAZIN_OWN_FILE}}
+        (folder / "install.json").write_text(json.dumps(info), encoding="utf-8")
+        (folder / "motion").mkdir()
+        (folder / ms.BLAZIN_OWN_FILE).write_bytes(mo.pack_move([attacker, victim]))
     data = tmp_path / "data"
     data.mkdir()
-    assert content_compose.compose(data, GAME, [record(pack, "p", 1, 101)])["applied"] == ["p"]
+    # as a player's own pack plays: a number of five digits (unlimited.own_number), and a second fighter before it
+    got = content_compose.compose(data, GAME, [record(pack, "p", 1, 91314), record(first, "q", 2, 101)])
+    assert sorted(got["applied"]) == ["p", "q"], got
     assert not composed(data, ms.BANK_FILE).is_file()           # no own moves: no move bank
-    own = viv.Archive(str(composed(data, "motion/bz0101.viv")))
+    assert composed(data, ms.BLAZIN_LIST).read_bytes() == b"FBZ1" + struct.pack("<3I", 2, 101, 91314)
+    assert [f for f in got["files"] if "/bz" in f] == ["motion/bz0000.viv", "motion/bz0001.viv"]
+    own = viv.Archive(str(composed(data, "motion/bz0001.viv")))
     game = viv.Archive(str(GAME / ms.BLAZIN_ARCHIVE))
     assert len(own.names()) == len(game.names())
-    assert own.read("bz0101.mnl") == game.read("blazin.mnl")             # the same names, so the cameras match
+    assert own.read("bz0001.mnl") == game.read("blazin.mnl")             # the same names, so the cameras match
     assert own.read("N0607_A.ord") == game.read("N0607_A.ord")           # every other Blazin is the game's
     stored = mo.read_move((pack / ms.BLAZIN_OWN_FILE).read_bytes())
     rest = [[0.0, 0.0, 0.0, 1.0]] * mo.BONES

@@ -374,6 +374,11 @@ void new_fighters_fight_setup(void)
     }
     /* own moves (fighter_moves.c), on top of the style combination */
     for (s = 0; s < 4; s++) fighter_moves_setup_slot(s, slot_community_fighter(gd, s));
+    /* 8-Way: a slot that copies one of the four plays with its bank, so it follows its character index too. The slots
+     * with a fighter of their own load a stock bank and keep its template's moves. */
+    for (s = 4; s < (int)g_ew_slots; s++)
+        if (!ew_is_own((uint32_t)s))
+            MEM32(eightway_setup_at((uint32_t)s, CHAR_INDEX, 4u)) = MEM32(CHAR_INDEX + 4u * (g_ew_src[s] & 3u));
 }
 
 void new_fighters_blazin_archive(void)

@@ -194,21 +194,30 @@ static int s_blazin_logged = -1;
 
 void fighter_moves_blazins(const int fighter[4])
 {
+    static uint8_t *list;           /* FM_BLAZIN_FILE, read once (content changes only between runs) */
+    static uint32_t size;
+    static int read_it;
     char *set = (char *)GUEST(BLAZIN_SET), name[8], path[32];
-    int s, over;
+    int s, over, i, n;
     memcpy(set, "blazin", 7);
     if (getenv("RECOMP_MOVES_TRACE"))
         fprintf(stderr, "[MOVES] Blazin archive: slots %d %d %d %d, online %d\n", fighter[0], fighter[1], fighter[2],
                 fighter[3], netplay_active());
     if (netplay_active()) return;
-    for (s = 0; s < 4; s++) {
+    if (!read_it) {
+        read_it = 1;
+        list = read_file(FM_BLAZIN_FILE, FM_BLAZIN_LIMIT, &size);
+    }
+    n = fighter_moves_blazin_entry(list, size, -1);
+    for (s = 0; s < 4 && n > 0; s++) {
         FILE *f;
-        if (fighter[s] < 0 || fighter[s] > 9999) continue;
-        snprintf(name, sizeof(name), "bz%04d", fighter[s]);
-        snprintf(path, sizeof(path), "motion\\%s.viv", name);
+        for (i = 0; i < n && fighter_moves_blazin_entry(list, size, i) != fighter[s]; i++) {}
+        if (i >= n || !fighter_moves_blazin_path(i, path, (int)sizeof(path))) continue;
         f = netplay_open_fight_file(path, &over);
         if (!f) continue;
         fclose(f);
+        memcpy(name, path + 7, 6);      /* past "motion\\" */
+        name[6] = 0;
         memcpy(set, name, 7);
         if (fighter[s] != s_blazin_logged)      /* once, not at each slot's bank */
             fprintf(stderr, "[MOVES] slot %d fighter %d: own Blazin (%s)\n", s, fighter[s], path);
