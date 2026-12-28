@@ -115,9 +115,10 @@ A throw (grab moves 1..20) plays one animation per fighter from the thrower's ba
   that way and the one found with no window agree [V], and the tick found with no window is within 2 of the window
   for 21 of them.
 * An own strike: one skeleton in the file; FFNY Studio finds its limb and hit tick the same way and stores the tick
-  in the move file. The composer puts the own hit on the middle of the window and the end on the animation's length
-  (`motion.warp`). Studio shows which limb the button hits with and warns when the own one differs (the hit is
-  measured on the button's spheres).
+  in the move file. A strike with the hand or foot of the other side than its button's is mirrored
+  (`motionimport.mirror`: every bone gets its partner's turn away from the rest pose, seen in a mirror). The composer puts the own hit on the middle of the window and the end on the animation's length
+  (`motion.warp`). Studio warns when a punch is put on a button that
+  kicks, or the other way round (the hit is measured on the button's spheres).
 * Game run `logs/dj/20261220-223737-offline`: own straight right (made in Blender, own work) on Doc's punch + right;
   three presses, three hits (304 to 295.8, 8.2 each, the first at the strike's tick 16), fight and K.O. normal [V]. `logs/dj/20261220-224154-offline`: fifteen presses a second and a half apart, fifteen hits [V]. `logs/dj/20261220-235503-offline`: the same
   straight right on the strong punch + right (modifier, move 89, Doc's window 33..36): five presses 1.5 s apart, the
@@ -135,11 +136,14 @@ A throw (grab moves 1..20) plays one animation per fighter from the thrower's ba
   window and landing (Blazin 4, Doc's: 338..410, landing 342; both rows the same sync) [V data]. So a Blazin is timed
   as a throw is. The cameras are `motion/camera.xml` timetables keyed by the `_A` name (`sub_000AA590`), not in the bank.
 * An own Blazin: two skeletons in one file (`motion/blazin.ffnymov`, the move file's format), and the recipe's
-  `"blazin": {"id": k, "file": "motion/blazin.ffnymov"}`. The composer writes `motion/bzNNNN.viv` (NNNN the feID):
-  the player's Blazin archive with Blazin k's two animations rewritten, the own landing put on the B row's and each
-  end on that animation's own length (`moveset.blazin_archive`). The names stay the game's, so the camera and the
+  `"blazin": {"id": k, "file": "motion/blazin.ffnymov"}`. The composer writes `motion/ownblazins.dat` ("FBZ1", the
+  count, the fighters' numbers in order) and for its n-th fighter `motion/bzNNNN.viv` (NNNN = n from 0; a player's own
+  fighter has a number of five digits, more than the set name has room for): the player's Blazin archive with Blazin
+  k's two animations rewritten, the own landing put on the B row's and each end on that animation's own length
+  (`moveset.blazin_files`, `blazin_output`). The game uses only the archives that list names, and the game-files
+  print (`netplay.c`) holds each of them. The names stay the game's, so the camera and the
   damage are the Blazin's. `src/hooks/fighter_moves.c` (`fighter_moves_blazins`, as the slots' banks load in `sub_000A02E0`, before the Blazins) gives the
-  loader that set name ("bz0101", as long as "blazin") when a slot's community fighter has such an archive, offline
+  loader that set name ("bz0000", as long as "blazin") when a slot's community fighter is in the list, offline
   only, and "blazin" otherwise.
 * Limits: one own Blazin archive a match (the first slot's); an opponent doing the same Blazin id plays the own one too.
 * FFNY Studio: "Own Blazin" in Animations, a choice of the fighter's own Blazins (its gameplay's four, else its
@@ -151,7 +155,7 @@ A throw (grab moves 1..20) plays one animation per fighter from the thrower's ba
 * Game run `logs/dj/20261220-235013-offline`: Doc's template with an own Blazin on Blazin 4 (made in Blender, own
   work: lift overhead, two turns, slam, both arms up). `motion\bz0101.viv` is loaded instead of `blazin.viv`, the
   Blazin plays the own animation with the game's camera, the landing and the +50000 come on the slam, the fight goes
-  on to its K.O. [V pictures].
+  on to its K.O. [V pictures]. (That build still named the archive after the fighter's number.)
 
 ## 10. Open
 
