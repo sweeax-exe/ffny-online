@@ -230,7 +230,8 @@ void fighter_moves_blazins(const int fighter[4])
 /* ---- tests (offline only) ----
  *
  * RECOMP_MOVES_TRACE=1 logs each fighter's move starts: the move id, its record, whether it may finish, the
- * animation and the health, and every loss of health. RECOMP_TEST_MOVES_CLOSE="1@200+360:9" puts slot 1 nine units in front of
+ * animation and the health, and every loss of health; 2 also where every fighter's animation starts from and is now, every
+ * five steps (how FFNY Studio's preview places the two of a throw was checked with it). RECOMP_TEST_MOVES_CLOSE="1@200+360:9" puts slot 1 nine units in front of
  * the other fighter at fight step 200 and every 360 steps after. */
 #define RECORDS         0x003B92E0u
 #define RECORD_SIZE     0x12E8u
@@ -261,7 +262,7 @@ void fighter_moves_step(void)
     uint32_t r;
     if (trace < 0) {
         const char *e = getenv("RECOMP_MOVES_TRACE"), *c = getenv("RECOMP_TEST_MOVES_CLOSE");
-        trace = e && !strcmp(e, "1");
+        trace = e ? atoi(e) : 0;
         if (c && sscanf(c, "%d@%lld+%lld:%f", &close_slot, &first, &period, &want) < 3) close_slot = -1;
     }
     if ((!trace && close_slot < 0) || netplay_active()) return;
@@ -282,5 +283,10 @@ void fighter_moves_step(void)
             fprintf(stderr, "[MOVES] s=%lld slot %u hit: health %.1f to %.1f\n", step, slot, (double)health[r],
                     (double)MEMF(rec + 0x350));
         health[r] = MEMF(rec + 0x350);
+        if (trace > 1 && step % 5 == 0)
+            fprintf(stderr, "[MOVES-AT] s=%lld slot %u move %u animation %u clock %.1f from %.2f %.2f %.2f yaw %.1f now "
+                    "%.2f %.2f %.2f yaw %.1f\n", step, slot, now[0], now[2], (double)MEMF(rec + 0x9C),
+                    (double)MEMF(rec + 0x44), (double)MEMF(rec + 0x48), (double)MEMF(rec + 0x4C), (double)MEMF(rec + 0x54),
+                    (double)MEMF(rec + 0xC4), (double)MEMF(rec + 0xC8), (double)MEMF(rec + 0xCC), (double)MEMF(rec + 0xD4));
     }
 }
