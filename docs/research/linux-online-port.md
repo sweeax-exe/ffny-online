@@ -196,6 +196,23 @@ group for the first time (6000 rounds). It runs in CI on Linux and on `macos-lat
 on (Settings, Online; read at start), until a real Mac has played matches with it; without it the Mac says it cannot roll back and its
 fights use input delay for everybody.
 
+### What the long runs with larger pages found (2026-12-29)
+
+Three faults that only show, or show far more often, with 16 KB groups. All are fixed on every system.
+
+| What | Why it showed | Now |
+|---|---|---|
+| The file layer's handle table was put back by a step back | Its block shares pages with memory that the fight changes. With 4 KB pages the file worker is often the first to write such a page, and the page is then left alone as a whole. In a group it is not | The whole block is outside the saves, found by its address |
+| Loads of the background got lost: the free list of the 128 load objects went 128, 103, 27, 1 from fight to fight | The list's head and tail lie outside the saves, its links lie inside. An older link broke the list. Without a free object a Blazin' never starts | The objects are never put back, and no save is taken while a load of the fight runs (2 s at most). `[ROLLBACK] background loads in this fight` says how many objects are free |
+| The game called wild addresses after a fight | Not a rollback fault. The results' save ended while the menu's screen player was shut down, and the game told that player about it. Fast loading made it common; players had it in towers and with a new user ID | `sub_00144F20` drops the call while the player is down: `[MENU] a call to ... is dropped` |
+
+**Rollback has to be off before the results are left.** A hill whose rollback stayed on through the results
+(`RECOMP_TEST_ROLLBACK_STAYS_ON=2`) stood still on two copies: the freed blocks are held back, the sound arena cannot grow, and the
+next load finds no block of 1263 KB.
+
+**The shared number generator** (0x39C0E0) can differ between two copies after a fight. That is a leftover: it is seeded again at
+the start of every step. The step hash comparison shows it in its own column and does not count it.
+
 ## 12. Updates on the same day as Windows
 
 The manifest format is in `docs/updates.md` ("The Linux setup"); the game reads it already. What is left:
