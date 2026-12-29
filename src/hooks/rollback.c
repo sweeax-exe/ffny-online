@@ -91,6 +91,7 @@ typedef char heap_fits_page_track[HEAP_PAGES_MAX <= PT_MAX_PAGES && PAGE == PT_P
 #define QUEUE_BYTES 0x1AA0u
 #define FILE_REQUESTS 0x003C8F30u   /* the file layer's slot array and request objects */
 #define FILE_REQUEST_BYTES 0x2400u
+#define FILE_HANDLE_BYTES 0xA00u     /* its handle table (0x80 entries of 20 bytes), before them in the same block */
 #define HOLD_MS     150
 
 typedef struct { uint32_t lo, hi; } Range;
@@ -1579,9 +1580,11 @@ int rollback_prepare(void)
     if (queue >= HEAP_LO && queue < HEAP_HI) skip_heap(queue, queue + QUEUE_BYTES);
     {   /* the file layer's worker slots and request objects (one heap block, [0x3C8F30]); its free
          * list head (0x3C8F34) is in .data the other threads own, so the block goes with it
-         * (docs/research/rollback-async-loads.md 5, 6) */
+         * (docs/research/rollback-async-loads.md 5, 6). From the block's start: the page its handle table begins in was
+         * found only by the hold below, which missed it in 70 of 216 logged fights. The first write then told on it;
+         * with 16 KB pages it lies in a group that is not watched, and nothing would have. */
         uint32_t io = MEM32(FILE_REQUESTS);
-        if (io >= HEAP_LO && io < HEAP_HI) skip_heap(io, io + FILE_REQUEST_BYTES);
+        if (io >= HEAP_LO && io < HEAP_HI) skip_heap(io - FILE_HANDLE_BYTES, io + FILE_REQUEST_BYTES);
     }
     {
         uint32_t pool = MEM32(POOL_BASE), size = MEM32(POOL_SIZE);
@@ -1733,6 +1736,9 @@ int rollback_save(int slot)
     game_mark();
     page_track_drain();
     InterlockedIncrement(&s_saves);
+    if (s_saves % 1800u == 0 && shadow_page() && page_track_group() == 1)      /* tests: a soak is not torn down */
+        fprintf(stderr, "[ROLLBACK-GROUPS] pages of %u: %u first write(s) of another thread unseen after %u saves of this "
+                "fight\n", (unsigned)shadow_page(), page_track_shadow_missed(NULL, 0), (unsigned)s_saves);
     release_held_arena(0);
     release_held_xapi(0);
     s = &s_slot[slot];
