@@ -969,13 +969,27 @@ static void borrow_again(void)
     }
 }
 
+/* Whether the pad still leads to the record this file put in. The game links a pad again itself: a player watched a
+ * hill fight of created fighters, left it (its match never reached phase 3, so nothing was unlinked) and played Story.
+ * At the end of the Story fight the player's own pad was unlinked: no rewards, and the next Story fight ran with no
+ * profile, its voice read as 0 from low memory (crash b6e30a of build 130). A borrowed slot that was given back is a
+ * user ID again, so a link to it is the game's too. */
+static int pad_is_ours(uint32_t gs, int pad)
+{
+    int slot = g_slot_of_pad[pad];
+    return slot >= 0 && MEM8(gs + GS_PAD_PROFILE + (uint32_t)pad) == (uint8_t)slot &&
+           !(g_borrow_seq & ~g_borrowed & (1u << slot));
+}
+
 static void link_pads(int on)
 {
     uint32_t gs = MEM32(GS_PTR);
     int pad;
     if (!gs) return;
-    for (pad = 0; pad < 4; pad++)
-        if (g_slot_of_pad[pad] >= 0) MEM8(gs + GS_PAD_PROFILE + (uint32_t)pad) = on ? (uint8_t)g_slot_of_pad[pad] : 0xFF;
+    for (pad = 0; pad < 4; pad++) {
+        if (on && g_slot_of_pad[pad] >= 0) MEM8(gs + GS_PAD_PROFILE + (uint32_t)pad) = (uint8_t)g_slot_of_pad[pad];
+        else if (!on && pad_is_ours(gs, pad)) MEM8(gs + GS_PAD_PROFILE + (uint32_t)pad) = 0xFF;
+    }
     g_linked = on;
 }
 
@@ -1079,7 +1093,7 @@ void created_fighter_on_step(void)
     /* read from memory, not g_linked: a rollback that goes back from phase 3 puts the links back
      * (the pad bytes are saved state), and the re-run must unlink them again */
     for (pad = 0; pad < 4; pad++)
-        if (g_slot_of_pad[pad] >= 0 && MEM8(gs + GS_PAD_PROFILE + (uint32_t)pad) != 0xFF) linked = 1;
+        if (pad_is_ours(gs, pad)) linked = 1;
     if (!linked) return;
     link_pads(0);
     fprintf(stderr, "[CREATED] the match is finished: pads unlinked from the records\n");
@@ -1100,7 +1114,7 @@ void created_fighter_before_rewards(void)
     int pad, linked = 0;
     if (!gs) return;
     for (pad = 0; pad < 4; pad++)
-        if (g_slot_of_pad[pad] >= 0 && MEM8(gs + GS_PAD_PROFILE + (uint32_t)pad) != 0xFF) linked = 1;
+        if (pad_is_ours(gs, pad)) linked = 1;
     if (!linked) return;
     link_pads(0);
     fprintf(stderr, "[CREATED] the reward pass begins: pads unlinked from the records (phase %u)\n", MEM32(G_MATCH_PHASE));
@@ -1129,6 +1143,13 @@ int created_fighter_test_hold(void)
     return 1;
 }
 
+/* The front end is about to start something else: the match, if one was left half way, is over for good. */
+static int leaves_match(const char *text)
+{
+    return !strncmp(text, "Game.Quit", 9) || !strncmp(text, "Game.StartBattleMode", 20) ||
+           !strncmp(text, "Game.StartStoryMode", 19);
+}
+
 int created_fighter_before_funccall(const char *text)
 {
     int any = 0, pad;
@@ -1148,8 +1169,10 @@ int created_fighter_before_funccall(const char *text)
     if (g_borrowed && (!strncmp(text, "Game.UpdateMatchRewardsPoints", 29) || !strncmp(text, "MemCard.", 8) ||
                        !strncmp(text, "Game.Quit", 9) || !strncmp(text, "Game.StartBattleMode", 20) ||
                        !strncmp(text, "Game.StartMainMenu", 18) || strstr(text, "mainMenu") ||
-                       strstr(text, "battle/cmtype") || strstr(text, "story/")))
+                       strstr(text, "battle/cmtype") || strstr(text, "story/"))) {
+        link_pads(0);                   /* before the slot is a user ID again: no pad stays on it */
         borrow_restore(text);
+    }
     for (pad = 0; pad < 4; pad++) if (g_slot_of_pad[pad] >= 0) any = 1;
     if (!any) return 0;
     if (!strcmp(text, "Game.Rematch()")) {
@@ -1161,12 +1184,11 @@ int created_fighter_before_funccall(const char *text)
         return 0;
     }
     if (g_linked && (!strncmp(text, "Game.UpdateMatchRewardsPoints", 29) || !strncmp(text, "MemCard.Save", 12) ||
-                     !strncmp(text, "MemCard.QuerySave", 17) || !strncmp(text, "Game.Quit", 9) ||
-                     !strncmp(text, "Game.StartBattleMode", 20))) {
+                     !strncmp(text, "MemCard.QuerySave", 17) || leaves_match(text))) {
         link_pads(0);
         fprintf(stderr, "[CREATED] pads unlinked from the records before %s\n", text);
     }
-    if (!strncmp(text, "Game.Quit", 9) || !strncmp(text, "Game.StartBattleMode", 20))
+    if (leaves_match(text))
         for (pad = 0; pad < 4; pad++) g_slot_of_pad[pad] = -1;     /* the match is over for good */
     return 0;
 }
