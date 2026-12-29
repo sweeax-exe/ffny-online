@@ -52,6 +52,7 @@ static int s_heap_found;
 #define QUEUE_BYTES 0x1AA0u
 #define FILE_REQUESTS 0x003C8F30u   /* the file layer's slot array and request objects */
 #define FILE_REQUEST_BYTES 0x2400u
+#define FILE_HANDLE_BYTES 0xA00u     /* its handle table (0x80 entries of 20 bytes), before them in the same block */
 #define HOLD_MS     150
 
 typedef struct { uint32_t lo, hi; } Range;
@@ -1484,9 +1485,10 @@ int rollback_prepare(void)
     if (queue >= HEAP_LO && queue < HEAP_HI) skip_heap(queue, queue + QUEUE_BYTES);
     {   /* the file layer's worker slots and request objects (one heap block, [0x3C8F30]); its free
          * list head (0x3C8F34) is in .data the other threads own, so the block goes with it
-         * (docs/research/rollback-async-loads.md 5, 6) */
+         * (docs/research/rollback-async-loads.md 5, 6). From the block's start: the page its handle table begins in was
+         * found only by the hold below (missed in 70 of 216 logged fights) or by another thread's first write to it */
         uint32_t io = MEM32(FILE_REQUESTS);
-        if (io >= HEAP_LO && io < HEAP_HI) skip_heap(io, io + FILE_REQUEST_BYTES);
+        if (io >= HEAP_LO && io < HEAP_HI) skip_heap(io - FILE_HANDLE_BYTES, io + FILE_REQUEST_BYTES);
     }
     {
         uint32_t pool = MEM32(POOL_BASE), size = MEM32(POOL_SIZE);
