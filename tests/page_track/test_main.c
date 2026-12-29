@@ -284,7 +284,7 @@ static void shadow(void)
 
 /* a fault that is not ours goes on to the handler before */
 static volatile int g_passed;
-static uint8_t *g_elsewhere;
+static uint8_t *volatile g_elsewhere;
 static void before(int sig) { (void)sig; g_passed++; mprotect(g_elsewhere, (size_t)sysconf(_SC_PAGESIZE), PROT_READ | PROT_WRITE); }
 
 int main(int argc, char **argv)
