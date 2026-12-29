@@ -98,6 +98,7 @@ class MoveLists:
         self.records = struct.unpack_from("<I", sections[0], 4)[0]
         self.hit_rows = struct.unpack_from("<I", sections[1], 4)[0]
         self._rows = sections[1]
+        self._waza = sections[0]
         self._other_rows = sections[4]          # base00's motions (0..708), then each Blazin's A and B
         count = struct.unpack_from("<I", sections[2], 0)[0]
         base = 4 + 2 * count
@@ -175,6 +176,14 @@ class MoveLists:
             return None if v >= 0x7FE else v
         return {"hit": (field(0, 11), field(11, 11)), "sync": field(44, 11), "window": (field(88, 11), field(99, 11)),
                 "impact": field(124, 11)}
+
+    def apart(self, core, move):
+        """How far apart the game puts the two of a throw, face to face (``sub_001C44B0``, states 0x20 and 0x22; units).
+        It moves them there in the throw's first moments, wherever they stood. Bits 125..156 of a ``WAZA`` record (32
+        bytes, bit fields high bit first) are its flags; one with bits 116..118 goes on from another throw."""
+        at = 12 + 4 * struct.unpack_from("<I", self._waza, 8)[0] + 32 * (self.entry(core, move)[0] & 0xFFF)
+        bits = int.from_bytes(self._waza[at:at + 32], "big")
+        return 8.5 if bits >> (255 - 156) & 0x1000 and not bits >> (255 - 118) & 7 else 7.0
 
     def hit_row(self, rows, place):
         """The hit-data row the game finds for an animation place (its walk, ``sub_001A7F30``), for the checks."""

@@ -224,6 +224,16 @@ def test_hit_rows_give_the_landing():
     assert lists.row_ticks(first + 1) == {"hit": (None, None), "sync": 60, "window": (35, 50), "impact": 38}
 
 
+@needs_game
+def test_how_far_apart_a_throw_puts_the_two():
+    """Seen in fights ([MOVES-AT], from 6, 9 and 12 units): Doc's throws 1, 3 and 5 end up 7.0 apart, 7 is at 8.5."""
+    lists = ms.MoveLists((GAME / ms.LISTS).read_bytes())
+    assert [lists.apart(10, m) for m in (1, 3, 5, 7)] == [7.0, 7.0, 7.0, 8.5]
+    far = {lists.entry(c, m)[0] & 0xFFF: lists.apart(c, m) for c in range(1, ms.CORES + 1) for m in range(1, 21)
+           if lists.has(c, m)}
+    assert (len(far), sum(v == 8.5 for v in far.values())) == (162, 135)
+
+
 @pytest.mark.parametrize("own, why", [
     ({"1": "motion/move-1.ffnymov"}, None),
     ({"1": "motion/move-2.ffnymov"}, "must be"),

@@ -82,6 +82,12 @@ A throw (grab moves 1..20) plays one animation per fighter from the thrower's ba
   a tick shared with the thrower's row (Doc move 1: 60/60), +0x50/+0x54 a window (35..50), +0x64 the landing (38),
   +0x5C the state forced on the thrown one (51..) [V data, I meaning]. The move's length is the animation's (`_s`
   duration); the rows have no length [V code].
+* **How far apart the two are belongs to the move** [V]: as a throw begins the game moves the one it is done to within
+  about 18 ticks to 8.5 units in front of the thrower, face to face, when bit 0x1000 of the record's first flag word is
+  set (`WAZA` bits 125..156; 135 of the 162 records on throw buttons), else to 7.0; a record that goes on from another
+  throw (bits 116..118) always to 7.0 (`sub_001C44B0`, states 0x20 and 0x22) [V code]. Doc's moves 1, 3, 5 went to 7.0
+  and 7 to 8.5, from 6, 9 and 12 units away (`[MOVES-AT]`, runs 20261228-221659, -223751, -234148) [V]. The records begin
+  at the section + 12 + 4 x the u32 at + 8, not at + 8. `moveset.MoveLists.apart`.
 * So an own throw keeps the hit data of the throw on its button and is **timed to it** (`motion.warp`): the own
   landing (the creator's mark, else the end of the thrown one's fastest fall, `motion.find_impact`) goes onto the
   row's +0x64, the end onto each animation's own length; in between evenly. Both fighters share the time map up to the
