@@ -76,6 +76,7 @@ extern "C" {
 #include "account_pw.h"
 #include "social.h"
 #include "bug_report.h"
+#include "report_chord.h"
 #include "voice.h"
 #include "online_screen.h"
 #include "rts_social_rules.h"
@@ -87,6 +88,9 @@ extern "C" {
 #include "next_song.h"
 #include "button_glyphs.h"
 extern "C" int texture_pack_active(void);      // xboxrecomp/src/nv2a/texture_pack.c
+#if defined(_WIN32)
+extern "C" void d3d11_translator_f9(void);      // d3d11_translator.c: a picture report
+#endif
 
 #ifndef DEFJAM_VERSION
 #define DEFJAM_VERSION "dev"
@@ -2178,9 +2182,11 @@ static void page_general(UiMode mode)
     ImGui::SeparatorText("Appearance");
     settings_group("ui", { "scale" });
     ImGui::SeparatorText("Bug reports");
-    ImGui::TextWrapped("Something wrong in the game? Press F9 while it is on screen: the game takes a picture and sends "
-                       "it with its log to the developers, and shows a code you can quote on Discord. After a crash the "
-                       "launcher offers to send the crash log. Your Windows user folder is blanked in the log.");
+    ImGui::TextWrapped("Something wrong in the game? Press F9 while it is on screen, or hold both shoulder buttons and "
+                       "both triggers of your pad for two seconds: the game takes a picture and sends it with its log to "
+                       "the developers, and shows a code you can quote on Discord. Afterwards the launcher's Report a bug "
+                       "sends the log of your last game, and after a crash it offers to by itself. Your Windows user "
+                       "folder is blanked in the log.");
     ImGui::SeparatorText("Startup movies");
     settings_group("debug", {"skip_intro"});
     ImGui::TextWrapped("Start at Press Start. Story cutscenes still play. Applies on the next launch.");
@@ -3086,6 +3092,72 @@ static void crash_popup()
     end_glass_modal();
 }
 
+// "Report a bug" under the small buttons: the log of the last game, sent afterwards and without a keyboard's F9
+// (bug_report_last_session: starts that never left the launcher do not count). No picture: the game is gone.
+static void report_dialog()
+{
+    static BugReportSession session;
+    static bool found, sent;
+    static char note[BUG_REPORT_NOTE_MAX + 1];
+    const float em = ImGui::GetFontSize();
+    static bool was_open;
+    if (!begin_glass_modal("Report a bug", em * 32)) { was_open = false; return; }
+    if (!was_open) {                    // just opened: the last game as it is now
+        was_open = true;
+        sent = false;
+        note[0] = 0;
+        found = bug_report_last_session(&session) != 0;
+    }
+    ImGui::PushTextWrapPos(em * 30);
+    if (found) {
+        ImGui::TextUnformatted("Something went wrong in your last game? Send its log to the developers.");
+        ImGui::TextColored(k_gold, "Last game: %s%s", session.when,
+                           session.crashed ? "  \xC2\xB7  it crashed" : session.froze ? "  \xC2\xB7  it froze" : "");
+    } else {
+        ImGui::TextUnformatted("There is no game to report on this PC yet. Play first, then come back here.");
+    }
+    ImGui::PopTextWrapPos();
+    ImGui::Spacing();
+    char status[160];
+    bool busy = bug_report_busy();
+    if (found && !sent) {
+        ImGui::SetNextItemWidth(em * 29);
+        ImGui::InputTextWithHint("##reportnote", "What went wrong? (optional)", note, sizeof(note));
+        ImGui::Spacing();
+        ImGui::PushStyleColor(ImGuiCol_Button, k_red);
+        ImGui::PushStyleColor(ImGuiCol_ButtonHovered, k_red_hi);
+        if (busy) ImGui::BeginDisabled();
+        if (ImGui::Button("Send report", ImVec2(em * 9, 0))) {
+            bool crash = session.crashed || session.froze;
+            bug_report_send_note(crash ? "crash" : "session", session.path, nullptr, note);
+            if (crash) bug_report_crash_seen(session.path);     // the offer after a crash has its answer
+            sent = true;
+        }
+        if (busy) ImGui::EndDisabled();
+        ImGui::PopStyleColor(2);
+        ImGui::SameLine();
+        if (ImGui::Button("Cancel", ImVec2(em * 7, 0))) ImGui::CloseCurrentPopup();
+    } else {
+        if (sent && bug_report_toast(status, sizeof(status))) snprintf(note, sizeof(note), "%s", status);  // it stays up here
+        if (sent) {
+            ImGui::PushTextWrapPos(em * 30);
+            ImGui::TextColored(k_gold, "%s", note);
+            ImGui::PopTextWrapPos();
+            ImGui::Spacing();
+        }
+        if (busy) ImGui::BeginDisabled();
+        if (ImGui::Button("Close", ImVec2(em * 8, 0))) ImGui::CloseCurrentPopup();
+        if (busy) ImGui::EndDisabled();
+    }
+    ImGui::Spacing();
+    ImGui::PushTextWrapPos(em * 30);
+    ImGui::TextDisabled("Only that game's log is sent, with your Windows user folder blanked. See Privacy.\n"
+                        "While you play: F9, or hold both shoulder buttons and both triggers for two seconds. "
+                        "That sends a picture too.");
+    ImGui::PopTextWrapPos();
+    end_glass_modal();
+}
+
 // RECOMP_TEST_NOTICE=gpu|launcher (screenshots): that one-time notice at once, whatever the PC.
 static bool notice_test(const char *which)
 {
@@ -3528,7 +3600,9 @@ static UiResult draw_launcher(float x, float y, float width, float height)
         ImGui::OpenPopup("Content");
     if (glass_button("##discord", "Discord", at(256.5f, 578), ImVec2(61.5f * s, 36 * s), s, GLASS_PLAIN, nullptr, 13.5f * s))
         open_url(k_discord_invite);
-    dl->AddText(ImGui::GetFont(), 12.5f * s, at(48, 648), col(k_white, 0.5f), "Fan project, not affiliated with EA.");
+    if (glass_button("##report", "Report a bug", at(48, 622), ImVec2(270 * s, 30 * s), s, GLASS_PLAIN, nullptr, 13.5f * s))
+        ImGui::OpenPopup("Report a bug");
+    dl->AddText(ImGui::GetFont(), 12.5f * s, at(48, 661), col(k_white, 0.5f), "Fan project, not affiliated with EA.");
 
     // FFNY Studio between the logo and PLAY (hidden until Studio is published or installed).
     studio_card(at(48, 372), at(318, 462), s);
@@ -3551,6 +3625,7 @@ static UiResult draw_launcher(float x, float y, float width, float height)
             ImGui::OpenPopup("Saves");
         }
         else if (!opened && want && !strcmp(want, "content")) ImGui::OpenPopup("Content");
+        else if (!opened && want && !strcmp(want, "report")) ImGui::OpenPopup("Report a bug");
         else if (!opened && start_page >= 0) ImGui::OpenPopup("Settings");
         opened = true;
     }
@@ -3563,6 +3638,7 @@ static UiResult draw_launcher(float x, float y, float width, float height)
     content_dialog(origin, width, height, s);
     update_popup(result);
     crash_popup();
+    report_dialog();
     outside_launcher_notice();
     gpu_notice();
     run_end_question(result);
@@ -4031,6 +4107,36 @@ void pad_mark_poll()
     // [recording] pad (build 99): recording mode, while the overlay is shut
     if (!g_rec_chords.empty() && !ui_capturing() && chords_pressed(g_rec_chords) && !g_open.load())
         recording_mode_toggle((unsigned long long)ui_ticks());
+}
+
+// A bug report without a keyboard (report_chord.h): both shoulder buttons and both triggers of one pad held for two
+// seconds are F9, over every screen as F9 is; after one second a line says so. Not while a pad button is being
+// chosen in the settings, nor while F9's own box is up. In a fight the four buttons do what they always do: the
+// report needs no pause.
+void report_pad_poll()
+{
+    static ReportChord chord[4];
+    static const int four[] = { INPUT_SRC_LEFT_SHOULDER, INPUT_SRC_RIGHT_SHOULDER, INPUT_SRC_LEFT_TRIGGER,
+                                INPUT_SRC_RIGHT_TRIGGER };
+    bool may = !ui_capturing() && !g_note_shown.load();
+    for (int slot = 0; slot < 4; slot++) {
+        InputRaw raw;
+        bool held = may && xbox_HostInputRawPad(slot, &raw);
+        for (int s : four) held = held && raw.src[s] >= 16384;
+        switch (report_chord_step(&chord[slot], held, (uint64_t)ui_ticks())) {
+        case REPORT_CHORD_SAY: bug_report_hold_hint(1); break;
+        case REPORT_CHORD_LET_GO: bug_report_hold_hint(0); break;
+        case REPORT_CHORD_FIRE:
+            fprintf(stderr, "[REPORT] pad %d: both shoulder buttons and both triggers held: as F9\n", slot + 1);
+            bug_report_hold_hint(0);
+#if defined(_WIN32)
+            d3d11_translator_f9();
+#else
+            if (bug_report_f9()) bug_report_send("picture", NULL, NULL);    // no picture there: the log alone
+#endif
+            break;
+        }
+    }
 }
 
 void set_open(bool open)
@@ -4949,6 +5055,7 @@ extern "C" void pc_ui_overlay(void *device, void *context, void *window_rtv, uns
     ui_lock();
     bool toggled = g_toggle.exchange(false);
     pad_mark_poll();
+    report_pad_poll();
     next_song_pad_poll();
     if (!ui_capturing() && !g_chords.empty() && pad_toggle_pressed()) toggled = true;
     if (toggled && !g_note.open) overlay_key();
@@ -5431,6 +5538,7 @@ int overlay_active(void *)
     ui_lock();
     bool toggled = g_toggle.exchange(false);
     pad_mark_poll();
+    report_pad_poll();
     next_song_pad_poll();
     if (!ui_capturing() && !g_chords.empty() && pad_toggle_pressed()) toggled = true;
     if (toggled) set_open(!g_open.load());

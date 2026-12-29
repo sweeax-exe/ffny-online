@@ -65,6 +65,13 @@ static void capture_backbuffer(IDirect3DDevice8 *dev);
 static volatile LONG s_report_shot;
 static char s_report_path[MAX_PATH * 2];
 
+/* F9, or a pad's four shoulder buttons held for two seconds (pc_ui.cpp report_pad_poll). Any thread. */
+void d3d11_translator_f9(void)
+{
+    extern int bug_report_f9(void);     /* bug_report.c: one a minute */
+    if (bug_report_f9()) InterlockedExchange(&s_report_shot, 1);
+}
+
 static int   s_ready;
 
 void d3d11_translator_pump(void);
@@ -199,9 +206,7 @@ static LRESULT CALLBACK translator_wndproc(HWND h, UINT msg, WPARAM wp, LPARAM l
         break;
     case WM_KEYDOWN:
         if (wp == VK_F9 && !(lp & (1 << 30))) {     /* a picture report: see capture_backbuffer */
-            extern int bug_report_f9(void);         /* bug_report.c: one a minute */
-            if (bug_report_f9())
-                InterlockedExchange(&s_report_shot, 1);
+            d3d11_translator_f9();
             return 0;
         }
         if (wp == VK_F11 && !(lp & (1 << 30))) {
