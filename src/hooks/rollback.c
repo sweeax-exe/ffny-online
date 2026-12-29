@@ -1413,7 +1413,7 @@ static void mark_words(const uint32_t *w, size_t n)
             unsigned mid = (lo + hi) / 2;
             if (v < s_kept[mid].lo) hi = mid;
             else if (v >= s_kept[mid].hi) lo = mid + 1;
-            else { s_kept[mid].ref = 1; break; }
+            else { if (!s_kept[mid].ref) s_kept[mid].ref = 1; break; }
         }
     }
 }
@@ -1431,6 +1431,23 @@ static void mark_range(uint32_t lo, uint32_t hi)
             mark_words((const uint32_t *)XBOX_PTR(a), (end - a) / 4);
         a = end;
     }
+}
+
+/* ref: 0 nobody names it, 1 named, 2 named and what it names is marked too. A kept block alone keeps nothing (two dead
+ * ones that name each other go), but one the game still names keeps what lies behind it: the ambience handle [0x33EBC4]
+ * names a 0x10-byte object whose first word is the engine's sound object. Both were made in a step a rollback went back
+ * over, so both were kept; the scan found the first and gave the second away, and the next ambience (sub_00034FD0)
+ * released what had become another's memory (crash 3b7f68 of build 130, sub_0013A430; rollback-sound-crashes.md). */
+static void mark_behind_kept(void)
+{
+    unsigned k, more = 1;
+    while (more)
+        for (k = 0, more = 0; k < s_nkept; k++) {
+            if (s_kept[k].ref != 1) continue;
+            s_kept[k].ref = 2;
+            mark_words((const uint32_t *)XBOX_PTR(s_kept[k].lo), (s_kept[k].hi - s_kept[k].lo) / 4u);
+            more = 1;
+        }
 }
 
 static void release_kept_arena(void)
@@ -1466,6 +1483,7 @@ static void release_kept_arena(void)
             if (s_blk[i].addr + s_blk[i].size > at) at = s_blk[i].addr + s_blk[i].size;
         }
         mark_range(at, GUEST_WINDOW_HI);
+        mark_behind_kept();
     }
     LeaveCriticalSection(&s_arena_cs);
     for (k = 0; k < n; k++)
