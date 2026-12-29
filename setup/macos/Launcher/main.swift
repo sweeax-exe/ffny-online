@@ -62,7 +62,9 @@ func openSessionLog() {
         .filter { $0.hasPrefix("play-") && $0.hasSuffix(".log") }.sorted()
     for old in existing.dropLast(9) {
         try? FileManager.default.removeItem(at: logs.appendingPathComponent(old))
-        try? FileManager.default.removeItem(at: logs.appendingPathComponent(old + ".err"))
+        for mark in [".err", ".err.seen", ".err.hang"] {
+            try? FileManager.default.removeItem(at: logs.appendingPathComponent(old + mark))
+        }
     }
     let out = open(logs.appendingPathComponent(base + ".log").path, O_WRONLY | O_CREAT | O_APPEND, 0o644)
     let err = open(logs.appendingPathComponent(base + ".log.err").path, O_WRONLY | O_CREAT | O_APPEND, 0o644)
