@@ -359,11 +359,23 @@ static int s_off_for_server;    /* the setting was on at start, but the server's
  * (netplay.c, relay_allows_rb) and from the next start on. */
 static int server_unknown(void) { return !recomp_settings_get("online", "rollback_known", 0); }
 
+/* The Mac: built, but no real Mac has played a match with it yet, so it has a switch of its own ([online] rollback_mac,
+ * off), read once at start. Off: the Mac says it cannot roll back (rollback_in_build), and its fights play in lockstep.
+ * On: everything is as on the other systems, the server's rules too. A test's RECOMP_ROLLBACK counts as on. */
+static int system_rolls_back(void)
+{
+#if defined(__APPLE__)
+    static int on = -1;
+    if (on < 0) on = getenv("RECOMP_ROLLBACK") != NULL || recomp_settings_get("online", "rollback_mac", 0) != 0;
+    return on;
+#else
+    return 1;
+#endif
+}
+
 static int server_mandates(void)
 {
-#if !defined(_WIN32)
-    return 0;       /* off here whatever the server says (rollback_enabled): no restart would turn it on */
-#endif
+    if (!system_rolls_back()) return 0;     /* no restart would turn it on */
     if (server_unknown()) return 1;
     return recomp_settings_get("online", "rollback_server", 0) != 0 && recomp_settings_get("online", "rollback_modes", 0) != 0;
 }
@@ -378,12 +390,7 @@ int rollback_opted_in(void)
 int rollback_enabled(void)
 {
     static int on = -1;
-#if !defined(_WIN32)
-    /* Built, but not proven on a Linux PC yet: only where a test asks for it. Off, a match with this copy runs in
-     * lockstep on every PC (netplay.c asks each player's). Take this out once the soak has passed there
-     * (docs/research/linux-online-port.md, section 11). */
-    if (on < 0 && !getenv("RECOMP_ROLLBACK")) on = 0;
-#endif
+    if (on < 0 && !system_rolls_back()) on = 0;     /* a match with this copy runs in lockstep on every PC */
     if (on < 0) {
         const char *v = getenv("RECOMP_ROLLBACK");
         on = v ? !strcmp(v, "on") || !strcmp(v, "server") : recomp_settings_get("online", "rollback", 0) != 0;
@@ -454,7 +461,7 @@ int rollback_restart_hint(void)
 int rollback_in_build(void)
 {
     const char *v = getenv("RECOMP_TEST_NO_ROLLBACK_BUILD");
-    return !(v && *v == '1' && !rollback_enabled());
+    return system_rolls_back() && !(v && *v == '1' && !rollback_enabled());
 }
 
 /* The rollback setting is on (tests: RECOMP_ROLLBACK=on), but this session runs without rollback
@@ -464,9 +471,7 @@ int rollback_setting_idle(void)
 {
     const char *v = getenv("RECOMP_ROLLBACK");
     if (rollback_enabled()) return 0;
-#if !defined(_WIN32)
-    if (!v) return 0;
-#endif
+    if (!system_rolls_back()) return 0;
     if (!v && server_mandates()) return 1;
     return v ? !strcmp(v, "on") : recomp_settings_get("online", "rollback", 0) != 0;
 }
@@ -727,6 +732,7 @@ static void release_contig_frees(void)
 static void hold_contig_frees(void)
 {
     if (!InterlockedExchange(&s_held_cs_ready, 1)) InitializeCriticalSection(&s_held_cs);
+    MemoryBarrier();        /* another thread may free through it at once: the lock is ready before the pointer shows */
     xbox_contig_free_defer = hold_contig_free;
 }
 
@@ -965,9 +971,11 @@ static void live_add(uint32_t a, uint32_t size, const uint32_t *chain)
 {
     unsigned i;
     if (!s_live) {
-        s_live = (struct LiveBlock *)calloc(LIVE_CAP, sizeof(*s_live));
+        struct LiveBlock *live = (struct LiveBlock *)calloc(LIVE_CAP, sizeof(*s_live));
+        if (!live) return;
         InitializeCriticalSection(&s_live_cs);
-        if (!s_live) return;
+        MemoryBarrier();
+        s_live = live;
     }
     EnterCriticalSection(&s_live_cs);
     if (s_live_n < LIVE_CAP - LIVE_CAP / 8) {
@@ -2513,6 +2521,7 @@ static void arena_start(void)
     s_nblk = 0;
     if (!arena_grow(arena_trim_on() ? ARENA_FIRST_SMALL : ARENA_FIRST, 0)) { s_arena_state = -1; fprintf(stderr, "[ROLLBACK] no room for the sound engine's arena\n"); return; }
     s_arena = s_chunk_lo[0];
+    MemoryBarrier();
     s_arena_state = 1;
     fprintf(stderr, "[ROLLBACK] the audio code allocates from its own arena at %08X (%u KB to start, up to %u KB; "
             "pool slot 63 %08X)\n", s_arena, (arena_trim_on() ? ARENA_FIRST_SMALL : ARENA_FIRST) / 1024, ARENA_MAX / 1024, MEM32(0x003C9158u + 63u * 4u));

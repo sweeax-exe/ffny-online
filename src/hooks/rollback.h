@@ -69,8 +69,8 @@ int rollback_opted_in(void);
  * is on and the server allows it now: a restart uses it (the online menu says so, once). 2 (build 52):
  * the server makes rollback mandatory now, and this session started without it. */
 int rollback_restart_hint(void);
-/* Whether this build can roll back at all. 0 on the Mac (16 KB memory pages): its fights play in lockstep, with anyone,
- * and no setting or restart changes that. Tests: RECOMP_TEST_NO_ROLLBACK_BUILD=1 with RECOMP_ROLLBACK=off on any system. */
+/* Whether this build can roll back at all. 0 on a Mac whose player has not turned the trial on ([online] rollback_mac,
+ * read at start): its fights play in lockstep, with anyone, and no server changes that. Tests: RECOMP_TEST_NO_ROLLBACK_BUILD=1 with RECOMP_ROLLBACK=off on any system. */
 int rollback_in_build(void);
 /* 1 when the rollback setting is on but this session runs without it (a restart would use it). */
 int rollback_setting_idle(void);

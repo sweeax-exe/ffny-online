@@ -294,6 +294,7 @@ static const char *friendly(const char *section, const char *key)
         {"online", "input_delay", "Input delay (steps)"},
         {"online", "rollback", "Rollback netcode (beta)"},
         {"online", "rollback_choice", "Rollback"},
+        {"online", "rollback_mac", "Rollback on this Mac (beta)"},
         {"online", "crossplay_android", "Play with Android players"},
         {"online", "p2p_direct", "Direct connection (P2P) in 1v1 fights"},
         {"online", "quick_max_ping", "Quick Match max ping"},
@@ -958,10 +959,12 @@ static void offline_countdown_setting()
 // side: that fight plays with input delay; both games decide it from the same START data (P_RTT).
 static void rollback_choice_setting()
 {
-    if (!rollback_in_build()) {     // a Mac: nothing to choose
-        ImGui::TextDisabled("Fights on a Mac use input delay. Rollback is not there on Mac yet.");
-        return;
-    }
+#if defined(__APPLE__)
+    // the Mac's trial (rollback.c, system_rolls_back): read at start, so what this session does may differ from the box
+    settings_group("online", { "rollback_mac" });
+    ImGui::TextDisabled(rollback_in_build() ? "Beta: rollback is on in this session." : "Beta: off, this Mac's fights use input delay. A change applies the next time the game starts.");
+#endif
+    if (!rollback_in_build()) return;       // nothing to choose
     settings_group("online", { "rollback_choice" });
     ImGui::TextDisabled("Off: always use input delay: steadier, a bit slower to respond.");
 }

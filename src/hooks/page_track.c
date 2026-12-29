@@ -41,7 +41,11 @@ static int flag_take(uint8_t *f) { return __atomic_exchange_n(f, 0, __ATOMIC_SEQ
 static void flag_set(uint8_t *f) { __atomic_store_n(f, 1, __ATOMIC_SEQ_CST); }
 static int flag_on(const uint8_t *f) { return __atomic_load_n(f, __ATOMIC_SEQ_CST) != 0; }
 static void count_up(int32_t *n) { __atomic_fetch_add(n, 1, __ATOMIC_SEQ_CST); }
-static int32_t count_take(int32_t *n) { return __atomic_exchange_n(n, 0, __ATOMIC_SEQ_CST); }
+static int32_t count_take(int32_t *n)
+{
+    __atomic_thread_fence(__ATOMIC_SEQ_CST);    /* a page this thread could write to had its note first (rule 4) */
+    return __atomic_exchange_n(n, 0, __ATOMIC_SEQ_CST);
+}
 static int32_t count_now(const int32_t *n) { return __atomic_load_n(n, __ATOMIC_SEQ_CST); }
 static int32_t count_next(int32_t *n) { return __atomic_fetch_add(n, 1, __ATOMIC_SEQ_CST); }
 #endif

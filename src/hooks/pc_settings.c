@@ -205,6 +205,9 @@ static RecompSetting g_display_settings[] = {
     { "online", "rollback", RECOMP_SETTING_BOOL, 0, 0, 0, NULL, NULL, RECOMP_SETTING_RESTART,
       "Beta: rollback netcode in online fights, used only when every player in the match has it on. Your presses "
       "count at once and the game corrects itself when the other player's arrive late. It can still crash." },
+    { "online", "rollback_mac", RECOMP_SETTING_BOOL, 0, 0, 0, NULL, NULL, RECOMP_SETTING_RESTART,
+      "Macs only, beta: rollback in online fights on this Mac. Off (the default): fights with this Mac play with input "
+      "delay for everybody. Other systems do not read it." },
     { "online", "rollback_server", RECOMP_SETTING_BOOL, 0, 0, 0, NULL, NULL, RECOMP_SETTING_RESTART,
       "Kept by the game: whether the online server allowed rollback the last time this PC was connected. The "
       "rollback setting takes effect only when it did (its sound memory is set up at start)." },
