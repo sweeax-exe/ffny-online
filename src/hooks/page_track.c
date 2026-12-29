@@ -4,6 +4,9 @@
 #if defined(__linux__) && !defined(_GNU_SOURCE)
 #define _GNU_SOURCE             /* REG_ERR; before the first system header */
 #endif
+#if defined(__APPLE__) && !defined(_DARWIN_C_SOURCE)
+#define _DARWIN_C_SOURCE
+#endif
 #include "page_track.h"
 #include <stdlib.h>
 #include <string.h>
@@ -14,7 +17,11 @@
 #include <errno.h>
 #include <signal.h>
 #include <sys/mman.h>
+#if defined(__APPLE__)
+#include <sys/ucontext.h>       /* <ucontext.h> refuses to be included there */
+#else
 #include <ucontext.h>
+#endif
 #include <unistd.h>
 #endif
 

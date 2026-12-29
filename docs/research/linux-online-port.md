@@ -42,7 +42,7 @@ paths are unchanged.
 | Bug reports | F9 and crash reports; the log from `/proc/self/fd/2`, `$HOME` blanked |
 | Social (friends, chat, crews) | built; avatars decoded with stb |
 | Online screens | built; textures are Dear ImGui's own (`ImTextureData`), drawn by the Vulkan overlay |
-| Rollback | off (`rollback_enabled` 0): its guest-memory save/load uses Windows page protection; rooms run lockstep |
+| Rollback | at first off; since 2026-12-29 as on Windows (section 11) |
 | Discord Rich Presence, tray launcher | not ported |
 
 Linux copies meet only Linux copies: the build fingerprint is salted off Windows (`"POSX"`), so a Linux build N
@@ -170,18 +170,31 @@ checked before that.
 
 ## 11. Rollback
 
-It was off because the save states know which guest pages changed from a Windows exception handler. On Linux x86-64 the same
-pages are now protected with `mprotect` and a `SIGSEGV` handler marks a page and opens it again (`rollback.c`, `posix_fault`).
-Faults that are not ours go to the handler that was there before. macOS stays off (16 KB pages).
+The save states have to know which guest pages change, and which of them another thread writes (those are never saved or put back).
+Every page is made read-only at the reference; the first write faults and the handler notes who it was. On Windows that is a
+vectored exception, on Linux and macOS a signal (`SIGSEGV`, on macOS `SIGBUS` as well). A fault that is not ours goes to the handler
+that was there before. The code is `src/hooks/page_track.c`, apart from the game, used by `rollback.c`.
 
-It is only on with `RECOMP_ROLLBACK=on`. Without it a match with a Linux copy in it runs lockstep on both sides. To prove it:
+**Larger pages.** Apple Silicon protects memory 16 KB at a time, the save states are made of 4 KB pages. So four pages share one
+protection. The rules, and why each of them holds, are at the top of `page_track.h`. In short: a write by the game makes the whole
+group count as changing; a write by another thread leaves alone only the page it hit, and the others count as changing from then on.
+A group with a page that is always left alone, or one that is cut off by the heap's end, cannot be watched and is saved from the start.
+With 4 KB pages every page is its own group and nothing is different from before.
 
-1. the rollback unit tests and the self test on Linux;
-2. Linux against Linux, `RECOMP_ROLLBACK=on`, ten matches with 60 to 80 ms of added delay, no step-hash difference;
-3. the same Windows against Linux;
-4. on a Steam Deck: the time per frame while rolling back.
+What groups lose: once a group is open, another thread's first write to one of its other pages goes unseen, and a load takes it back.
 
-Then remove the non-Windows lines in `rollback_enabled`, `server_mandates` and `rollback_setting_idle`.
+| Switch (tests) | What it does |
+|---|---|
+| `RECOMP_ROLLBACK_HOST_PAGE=16384` | plays the group rules on a computer with 4 KB pages |
+| `RECOMP_ROLLBACK_GROUPCHECK=16384` | keeps 4 KB pages and plays the group rules beside them; at the end of each fight `[ROLLBACK-GROUPS]` says how many writes of another thread groups would have missed, and in how many fights |
+| `RECOMP_ROLLBACK_SOAK=8` | offline: goes back up to 8 steps every few updates and compares each step's result |
+
+`tests/page_track` checks the rules without the game, with real faults and two threads: also the moment in which both write to one
+group for the first time (6000 rounds). It runs in CI on Linux and on `macos-latest`, there with that machine's own pages.
+
+**Who has it.** Linux as Windows: the relay's rule and the player's "Rollback" setting decide. A Mac only with `[online] rollback_mac`
+on (Settings, Online; read at start), until a real Mac has played matches with it; without it the Mac says it cannot roll back and its
+fights use input delay for everybody.
 
 ## 12. Updates on the same day as Windows
 

@@ -242,8 +242,9 @@ Terminal, Homebrew, CMake or Python of your own.
 
 **Online play** is built in with macOS's own libraries: libcurl for the network, CommonCrypto and the Security framework for
 hashes and signatures. Mac players meet other Mac players until the relays' switch says otherwise
-([crossplay.md](crossplay.md)). Fights use input delay: rollback needs 4 KB memory pages and a Mac has 16 KB ones, so the
-game tells the others it has none, the match falls back to lockstep, and the room says why. The first time voice
+([crossplay.md](crossplay.md)). Fights use input delay unless the player turns on "Rollback on this Mac (beta)"
+(Settings, Online; `[online] rollback_mac`, read at start). Without it the game tells the others it has no rollback, the match falls
+back to lockstep, and the room says why. The first time voice
 chat opens the microphone, macOS asks (the text is in `cmake/macos-game-Info.plist.in`, which is linked into the program); after a no
 the settings show where to allow it. The game is signed ad hoc on the player's Mac, so macOS may ask again after an update.
 
