@@ -2245,8 +2245,8 @@ static void page_general(UiMode mode)
                        "sends the log of your last game, and after a crash it offers to by itself. Your Windows user "
                        "folder is blanked in the log.");
 #else
-    ImGui::TextWrapped("Something wrong in the game? Hold both shoulder buttons and both triggers of your pad for two "
-                       "seconds: the game sends its log to the developers and shows a code you can quote on Discord. "
+    ImGui::TextWrapped("Something wrong in the game? Press F9, or hold both shoulder buttons and both triggers of "
+                       "your pad for two seconds: the game sends its log to the developers and shows a code you can quote on Discord. "
                        "Afterwards the launcher's Report a bug sends the log of your last game, and after a crash it "
                        "offers to by itself. Your user folder is blanked in the log.");
 #endif
@@ -3334,8 +3334,8 @@ static void crash_popup()
 #if defined(_WIN32)
 #define REPORT_IN_GAME "While you play: F9, or hold both shoulder buttons and both triggers for two seconds. " \
                        "That sends a picture too."
-#else       // no picture there (report_pad_poll), and F9 is not asked
-#define REPORT_IN_GAME "While you play: hold both shoulder buttons and both triggers for two seconds."
+#else       // no picture there (report_now)
+#define REPORT_IN_GAME "While you play: F9, or hold both shoulder buttons and both triggers for two seconds."
 #endif
 
 // "Report a bug" under the small buttons: the log of the last game, sent afterwards and without a keyboard's F9
@@ -4382,6 +4382,14 @@ void pad_mark_poll()
         recording_mode_toggle((unsigned long long)ui_ticks());
 }
 
+#if !defined(_WIN32)
+// F9 off Windows: no picture is taken there, the log goes alone.
+void report_now()
+{
+    if (bug_report_f9()) bug_report_send("picture", NULL, NULL);
+}
+#endif
+
 // A bug report without a keyboard (report_chord.h): both shoulder buttons and both triggers of one pad held for two
 // seconds are F9, over every screen as F9 is; after one second a line says so. Not while a pad button is being
 // chosen in the settings, nor while F9's own box is up. In a fight the four buttons do what they always do: the
@@ -4405,7 +4413,7 @@ void report_pad_poll()
 #if defined(_WIN32)
             d3d11_translator_f9();
 #else
-            if (bug_report_f9()) bug_report_send("picture", NULL, NULL);    // no picture there: the log alone
+            report_now();
 #endif
             break;
         }
@@ -6190,6 +6198,15 @@ extern "C" int pc_ui_sdl_event(const void *event, float window_width, float wind
         ui_unlock();
         if (!capturing) {
             recorder_mark("key");
+            return 1;
+        }
+    }
+    if (k_online_built && e->type == SDL_EVENT_KEY_DOWN && !e->key.repeat && e->key.scancode == SDL_SCANCODE_F9) {
+        ui_lock();
+        bool capturing = ui_capturing();
+        ui_unlock();
+        if (!capturing) {
+            report_now();
             return 1;
         }
     }

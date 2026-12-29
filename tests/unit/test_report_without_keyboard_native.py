@@ -237,3 +237,6 @@ def test_f9_and_the_pad_go_the_same_way():
     assert ui.count('    report_pad_poll();') == 2 and ui.count('    pad_mark_poll();') == 2     # the Direct3D and the SDL overlay
     assert 'd3d11_translator_f9();' in ui.split('void report_pad_poll()')[1].split('\nvoid ')[0]
     assert 'd3d11_translator_f9();' in d3d.split('case WM_KEYDOWN:')[1].split('VK_F11')[0]
+    keys = ui.split('extern "C" int pc_ui_sdl_event(')[1].split('\n}\n')[0]          # off Windows: the same, without a picture
+    assert 'SDL_SCANCODE_F9' in keys and 'report_now();' in keys
+    assert 'report_now();' in ui.split('void report_pad_poll()')[1].split('\nvoid ')[0]

@@ -139,6 +139,11 @@ the key and, for a signed-in report, the same account; once; within three hours)
 the box is up sends the report without text (the late box: with what is typed so far). The service keeps
 the line in the report's `info.txt` as `note: ...`; the bot's post shows it as *What's wrong*.
 
+**On Linux and a Mac** F9 sends the log alone: no picture is taken there and no box asks what is wrong (`report_now` in
+`src/hooks/pc_ui.cpp`). The installed game's logs are `play-<time>.log.err` in the folder `DEFJAM_LOG_DIR` names
+(`setup/linux/launcher.sh`, `setup/macos/Launcher`); the search for the last game knows both names. The freeze mark
+(`hang_watch.c`) is Windows only, so a frozen game is not offered there, but *Report a bug* sends its log.
+
 **Without a keyboard** (a Steam Deck has no F9, a Mac laptop needs fn for it): **both shoulder buttons and both
 triggers of one pad held for two seconds** are F9, over every screen (`src/hooks/report_chord.h` is the rule,
 `report_pad_poll` in `src/hooks/pc_ui.cpp` asks the pads once a frame). After one second a line says *Keep
