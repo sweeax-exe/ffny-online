@@ -51,7 +51,7 @@ between quick and strong), so the twenty are one kind. 156 different throws exis
   print (`fight_files` in `netplay.c`), so players with different ones cannot meet once that limit is lifted.
 * 8-Way: a slot that copies one of the first four (no fighter of its own) shares its animation bank and follows its
   character index; a fighter of slots 4..7 of its own plays its template's moves.
-* Needs game build 131. Builds up to 130 leave such a pack out of the game and say so (their `op_problems` does not
+* Needs game build 132. Builds up to 131 leave such a pack out of the game and say so (their `op_problems` does not
   know "moves" and "motions"), and FFNY Studio asks for the update before it puts one in.
 
 ## 4. Runs
