@@ -13554,6 +13554,7 @@ void netplay_on_update(void)
     g_stepped = 0;          /* weapon_update: until this update's fight step runs */
     rollback_check_tables(N.resim ? "a re-run update starts" : "an update starts");
     if (!N.resim) towers_on_update();   /* Towers (offline): the results' Rematch prompt answered by itself (towers.c) */
+    if (!N.resim) rollback_watch_blazin();
     if (!N.resim) spec_tick();
     if (!N.resim) hill_leave_tick();
     /* Build 111: the match's decision also between fight steps (decision_check): the window finish and the other

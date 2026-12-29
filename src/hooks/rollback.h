@@ -109,6 +109,8 @@ int rollback_ready(void);
 int rollback_save(int slot);
 int rollback_load(int slot);
 void rollback_reset(void);
+/* Every update of any match: one line when a BLAZIN' has waited 10 s for its scene. Reads only. */
+void rollback_watch_blazin(void);
 /* At each update of a rollback match, on the game thread: the D3D device lets go of its textures
  * and palettes, so that no save or load holds a device reference the other does not. */
 void rollback_unbind_textures(void);
