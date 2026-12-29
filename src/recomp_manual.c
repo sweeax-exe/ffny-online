@@ -1440,6 +1440,33 @@ void sub_0027E075(void)
 }
 /* Optional fresh report at the controller manager's existing update, before
  * DD930/DCE00 advance history. Lifecycle functions serialize with this read. */
+/* The game's call into the front end's Flash screen (sub_00144F20: "_level0._root.X", 78 callers), cdecl.
+ * The Flash player sets its main object MEM32(0x3B1DC0) and its table of allocators MEM32(0x3B1FD0) when
+ * it starts (sub_00146200) and zeroes both when it is shut down (sub_00146450); its heap MEM32(0x3452A8)
+ * comes before that and goes after it. A call in between read its functions from address 0 and ran wild. The end of a save does that: the results screen orders the
+ * save, the game leaves the results while it runs (a hill copy's own way back to the room, or a quick
+ * player), and sub_000D1620 then calls "ActiveController" and "MCOPComplete" while the menu loads. The
+ * screen that wanted to hear it is gone, so the call is dropped. The save itself is over by then:
+ * sub_000D1620 has cleared its queue and state (0x39FCFA, 0x39FD00) before it calls, and reads no result.
+ * Eight test copies on Linux broke there on Dec 29; players' crashes with the same call: F9 fe1b81 (a
+ * spectator's rematch), b344f6, e31122, 16041b (a tower's way to the next fight), bce1e2 (a new user ID). */
+extern void sub_00144F20_gen(void);
+void sub_00144F20(void)
+{
+    if (!MEM32(0x3B1DC0) || !MEM32(0x3B1FD0) || !MEM32(0x3452A8)) {
+        static unsigned told;
+        uint32_t name = MEM32(g_esp + 4);
+        if (told < 40) {
+            told++;
+            fprintf(stderr, "[MENU] a call to %.60s from %08X is dropped: the menu's screen player is shut down\n",
+                    name >= 0x10000u && name < 0x08000000u ? (const char *)XBOX_PTR(name) : "?", MEM32(g_esp));
+        }
+        g_eax = 0;
+        g_esp += 4;
+        return;
+    }
+    sub_00144F20_gen();
+}
 /* The memory-card driver's tick (thunk to sub_0019A170), called once a frame by MemCard.Update
  * (sub_000D0C20). It takes at most one response from the driver's worker thread, so a save list
  * reads one step per frame; src/hooks/memcard_fast.c runs it again within the frame while the
