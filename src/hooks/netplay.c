@@ -13564,6 +13564,13 @@ void netplay_on_update(void)
         rbm_summary(!N.lockstep ? "went on offline" : N.desync ? "went out of sync" : "decided");
         return;
     }
+    /* The match is decided, rollback is still on (the last entries never came) and the game loads its first menu screen: no
+     * step after such an order may run again. Its request is outside the saves, and the read would end in memory a step back
+     * has given back to the fight (rollback.c, loads_finish). The same as at Game.Quit(), only as early as it has to be. */
+    if (!rb_stays && N.rb_fought && (N.rb_decided_step || MEM32(G_MATCH_PHASE) >= 2u) && rollback_screen_loads()) {
+        rollback_off_leaving("a menu screen loads after the match");
+        return;
+    }
     if (N.rb_ref_due) {
         N.rb_ref_due = 0;
         if (rollback_reference()) { N.rb_on = 0; return; }
