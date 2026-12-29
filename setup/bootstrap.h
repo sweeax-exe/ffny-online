@@ -17,7 +17,8 @@ extern fs::path payload, scratch, statusPath, cancelPath, logPath;
 std::wstring utf8(const std::string& text);
 std::string narrow(const std::wstring& text);
 bool readShared(const fs::path& path, std::string& text);
-HANDLE spawn(const fs::path& executable, const std::vector<std::wstring>& args, const fs::path& cwd = {});
+HANDLE spawn(const fs::path& executable, const std::vector<std::wstring>& args, const fs::path& cwd = {},
+             DWORD priority = 0);     // a priority class; 0: Windows' own rule
 DWORD wait(HANDLE process);
 fs::path localAppData();
 void nativeLog(const std::string& message);
