@@ -168,6 +168,45 @@ list(FILTER PATCH_SOURCES EXCLUDE REGEX "/(options_volume\\.c|song_cursor\\.c|so
 set_property(SOURCE src/hooks/pc_mods.cpp APPEND PROPERTY COMPILE_DEFINITIONS
              DEFJAM_MOD_SOURCE_DIR=\"${CMAKE_CURRENT_SOURCE_DIR}\")
 
+# Our own game sources (the hooks, the patches, the host's window) compiled without the lifted code, for machines that
+# have no game data: CI compiles them for macOS, so an error does not first show in a player's setup. Nothing is
+# linked. The one generated header they read is the toolkit's template, unchanged by the lifter.
+option(DEFJAM_CHECK_SOURCES "Compile the game's own sources without lifted code (Linux/macOS, no executable)" OFF)
+if(DEFJAM_CHECK_SOURCES AND NOT DEFJAM_BUILD_GAME AND NOT WIN32)
+    set(DEFJAM_CHECK_FILES ${HOOK_SOURCES} ${PATCH_SOURCES} src/host_posix.c src/host_posix_keys.c src/host_posix_files.c
+        src/detmath/detmath.c src/detmath/detmath_select.c src/detmath/arith_print.c)
+    list(FILTER DEFJAM_CHECK_FILES EXCLUDE REGEX "/(watchpoint\\.c|pc_launcher\\.cpp)$")
+    if(APPLE)
+        enable_language(OBJC)
+        list(APPEND DEFJAM_CHECK_FILES src/host_macos.m)
+    endif()
+    list(APPEND CMAKE_MODULE_PATH ${CMAKE_CURRENT_SOURCE_DIR}/cmake)
+    find_package(SDL3 REQUIRED CONFIG)
+    find_package(Vulkan REQUIRED)
+    include(imgui)
+    configure_file(${XBOXRECOMP_DIR}/templates/runtime/recomp_types.h
+                   ${CMAKE_CURRENT_BINARY_DIR}/check-sources/recomp/gen/recomp_types.h COPYONLY)
+    add_library(defjam_check_sources OBJECT ${DEFJAM_CHECK_FILES})
+    target_compile_features(defjam_check_sources PRIVATE cxx_std_17)
+    include(app_icon)
+    defjam_app_icon(defjam_check_sources)
+    target_link_libraries(defjam_check_sources PRIVATE xboxrecomp recomp_settings defjam_imgui SDL3::SDL3 Vulkan::Vulkan)
+    target_compile_options(defjam_check_sources PRIVATE -fno-strict-aliasing -fwrapv -ffp-contract=off)
+    target_compile_definitions(defjam_check_sources PRIVATE DEFJAM_ONLINE_POSIX=1 DEFJAM_VERSION=\"${PROJECT_VERSION}\"
+        DEFJAM_VULKAN_LIBRARY="${Vulkan_LIBRARY}")
+    if(DEFJAM_MOD_WIDE)
+        target_compile_definitions(defjam_check_sources PRIVATE DEFJAM_MOD_WIDE=1)
+    endif()
+    target_include_directories(defjam_check_sources PRIVATE ${CMAKE_CURRENT_BINARY_DIR}/check-sources
+        ${CMAKE_CURRENT_SOURCE_DIR}/src ${CMAKE_CURRENT_SOURCE_DIR}/src/recomp ${XBOXRECOMP_DIR}/include
+        ${XBOXRECOMP_DIR}/src/platform ${XBOXRECOMP_DIR}/src/d3d ${XBOXRECOMP_DIR}/src/nv2a)
+    if(NOT APPLE)
+        find_package(CURL REQUIRED)
+        find_package(OpenSSL REQUIRED COMPONENTS Crypto)
+        target_link_libraries(defjam_check_sources PRIVATE CURL::libcurl OpenSSL::Crypto)
+    endif()
+endif()
+
 if(DEFJAM_BUILD_GAME)
     # Dear ImGui (MIT): the launcher and the in-game overlay. Fetched at a pinned hash.
     list(APPEND CMAKE_MODULE_PATH ${CMAKE_CURRENT_SOURCE_DIR}/cmake)

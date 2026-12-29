@@ -302,6 +302,13 @@ jobs:
       # Linux builds the SDL2 path here; macOS builds the SDL3 one.
       - run: cmake --preset ci-runtime-only ${{ runner.os == 'Linux' && '-DDEFJAM_SDL3=OFF' || '' }}
       - run: cmake --build --preset ci-runtime-only
+      # The game's own sources (rollback, online play, the window, the overlay), without lifted code and without linking:
+      # an error only the Mac's compiler finds shows here, not first in a player's setup.
+      - name: The game's own sources compile (macOS)
+        if: runner.os == 'macOS'
+        run: |
+          cmake --preset ci-runtime-only -DDEFJAM_CHECK_SOURCES=ON
+          cmake --build --preset ci-runtime-only --target defjam_check_sources -- -k 0
       - name: Hardware-free fixtures
         run: |
           for t in mmio_trap_posix guest_cpu_posix memory_layout_posix windows_guest_layout kernel_memory_posix kernel_path_posix kernel_bridge nv2a_vsh settings texture_pack nv2a_texture_signature nv2a_small_capture nv2a_ws_left_tag d3d8_vk_cache; do
