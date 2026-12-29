@@ -53,6 +53,18 @@ static int s_heap_found;
 #define FILE_REQUESTS 0x003C8F30u   /* the file layer's slot array and request objects */
 #define FILE_REQUEST_BYTES 0x2400u
 #define FILE_HANDLE_BYTES 0xA00u     /* its handle table (0x80 entries of 20 bytes), before them in the same block */
+/* The game's table of background loads: 32 entries of 0x14 bytes {request, data, size, flags, +0x10 "copy it out",
+ * +0x11 "done", +0x12 "into the caller's buffer"}. sub_0001AD30 fills one, the file layer's worker calls sub_0001AA10 at
+ * the end, which sets "done", and sub_0001AB20 (asked every update by who ordered it) takes the result. The load itself is
+ * one of 0x80 objects of 0x30 bytes in the block at [0x3C9100], named by the request's low byte. */
+#define LOADS       0x003319A0u
+#define LOADS_N     32
+#define LOAD_BYTES  0x14u
+#define LOAD_OBJECTS 0x003C9100u
+#define LOAD_OBJECT_BYTES 0x30u
+#define LOAD_OBJECTS_N 0x003C90FCu
+#define LOAD_OBJECTS_FREE 0x003C90F4u
+#define LOAD_WAIT_MS 2000
 #define HOLD_MS     150
 
 typedef struct { uint32_t lo, hi; } Range;
@@ -602,6 +614,11 @@ static void track_read(void *host, size_t length)
             s_read_game[n - 1] = game;
             s_read_save[n - 1] = (uint32_t)s_saves;
         }
+    }
+    {   /* RECOMP_ROLLBACK_TEST_SLOW_READ=<ms> (tests): such a read takes this much longer, as from a slow disk */
+        static int slow = -1;
+        if (slow < 0) slow = getenv("RECOMP_ROLLBACK_TEST_SLOW_READ") ? atoi(getenv("RECOMP_ROLLBACK_TEST_SLOW_READ")) : 0;
+        if (slow > 0) Sleep((DWORD)(slow < 5000 ? slow : 5000));
     }
     if (a < lo) a = lo;
     if (end > lo + (uintptr_t)HEAP_PAGES * PAGE) end = lo + (uintptr_t)HEAP_PAGES * PAGE;
@@ -1284,6 +1301,8 @@ void rollback_loader_parse(uint32_t desc)
 
 static void release_kept_arena(void);
 static int s_kept_rescan;   /* the fight's end left kept blocks named: one more scan when the next load needs room */
+static void fight_loads_begin(void);
+static void fight_loads_say(void);
 void rollback_reset(void)
 {
     int fought = s_tracking;
@@ -1304,6 +1323,7 @@ void rollback_reset(void)
     }
     InterlockedExchange(&s_mix_on, 0);
     mixer_stats();
+    if (s_ready) fight_loads_say();
     s_ready = 0;
     s_nchange = s_cursor = 0;
     memset(s_known, 0, sizeof(s_known));
@@ -1565,6 +1585,7 @@ int rollback_reference(void)
         fprintf(stderr, "[ROLLBACK] off for this match: no write tracking\n");
         return -1;
     }
+    fight_loads_begin();
     s_ready = 1;
     return 0;
 }
@@ -1587,11 +1608,211 @@ void rollback_discover(int fraction)
     }
 }
 
+static ULONG64 copy_clock(void);
+static double clock_ms(ULONG64 from);
+
+/* Background loads in a fight. The scenes of a BLAZIN' and the venue's closing shot are ordered 60 updates into it, eleven
+ * files at once. The game's table and the load's object went back with a save; the file layer under them does not, it has
+ * done the work and tells nobody a second time. A load that a step back caught half way stayed "pending" for good, and the
+ * first BLAZIN' stood still at that scene with the pictures going on (2026-12-29: the Xbox app, whose reads take longer, and
+ * Windows with reads slowed by RECOMP_ROLLBACK_TEST_SLOW_READ). So:
+ * - No save is taken while a load of the fight runs: the game waits for it. Finishing it again after the step back instead
+ *   would make "done" a matter of each PC's disk, inside the state both must agree on; this way every copy of the game has
+ *   it done from the update after the order on. A load still running after LOAD_WAIT_MS leaves that save out.
+ * - The objects (s_pool) are never put back. Their free list's head and tail are in .data other threads own, outside the
+ *   saves; objects put back under it dropped out of the list (24 of 128 in one fight), and with none left no load starts.
+ * - The music's loads (+0x12, only the audio code orders those) belong to a director the saves leave out: they are not
+ *   waited for by a save, and a step back carries their entries over as they are.
+ * RECOMP_ROLLBACK_LOAD_WAIT=0 (tests): all as it was before. */
+static uint32_t s_pool_lo, s_pool_hi;
+static struct { uint32_t request; int late; } s_load[LOADS_N];
+static struct { unsigned waited[2], given_up, dead, orphans, told, free0; double ms[2], longest[2]; } s_loads;
+static uint8_t s_music_load[LOADS_N][LOAD_BYTES];
+static unsigned s_music_loads;
+
+static int loads_rule(void)
+{
+    static int on = -1;
+    if (on < 0) {
+        on = !(getenv("RECOMP_ROLLBACK_LOAD_WAIT") && atoi(getenv("RECOMP_ROLLBACK_LOAD_WAIT")) == 0);
+        if (!on) fprintf(stderr, "[ROLLBACK] tests: background loads go back with the saves half done\n");
+    }
+    return on;
+}
+
+static int load_is_music(int i) { return MEM8(LOADS + (uint32_t)i * LOAD_BYTES + 0x12u) != 0; }
+
+static int load_pending(int i)
+{
+    uint32_t e = LOADS + (uint32_t)i * LOAD_BYTES, request = MEM32(e);
+    if (!request || MEM8(e + 0x11u)) { s_load[i].request = 0; s_load[i].late = 0; return 0; }
+    if (s_load[i].request != request) { s_load[i].request = request; s_load[i].late = 0; }
+    return s_load[i].late != 2;
+}
+
+/* Whether the file layer still has work for a request: its object is this load's, and the object's own request is open. Looked
+ * at three times: between two of its steps, and while the callback unpacks the data, a running load looks the same as a lost one. */
+static int load_alive(uint32_t request)
+{
+    uint32_t base = MEM32(LOAD_OBJECTS), io = MEM32(FILE_REQUESTS), object, open, k;
+    int look;
+    if (base < HEAP_LO || base >= HEAP_HI || io < HEAP_LO || io >= HEAP_HI) return 1;
+    object = base + (request & 0xFFu) * LOAD_OBJECT_BYTES;
+    if (object + LOAD_OBJECT_BYTES > HEAP_HI) return 0;
+    for (look = 0; look < 3; look++) {
+        if (look) Sleep(2);
+        open = MEM32(object) == request ? MEM32(object + 0x1Cu) : 0;
+        for (k = 0; open && k < 128u; k++)      /* the request objects, behind the two worker slots of 0xB8 bytes */
+            if (MEM32(io + 0x170u + k * 0x30u + 4u) == open) return 1;
+    }
+    return 0;
+}
+
+/* 0: go on. 1: a load of the fight still runs after LOAD_WAIT_MS (or was told before): no save, no step back now. */
+static int loads_finish(int back)
+{
+    ULONG64 t0 = 0;
+    int i, running, fresh, polls = 0;
+    double ms = 0;
+    if (!loads_rule()) return 0;
+    for (;;) {
+        for (i = running = fresh = 0; i < LOADS_N; i++) {
+            if (!load_pending(i) || (!back && load_is_music(i))) continue;
+            running++;
+            if (!s_load[i].late || back) fresh++;
+        }
+        if (!fresh) break;
+        if (!t0) t0 = copy_clock();
+        ms = clock_ms(t0);
+        if (ms >= LOAD_WAIT_MS) break;
+        /* the worker is a guest thread and may share this one's processor */
+        if (polls++ < 20) SwitchToThread(); else Sleep(1);
+    }
+    if (t0) {
+        s_loads.waited[back]++;
+        s_loads.ms[back] += ms;
+        if (ms > s_loads.longest[back]) s_loads.longest[back] = ms;
+        if (s_loads.told++ < 4)
+            fprintf(stderr, "[ROLLBACK] a %s waited %.1f ms for background loads, %ld updates in\n", back ? "step back" : "save", ms,
+                    (long)s_saves);
+    }
+    if (!running) return 0;
+    for (i = running = 0; i < LOADS_N; i++) {
+        if (!load_pending(i) || load_is_music(i)) continue;
+        if (!s_load[i].late || back) {
+            s_load[i].late = load_alive(s_load[i].request) ? 1 : 2;
+            if (s_load[i].late == 2) s_loads.dead++;
+            fprintf(stderr, "[ROLLBACK] ERROR: background load %X (entry %d) %s after %.0f ms%s\n", s_load[i].request, i,
+                    s_load[i].late == 2 ? "has nobody working on it any more" : "still runs", ms,
+                    s_load[i].late == 2 ? ": not waited for again" : back ? ": no step back" : ": no save until it is done");
+        }
+        running += s_load[i].late != 2;
+    }
+    if (running) s_loads.given_up++;
+    return running != 0;
+}
+
+/* Around a step back: the music's entries stay as they are now, whatever the save says of them. */
+static void loads_before_back(void)
+{
+    int i;
+    for (i = 0, s_music_loads = 0; i < LOADS_N && loads_rule(); i++)
+        if (MEM32(LOADS + (uint32_t)i * LOAD_BYTES) && load_is_music(i))
+            memcpy(s_music_load[s_music_loads++], XBOX_PTR(LOADS + (uint32_t)i * LOAD_BYTES), LOAD_BYTES);
+}
+
+static void loads_after_back(void)
+{
+    unsigned n = 0;
+    int i;
+    for (i = 0; i < LOADS_N && loads_rule(); i++)
+        if (MEM32(LOADS + (uint32_t)i * LOAD_BYTES) && load_is_music(i))
+            memset(XBOX_PTR(LOADS + (uint32_t)i * LOAD_BYTES), 0, LOAD_BYTES);
+    for (i = 0; i < LOADS_N && n < s_music_loads; i++)      /* found by their request, in whatever entry */
+        if (!MEM32(LOADS + (uint32_t)i * LOAD_BYTES))
+            memcpy(XBOX_PTR(LOADS + (uint32_t)i * LOAD_BYTES), s_music_load[n++], LOAD_BYTES);
+    for (i = 0; i < LOADS_N && s_loads.orphans < 4; i++) {
+        if (!load_pending(i) || load_is_music(i) || load_alive(s_load[i].request)) continue;
+        s_loads.orphans++;
+        fprintf(stderr, "[ROLLBACK] ERROR: a step back left background load %X (entry %d) with nobody working on it, %ld updates "
+                "in\n", s_load[i].request, i, (long)s_saves);
+    }
+}
+
+/* the load objects in the free list (the worker may be at it: a walk that ends early only counts less) */
+static unsigned load_objects_free(void)
+{
+    uint32_t p = MEM32(LOAD_OBJECTS_FREE);
+    unsigned n = 0;
+    while (p >= HEAP_LO && p < HEAP_HI && n < 256u) { n++; p = MEM32(p + 4u); }
+    return n;
+}
+
+static void fight_loads_begin(void)
+{
+    uint32_t base = MEM32(LOAD_OBJECTS), n = MEM32(LOAD_OBJECTS_N);
+    memset(&s_loads, 0, sizeof(s_loads));
+    memset(s_load, 0, sizeof(s_load));
+    s_pool_lo = s_pool_hi = 0;
+    if (loads_rule() && base >= HEAP_LO && base < HEAP_HI && n <= 256u) {
+        s_pool_lo = base;
+        s_pool_hi = base + n * LOAD_OBJECT_BYTES;
+    }
+    s_loads.free0 = load_objects_free();
+}
+
+static void fight_loads_say(void)
+{
+    fprintf(stderr, "[ROLLBACK] background loads in this fight: %u saves waited (%.1f ms together, %.1f ms the longest), %u steps "
+            "back waited (%.1f ms the longest), %u given up, %u without anybody working on them; load objects free: %u at the "
+            "start, %u now, of %u\n", s_loads.waited[0], s_loads.ms[0], s_loads.longest[0], s_loads.waited[1], s_loads.longest[1],
+            s_loads.given_up, s_loads.dead + s_loads.orphans, s_loads.free0, load_objects_free(), MEM32(LOAD_OBJECTS_N));
+}
+
+/* Called every update, in every kind of match: a BLAZIN' (match state 7, sub_00089BC0) plays four scenes and waits for each one's
+ * file without a limit. One line when that takes 10 s, for the reports. Reads only. */
+#define MATCH_STATE 0x00376F80u     /* the match object 0x349760 + 0x2D820; the scenes' fields follow it */
+static int in_window(uint32_t a) { return a >= 0x80000000u && a < GUEST_WINDOW_HI - 0x200u; }
+void rollback_watch_blazin(void)
+{
+    static ULONG64 since;
+    static int told;
+    uint32_t part, scene, entry, list, request = 0, id, n = 0;
+    if (MEM32(MATCH_STATE) != 7u) { since = 0; told = 0; return; }
+    part = MEM32(MATCH_STATE + 0x2Cu);
+    scene = MEM32(MATCH_STATE + 0x18u) + (part == 0 ? 0u : part == 1u ? MEM32(MATCH_STATE + 0x30u) + 1u
+                                          : part == 2u ? MEM32(MATCH_STATE + 0x30u) + 5u : 9u);
+    entry = MEM32(MATCH_STATE + 0x14u) + scene * 0x24u;
+    if (scene >= 64u || !in_window(entry) || MEM32(entry + 0x14u) >= 2u) { since = 0; told = 0; return; }
+    if (!since) since = copy_clock();
+    if (told || clock_ms(since) < 10000.0) return;
+    told = 1;
+    find_heap();
+    id = MEM32(MATCH_STATE + 0x10u) + scene * 0x1ACu;
+    id = in_window(id) ? MEM32(id + 0x5Cu) : 0xFFFFFFFFu;
+    list = MEM32(0x002FB148u + 0x11u * 4u);             /* the file manager: its list of ordered files */
+    list = in_window(list) ? MEM32(list + 8u) : 0;
+    while (in_window(list) && n++ < 4096u) {
+        if (MEM32(list) == id) { request = MEM32(list + 0xCu); break; }
+        list = MEM32(list + 0x10u);
+    }
+    fprintf(stderr, "[FIGHT] ERROR: a BLAZIN' has waited 10 s for its scene: part %u, scene %u (state %u), file %X, load %X %s\n",
+            part, scene, MEM32(entry + 0x14u), id, request,
+            !request ? "not found" : load_alive(request) ? "still runs" : "has nobody working on it");
+}
+
 static ULONG64 copy_clock(void)
 {
     LARGE_INTEGER t;
     QueryPerformanceCounter(&t);
     return (ULONG64)t.QuadPart;
+}
+
+static double clock_ms(ULONG64 from)
+{
+    static LARGE_INTEGER f;
+    if (!f.QuadPart) QueryPerformanceFrequency(&f);
+    return (double)(copy_clock() - from) * 1000.0 / (double)f.QuadPart;
 }
 
 /* The time since `from` in ms. Tests: RECOMP_ROLLBACK_TEST_SLOW_COPY=<n> first spends n - 1 times as long again, as on a
@@ -1622,6 +1843,7 @@ int rollback_save(int slot)
     size_t at;
     int k;
     if (!s_ready || slot < 0 || slot >= ROLLBACK_SLOTS) return -1;
+    if (loads_finish(0)) { s_slot[slot].valid = 0; return -1; }
     while (s_foreign_told < 12 && s_foreign_told < s_foreign && s_foreign_page[s_foreign_told]) {
         fprintf(stderr, "[ROLLBACK] another thread writes %08X: left alone from now on\n", s_foreign_page[s_foreign_told]);
         alloclog_page(s_foreign_page[s_foreign_told++], "another thread");
@@ -1681,6 +1903,14 @@ static void load_page(uint32_t p, const uint8_t *saved)
     uint32_t *now = (uint32_t *)XBOX_PTR(HEAP_LO + p * PAGE), live[PAGE / 4];
     const uint8_t *m = s_mixmask[p];
     unsigned w;
+    uint32_t at = HEAP_LO + p * PAGE;
+    if (s_pool_lo < at + PAGE && s_pool_hi > at) {      /* the load objects stay as they are */
+        int mixed = m && mixmask_keep();
+        for (w = 0; w < PAGE / 4; w++)
+            if ((at + w * 4u < s_pool_lo || at + w * 4u >= s_pool_hi) && !(mixed && (m[w >> 3] & (1u << (w & 7)))))
+                now[w] = ((const uint32_t *)saved)[w];
+        return;
+    }
     if (!m || !mixmask_keep()) { memcpy(now, saved, PAGE); return; }
     memcpy(live, now, PAGE);
     memcpy(now, saved, PAGE);
@@ -1702,6 +1932,7 @@ int rollback_load(int slot)
         if (told++ < 10) fprintf(stderr, "[ROLLBACK] save %d is %ld saves old: not loaded\n", slot, (long)(s_saves - s->at));
         return -1;
     }
+    if (loads_finish(1)) return -1;     /* it would end in memory that has gone back */
     if (s_lp_phase) {   /* tests: which save the carrier comparison loads, and whether it is still the same */
         uint32_t h = 2166136261u;
         size_t b;
@@ -1712,6 +1943,7 @@ int rollback_load(int slot)
     }
     game_mark();
     forget_frees_since(s->at);
+    loads_before_back();
     t0 = copy_clock();
     for (k = 0, at = 0; k < s_ndseg; at += s_dseg[k].hi - s_dseg[k].lo, k++)
         memcpy(XBOX_PTR(s_dseg[k].lo), s->data + at, s_dseg[k].hi - s_dseg[k].lo);
@@ -1722,6 +1954,7 @@ int rollback_load(int slot)
         if (!s_skip[s_change[i]])
             load_page(s_change[i], s_ref + (size_t)s_change[i] * PAGE);
     copy_done(t0);
+    loads_after_back();
     game_mark();
     return 0;
 }
@@ -3029,6 +3262,7 @@ int rollback_ready(void) { return 0; }
 int rollback_save(int slot) { (void)slot; return -1; }
 int rollback_load(int slot) { (void)slot; return -1; }
 void rollback_reset(void) {}
+void rollback_watch_blazin(void) {}
 void rollback_unbind_textures(void) {}
 int rollback_device_bindings(void) { return 0; }
 void rollback_stats(unsigned *a, unsigned *b, unsigned *c) { if (a) *a = 0; if (b) *b = 0; if (c) *c = 0; }

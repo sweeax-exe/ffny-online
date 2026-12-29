@@ -167,9 +167,13 @@ An address scan (every absolute `.data` operand in the AEMS code 0x1C000..0x1E00
 0x30000..0x3E200, the SND control layer 0x130000..0x135000, the player layer 0xBE000..0xC1000, the sound engine
 0x11C000..0x142000 and the file layer 0x1E3000..0x1E9000) against `k_data`/`k_data_skip` in `rollback.c` gives:
 
-* Not restored, and so in step with the engine: `0x331Cxx` (AEMS: `[0x331D20]`, `[0x331EE4]`, async table `0x3319A0`),
+* Not restored, and so in step with the engine: `0x331Cxx` (AEMS: `[0x331D20]`, `[0x331EE4]`),
   `0x33E778..0x33ECA0` (`[0x33EC2C]`, `[0x33E9E4]`), `0x340318..0x340D58` (director state, mode `[0x340374]`),
   the instance array `0x3AB488..0x3AD938` and the engine globals (pages 0x3A9000..0x3B1000), `0x3CD040`.
+* Restored too, contrary to the first version of this list: the table of background loads `0x3319A0..0x331C20` (it ends
+  where the gap begins). The director's request handle `[0x3407B8]` is not. So a step back could take the entry of a
+  running music load away, and the director then polls a handle that no entry has: no crash, but the new track does not
+  start. Since the fix of 2026-12-29 a step back carries the music's entries over (`rollback-async-loads.md` section 6).
 * **Restored: `0x2DBC40` (overlay handle, 17 references), `0x2DBC44` (overlay buffer pointer, 4), `0x2DBC48` (overlay name).**
   The other hits are constants or one-time init tables (`0x2FB148` the game singleton, `0x33AB30` a loop bound, `0x39E858` a
   text scratch, `0x39EA58..` and `0x39E844..` callback/slot tables written once at init, `0x3A71A8..` init-once hooks).

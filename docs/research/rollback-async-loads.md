@@ -235,3 +235,37 @@ Suggested uses (not done):
 * [U] Address of the async block: read `MEM32(0x3C8F30)` in a fight; expected block = that value - 0xA00, size 0x2370 [I].
 * [U] Which of the two worker slots is created when: log `sub_001E5880` entries (`ebx` = slot) once; if both exist before the first save, the double-creation case of 3.2 item 1 cannot happen.
 * [I] `0x3A5700` role: confirm by reading `sub_00113E80` (constructor) and the string it parses (`UID`, `XBOXEXTOBJ` at 0x2B8480/0x2B8484 are used by `sub_00113F30`).
+
+## 6. Loads that a step back caught half way (2026-12-29)
+
+A BLAZIN' stood still for good, pictures going on: match state 7 (`sub_00089BC0`) waits without a limit for the file of the
+scene it is at. The dump had eight scene files pending in the table of background loads and no request for them below.
+
+* **The table** `0x3319A0` (32 x 0x14: request, data, size, flags, +0x10 copy it out, +0x11 done, +0x12 into the caller's
+  buffer) and **the load objects** (0x80 x 0x30 in the block at `[0x3C9100]`: +0 request, +4 next free, +0x1C the lower request)
+  were in the saves. **The file layer below** (`[0x3C8F30]`) and the free list's head and tail (`0x3C90F4/F8`) are not.
+* A step back over the end of a load makes it pending again; the layer below has done it and tells nobody a second time.
+* Objects put back under the live list head drop out of the list: 24 of 128 in the dump's fight.
+* `sub_00088FF0` orders eleven files 60 updates into a fight: `BT1_01`, `BT2_01..04`, `BT3_01..04`, `BT4C01` and the venue's
+  `BT4V*`, all in `v2ta.viv`. A BLAZIN' plays part 0 `BT1_01`, part 1 `BT2_0x`, part 2 `BT3_0x`, part 3 `BT4C01`.
+* A rematch by the light restart (`sub_000891A0`) keeps the scene list, lost loads too. The full teardown
+  (`sub_00089310`) frees it, and `sub_0001ABA0` then waits without a limit for a load that still runs.
+* The log line "a file read into the heap in the fight" does not tell lost loads: with slow reads the row is short in
+  sound fights as well.
+
+The rule since then is in `rollback.c` above `loads_finish`: no save and no step back while a load of the fight runs, the load
+objects are never put back, the music's entries are carried over. Finishing a lost load again after a step back was the
+alternative; "done" would then come at a step that each PC's disk decides, inside state both must agree on.
+
+State in the saves whose worker or owner is outside, by reading the code:
+
+| State (saved) | Worker or owner (not saved) | Now |
+|---|---|---|
+| table `0x3319A0`, asset manager's list (registry 0x11, `sub_0006EC50`), scene entries | file layer `[0x3C8F30]` | waited for |
+| load objects `[0x3C9100]` | list head `0x3C90F4`, file layer | never put back |
+| music entries in the table (+0x12, `sub_0001ADD0`) | the director `0x3407B4/B8` | carried over |
+| file layer's requests and handle table | its worker threads | never put back |
+| overlay handle `0x2DBC40` | sound engine | kept live (`k_data_hole`) |
+| frame records `[0x3A017C]` | render side | never put back |
+| GUI pictures `sub_00181BF0` (`%s%s.big`), its own request outside the table | file layer | **open**: not waited for; whether one runs in a fight is not known |
+| shop and trophy models (`sub_00057CA0`, `sub_0005B190`, `sub_0005C480`) | file layer | menus only |
