@@ -481,3 +481,67 @@ def test_hill_watch_fights_are_kept_apart(tmp_path):
     out = scenarios.hill_watch_check({0: a}, {0: str(log)}, problems)
     assert out["0"]["live_watches"] == 1 and out["0"]["watched"][0]["steps"] == 640
     assert not [p for p in problems if "watched fight" in p or "none with steps" in p], problems
+
+
+# ---- how many fights (--matches) ------------------------------------------------------------------
+
+def dj_module():
+    import importlib
+    return importlib.import_module("dj")        # its folder is on the path, above
+
+
+def test_matches_is_played_or_refused_never_ignored(monkeypatch):
+    dj, seen, offline = dj_module(), {}, scenarios.offline
+    monkeypatch.setattr(scenarios, "offline", lambda **a: seen.update(a) or {"scenario": "offline", "ok": True})
+    monkeypatch.setattr(scenarios, "boot", lambda **a: {"scenario": "boot", "ok": True})
+    monkeypatch.setattr(scenarios, "online", lambda **a: seen.update(a) or {"scenario": "online", "ok": True})
+    for args, played in ((["offline"], 1), (["offline", "--matches", "3"], 3), (["online"], 3), (["online", "--matches", "1"], 1)):
+        seen.clear()
+        dj.main(["scenario"] + args)
+        assert seen["matches"] == played, args
+    assert not dj.main(["scenario", "boot"])
+    for args, why in ((["offline", "--matches", "3", "--fast-ko", "0"], "needs a fast KO"),
+                      (["offline", "--matches", "0"], "at least 1"), (["boot", "--matches", "2"], "cannot play --matches 2")):
+        seen.clear()
+        with pytest.raises(SystemExit) as stopped:
+            dj.main(["scenario"] + args)
+        assert why in str(stopped.value) and not seen, args
+    with pytest.raises(ValueError):             # the MCP server calls it directly; before any lock or copy
+        offline(matches=2, fast_ko=0)
+
+
+@pytest.mark.parametrize("finished, ok", [(3, True), (1, False)])
+def test_offline_plays_the_rematches_and_counts_them(tmp_path, monkeypatch, finished, ok):
+    """A copy that ends after `finished` of three fights: the presses go through Rematch, and one fight is not three."""
+    one = ('[TEST-EVENT] {"event":"match_start","match":%d,"step":1,"host_ms":1000,"fighters":[{"slot":0,"character":9}]}\n'
+           '[TEST-EVENT] {"event":"result","match":%d,"step":601,"host_ms":11000,"winners":[0],"code":33}\n' + scenarios.REWARDS + "\n")
+    log, env = tmp_path / "copy0.log.err", {}
+    log.write_text("".join(one % (k, k) for k in range(1, finished + 1)), encoding="utf-8")
+
+    class Watch:
+        first = {}
+        def count(self, what): return log.read_text(encoding="utf-8").count(what)
+
+    class Copy:
+        watch, alive_for = Watch(), 3
+        proc = type("Proc", (), {"returncode": 1})      # stopped from outside
+        def alive(self): self.alive_for -= 1; return self.alive_for > 0
+    Copy.log = str(log)
+
+    class Session:
+        dir, lock = None, type("Lock", (), {"waited_s": 0})
+        def __init__(self, *a, **k): pass
+        def open(self): return self
+        def poll(self): pass
+        def close(self): return []
+        def launch(self, i, env, watch, fixture): Session.env = env; return Copy()
+
+    monkeypatch.setattr(scenarios.copies, "Session", Session)
+    monkeypatch.setattr(scenarios, "_png", lambda *a: None)
+    monkeypatch.setattr(scenarios.time, "sleep", lambda s: None)
+    r = scenarios.offline(matches=3)
+    presses = Session.env["RECOMP_PAD_SCRIPT"]
+    assert presses.count("@memcard.save( battle/rewardun") == 2 and "@game.startgame(#3," in presses
+    assert Session.env["RECOMP_TEST_HELP_CARDS_SEEN"] == "1" and Session.env["RECOMP_TEST_KO_STEP"] == "600,0"
+    assert r["fights"] == {"asked": 3, "finished": finished} and r["ok"] is ok
+    assert ok or "only 1 of 3 fights finished" in r["problems"]
