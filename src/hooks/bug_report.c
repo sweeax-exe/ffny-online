@@ -429,8 +429,9 @@ static DWORD WINAPI send_thread(LPVOID param)
     else if (status == 429)
         snprintf(text, sizeof(text), "Bug report not sent: too many reports, try again in an hour.");
     else
-        snprintf(text, sizeof(text), "Bug report not sent (%s). The picture is beside settings.ini.",
-                 status ? "the server said no" : "no connection");
+        snprintf(text, sizeof(text), "Bug report not sent (%s).%s",
+                 status ? "the server said no" : "no connection",
+                 job->picture[0] ? " The picture is beside settings.ini." : "");
     set_toast(text, 1);
 done:
     free(log.p);
@@ -588,7 +589,9 @@ int bug_report_f9(void)
         return 0;
     }
     next_allowed = now + COOLDOWN_MS;
+#if defined(_WIN32)
     set_toast("Bug report: taking a picture...", 0);
+#endif
     return 1;
 }
 
