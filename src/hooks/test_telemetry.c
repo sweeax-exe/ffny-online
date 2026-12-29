@@ -865,16 +865,18 @@ void defjam_test_result(uint32_t winners, uint32_t losers, uint32_t code)
  * of the pad-table word (0x1 0x2 0x4 0x8 directions with 0x8 = right; 0x10 0x20
  * 0x40 0x80 the four face buttons). A slot with no interval at a step gets 0.
  * Only slots named in the file are touched. The table is at PAD_TABLE, 0x20
- * bytes a slot; only its first word (the buttons) is written.
+ * bytes a slot; only its first word (the buttons) is written, and the right
+ * stick (+16, +20; the Blazin' moves) when a line adds `<x> <y>` (-1..1).
  */
 #define PAD_TABLE     0x003B8F48u
 #define INPUT_MAX     16384
 #define INPUT_SLOTS   8               /* 4..7: 8-way fights, human slots (eightway.h) */
 
-typedef struct { int slot; LONG64 first, last; uint32_t buttons; } InputSpan;
+typedef struct { int slot; LONG64 first, last; uint32_t buttons; int stick; float rx, ry; } InputSpan;
 static InputSpan s_input[INPUT_MAX];
 static int s_input_count = -1;      /* -1: not loaded */
 static int s_input_slots;           /* bit n: slot n is scripted */
+static int s_input_sticks;          /* a line moves the right stick: it is written on every step */
 
 static void input_load(void)
 {
@@ -883,6 +885,7 @@ static void input_load(void)
     FILE *f;
     s_input_count = 0;
     s_input_slots = 0;
+    s_input_sticks = 0;
     if (!path || !*path) return;
     f = fopen(path, "r");
     if (!f) {
@@ -895,11 +898,18 @@ static void input_load(void)
         unsigned buttons;
         char *hash = strchr(line, '#');
         if (hash) *hash = 0;
-        if (sscanf(line, "%d %lld %lld %x", &span.slot, &first, &last, &buttons) != 4) continue;
+        span.stick = 0;
+        span.rx = span.ry = 0.0f;
+        switch (sscanf(line, "%d %lld %lld %x %f %f", &span.slot, &first, &last, &buttons, &span.rx, &span.ry)) {
+        case 6: span.stick = 1; break;
+        case 4: break;
+        default: continue;
+        }
         if (span.slot < 0 || span.slot >= INPUT_SLOTS || first < 1 || last < first) continue;
         span.first = first;
         span.last = last;
         span.buttons = buttons;
+        s_input_sticks |= span.stick;
         s_input[s_input_count++] = span;
         s_input_slots |= 1 << span.slot;
     }
@@ -917,6 +927,7 @@ int defjam_test_input_add(int slot, long long first, long long last, unsigned bu
     s_input[s_input_count].first = first;
     s_input[s_input_count].last = last;
     s_input[s_input_count].buttons = buttons;
+    s_input[s_input_count].stick = 0;
     s_input_count++;
     s_input_slots |= 1 << slot;
     return 1;
@@ -939,6 +950,8 @@ void defjam_test_input(uint32_t actor)
 {
     int slot, i;
     uint32_t buttons = 0;
+    float rx = 0.0f, ry = 0.0f;
+    int stick = 0;
     input_consumption_fighter(actor);
     defjam_input_latency_actor(actor, 0);
     if (!defjam_test_observations_enabled()) return;
@@ -950,11 +963,19 @@ void defjam_test_input(uint32_t actor)
     if (!s_input_slots) return;
     if (!(s_input_slots & (1 << slot))) return;
     for (i = 0; i < s_input_count; i++)
-        if (s_input[i].slot == slot && s_step >= s_input[i].first && s_step <= s_input[i].last)
+        if (s_input[i].slot == slot && s_step >= s_input[i].first && s_step <= s_input[i].last) {
             buttons |= s_input[i].buttons;
+            if (s_input[i].stick) { stick = 1; rx = s_input[i].rx; ry = s_input[i].ry; }
+        }
     {   /* the deliberate write; see above */
         uint32_t row = slot < 4 ? PAD_TABLE + (uint32_t)slot * 0x20u : eightway_pad_row((uint32_t)slot);
-        if (row) MEM32(row) = buttons;
+        if (row) {
+            MEM32(row) = buttons;
+            if (stick || s_input_sticks) {
+                MEMF(row + 16u) = rx;
+                MEMF(row + 20u) = ry;
+            }
+        }
     }
 }
 
@@ -1005,13 +1026,15 @@ void defjam_test_ai_seed(uint32_t stack)
 
 /* ---- Captures at a fight step (RECOMP_TEST_SHOT_STEPS=600,1200,...) -------------
  *
+ * An entry "400-640/2" is every 2nd step from 400 to 640: a row of pictures for a video.
+ *
  * The presenting thread asks, once a frame, whether a capture is due. One is due
  * when the fight has reached the next listed step; the step's number names the
  * file. The picture is of the first frame presented at or after that step, which
  * may show the state one or two steps later: the game runs up to four steps a
  * frame. Steps are counted from the match start, so the list restarts with each
- * match. */
-#define SHOT_MAX 32
+ * match. Steps that went by while a picture was written are left out, so a name stays true. */
+#define SHOT_MAX 2048
 static LONG64 s_shot_steps[SHOT_MAX];
 static int s_shot_count = -1, s_shot_next;
 static LONG s_shot_match;
@@ -1027,7 +1050,11 @@ long defjam_test_shot_due(void)
             char *end;
             long long value = strtoll(list, &end, 10);
             if (end == list) break;
-            if (value > 0) s_shot_steps[s_shot_count++] = value;
+            long long last = value, every = 1;
+            if (*end == '-') last = strtoll(end + 1, &end, 10);
+            if (*end == '/') every = strtoll(end + 1, &end, 10);
+            for (; value > 0 && every > 0 && value <= last && s_shot_count < SHOT_MAX; value += every)
+                s_shot_steps[s_shot_count++] = value;
             list = (*end == ',') ? end + 1 : end;
         }
     }
@@ -1035,6 +1062,9 @@ long defjam_test_shot_due(void)
         s_shot_match = s_match;
         s_shot_next = 0;
     }
+    while (s_shot_next + 1 < s_shot_count && s_shot_steps[s_shot_next + 1] <= step
+           && s_shot_steps[s_shot_next + 1] - s_shot_steps[s_shot_next] <= 4)
+        s_shot_next++;
     if (s_shot_next < s_shot_count && step >= s_shot_steps[s_shot_next]) {
         long due = (long)s_shot_steps[s_shot_next++];
         if (budget()) {

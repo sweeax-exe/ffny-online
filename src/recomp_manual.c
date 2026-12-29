@@ -22,6 +22,7 @@
 #include <stdint.h>
 #include <string.h>
 #include <stdlib.h>
+#include "hooks/fighter_moves.h"
 #include "host.h"
 
 /* The generated register model: MEM8/16/32, XBOX_PTR, and the guest registers
@@ -254,6 +255,7 @@ void sub_00087700_enter(void)
     defjam_test_step();
     netplay_on_step();
     if (combo_log_on()) combo_log_step();
+    fighter_moves_step();       /* RECOMP_MOVES_TRACE and the tests' position help only */
     s_ws_hud_live = 1;
     ws_hud_heartbeat();
     if (!ffny_online_locked())
@@ -324,6 +326,10 @@ void sub_001A4D90_enter(void)
 /* The fight's Blazins (sub_001A4D90 tail-jumps here once the records spawned): a new fighter on its template's
  * moves gets its own four Blazins in its record before the body registers them (src/hooks/new_fighters.c). */
 void sub_001A8180_enter(void) { new_fighters_blazins(); }
+/* The loader of a slot's animation bank (thiscall: slot, bank number; the fight's set-up calls it once per slot):
+ * a community fighter with moves of its own gets its own bank (src/hooks/fighter_moves.c). */
+extern void sub_000A02E0_gen(void);
+void sub_000A02E0(void) { fighter_moves_bank_load(sub_000A02E0_gen); }
 /* The match's speech set-up queues each slot's voice banks here (from sub_0003E170 once its per-slot speech rows
  * are written, and from 0x3DE08 / 0x3E0AD): a new fighter's own voice number goes into its row first, so the
  * banks, the intro and the extro are its own (src/hooks/new_fighters.c, fighter_voice.h). Audio only. */

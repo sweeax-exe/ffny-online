@@ -48,11 +48,12 @@ import re
 import shutil
 import struct
 
-from ffnycontent import clothing, cpparts, delta, fighterart, loc, newfighter, newvenue, rosteritem, unlimited, viv
+from ffnycontent import (clothing, cpparts, delta, fighterart, loc, motion, moveset, newfighter, newvenue,
+                         rosteritem, unlimited, viv)
 from ffnycontent import sod as sodmod
 
 SCHEMA = 1
-COMPOSER = 12                   # bump when the output for the same inputs changes (10: build 86 = banks, official maps, fighter_light; 11: own voices of fighters beyond the places; 12: build 113 = a skin's own gameplay in files.ini)
+COMPOSER = 13                   # bump when the output for the same inputs changes (10: build 86 = banks, official maps, fighter_light; 11: own voices of fighters beyond the places; 12: build 113 = a skin's own gameplay in files.ini; 13: own moves, entrances, victory poses and move animations)
 NEW_DAYS = 14                   # a new fighter's select thumbs carry NEW for this long after its review
 HUB_ART = ('online-art', 'fighters')    # <data>/online-art/fighters/<feID>.png: the online hub's portraits
 SKIN_ART = ('online-art', 'skins')      # <data>/online-art/skins/<pack id>.png: a skin's picture in the skin window
@@ -351,13 +352,16 @@ class Work:
         self.loose = {}             # path key -> [path, bytes]
         self.archives = {}          # path key -> [path, {entry key: [name, bytes]}, [[name, bytes]]]
         self.logical = []           # records of the fighters beyond the places (unlimited.add_records), in order
+        self.moves = []             # own move lists: (fighter number, coreID, parameters, list, bank files), in order
+        self.blazins = []           # own Blazins: (fighter number, its files), in order
 
     def snapshot(self):
         return ({k: list(v) for k, v in self.loose.items()},
-                {k: [v[0], dict(v[1]), list(v[2])] for k, v in self.archives.items()}, list(self.logical))
+                {k: [v[0], dict(v[1]), list(v[2])] for k, v in self.archives.items()}, list(self.logical),
+                list(self.moves), list(self.blazins))
 
     def restore(self, snap):
-        self.loose, self.archives, self.logical = snap
+        self.loose, self.archives, self.logical, self.moves, self.blazins = snap
 
     def _archive(self, rel):
         key = rel.lower()
@@ -441,8 +445,17 @@ ART_FILES = (fighterart.BODY, fighterart.HEAD, fighterart.NAME)
 def pack_reader(folder):
     """``read(path)`` of a pack's own files for its ops: a new fighter's voice clips (``voice/<name>``) and its
     menu art (``art/body.png``, ``art/head.png``, ``art/name.png``; each optional: FileNotFoundError for one the
-    pack does not have, and the pictures it would fill stay the template's)."""
+    pack does not have, and the pictures it would fill stay the template's); its own animations
+    (``newfighter.MOTION_FILES``, ``moveset.own_file``)."""
     def read(rel):
+        own_move = isinstance(rel, str) and (rel == moveset.BLAZIN_OWN_FILE or
+                                             any(rel == moveset.own_file(m) for m in range(1, moveset.LAST_MOVE + 1)))
+        if rel in newfighter.MOTION_FILES.values() or own_move:     # own animations (motion.MAGIC, MOVE_MAGIC)
+            path = Path(folder).joinpath(*PurePosixPath(rel).parts)
+            limit = motion.MAX_MOVE_FILE if own_move else motion.MAX_FILE
+            if path.is_symlink() or not path.is_file() or path.stat().st_size > limit:
+                raise ComposeError('%s is missing from the pack' % rel)
+            return path.read_bytes()
         if rel in ART_FILES:
             path = Path(folder).joinpath(*PurePosixPath(rel).parts)
             if not path.is_file():
@@ -472,6 +485,8 @@ def apply_new_fighter(work, op, fe_id, folder=None, new=False):
                                                        taken_models=[r['model'] for r in work.logical]):
         if where == 'logical':
             work.logical.append(data)
+        elif where == 'moves':
+            add_moves(work, data)
         elif where == 'loose':
             work.set_loose(rel, data)
         elif where == 'replace':
@@ -646,6 +661,30 @@ def stored(data, rel=''):
     if rel.lower().replace(chr(92), '/').startswith(RAW_ARCHIVES):
         return data
     return viv.refpack_store(data) if len(data) < 1 << 24 else data
+
+
+def add_moves(work, wanted):
+    """A new fighter's own moves (``newfighter.apply_op``'s "moves"): its move list and its animation bank, built
+    from the player's own motion files; a recipe that does not fit stops the pack."""
+    if wanted['swap'] or wanted.get('own'):
+        work.moves.append((wanted['fighter'], wanted['core'])
+                          + moveset.own(work.bases.read, wanted['core'], wanted['swap'], wanted.get('own')))
+    if wanted.get('blazin'):        # an own Blazin: an archive of its own (finish_moves)
+        number, animations = wanted['blazin']
+        lists = moveset.MoveLists(work.bases.read(moveset.LISTS))
+        work.blazins.append((wanted['fighter'], moveset.blazin_files(work.bases.archive(moveset.BLAZIN_ARCHIVE),
+                                                                     lists, number, animations)))
+
+
+def finish_moves(work, log):
+    if work.moves:
+        for rel, data in moveset.output(work.moves, viv.build_archive).items():
+            work.set_loose(rel, data)
+    if work.blazins:
+        for rel, data in moveset.blazin_output(work.blazins, work.bases.archive(moveset.BLAZIN_ARCHIVE),
+                                               viv.build_archive).items():
+            work.set_loose(rel, data)
+    log('[compose] own moves: %d fighters, own Blazins: %d' % (len(work.moves), len(work.blazins)))
 
 
 def write_files(folder, work, only=None):
@@ -839,6 +878,8 @@ def run_packs(bases, chosen, log, new=()):
             log('[compose] %s skipped: %s' % (p['id'], reason))
     if work.logical:
         finish_logical(work, applied, skipped, log)
+    if work.moves or work.blazins:
+        finish_moves(work, log)
     return work, applied, skipped
 
 
@@ -857,6 +898,8 @@ def finish_logical(work, applied, skipped, log):
                 skipped.append((p['id'], str(error)))
                 log('[compose] %s skipped: %s' % (p['id'], error))
         work.logical = []
+        work.moves = [m for m in work.moves if m[0] not in ids]
+        work.blazins = [b for b in work.blazins if b[0] not in ids]
         return
     work.set_loose(newfighter.SOD_PATH, sod)
     work.set_loose(unlimited.SIDE_FILE, side)
