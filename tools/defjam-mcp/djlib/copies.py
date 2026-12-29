@@ -290,7 +290,8 @@ class Session:
         """Start copy i on its own data root and CPU. Refuses before starting when anything is missing.
         DJ_COPY_EXE=<path> in env (e.g. --copy-env 1:DJ_COPY_EXE=...) runs that game image for this copy
         instead of this checkout's: a mixed-build sync check (two builds in one room). DJ_COPY_ARGS="<args>" adds
-        command-line arguments (--copy-env 0:DJ_COPY_ARGS=--content-update)."""
+        command-line arguments (--copy-env 0:DJ_COPY_ARGS=--content-update). "{copy}" in a value is this copy's
+        number, for a file each copy writes itself (--env RECOMP_TEST_STEP_HASH=/tmp/h{copy}.txt)."""
         if self.closed or not self.lock.held:
             raise RuntimeError("open the session (take the lock) first")
         env = dict(env or {})
@@ -304,7 +305,7 @@ class Session:
         core = 2 + 2 * i if core is None else core
         if core >= (os.cpu_count() or 4):
             core = (os.cpu_count() or 4) - 1
-        extra = dict(env or {})
+        extra = {k: v.replace("{copy}", str(i)) if isinstance(v, str) else v for k, v in env.items()}
         extra.update(self.copy_env(i))
         port = control_port or (4900 + i)
         extra.setdefault("RECOMP_CONTROL_PORT", str(port))

@@ -85,3 +85,14 @@ def test_the_hill_and_the_fallback_decide_from_shared_flags():
 
 def test_protocol_doc():
     assert 'bit 9' in PROTOCOL_DOC and 'rollback-everywhere' in PROTOCOL_DOC
+
+
+def test_rollback_is_off_before_a_deferred_hill_fight_is_set_up():
+    """The hill's next fight, agreed while the results still showed, is set up at once on the way back in the menus: the
+    last fight's rollback (write tracking, held frees, the sound arena) must be off before its load, on every way in."""
+    body = NETPLAY_C[NETPLAY_C.index('\nvoid netplay_on_main_menu(void)\n{'):]
+    body = body[:body.index('\n}\n')]
+    deferred = body.index('InterlockedExchange(&N.start_deferred, 0)) {\n        /* King of the Hill')
+    setup = body.index('automatch_request(&N.deferred_m)')
+    assert deferred < body.index('rollback_off_in_menus();', deferred) < setup
+    assert 'rollback_off_in_menus();' in body[setup:]       # and without a next fight

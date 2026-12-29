@@ -8557,6 +8557,20 @@ void netplay_lineup_agree(AutoMatch *m)
 
 void xbox_NoteAnchorEvent(const char *text);     /* kernel.h: an event a pad script can wait for */
 
+/* Back in the menus with rollback still on: the per-update check that turns it off (every step final after the
+ * decision) never passed, e.g. the other PC went to its results or the room before this one had its last entries.
+ * Write tracking and the held frees stayed on through the menus, and the next venue loaded "in a fight" (ranked
+ * launch night: No after game 1, Game.Quit(), and the set's next game never came). Off here, on the game thread.
+ * Before a deferred START too: a hill's next fight, agreed while the results still showed, is set up at once,
+ * and its load would run with the last fight's rollback on. */
+static void rollback_off_in_menus(void)
+{
+    if (!N.rb_on) return;
+    fprintf(stderr, "[ROLLBACK] off: back in the menus with rollback still on (step %u, final %u)\n", N.step, N.final_step);
+    N.rb_on = N.predicting = N.resim = 0;
+    rollback_reset();
+}
+
 void netplay_on_main_menu(void)
 {
     if (g_hill_left_deferred) {     /* build 73: left the room with a next fight set while a watched one was left */
@@ -8603,6 +8617,7 @@ void netplay_on_main_menu(void)
         /* King of the Hill: back from the last fight's results; the next one, agreed meanwhile. Build 70:
          * or back from a watched fight that was left for this one (its own, or the next one watched) */
         int was_results = N.koth_results, was_watching = N.hill_leave;
+        rollback_off_in_menus();
         N.koth_results = N.koth_quit = 0;
         N.hill_summary = N.hill_menu = 0;
         N.spec_results = 0;
@@ -8635,16 +8650,7 @@ void netplay_on_main_menu(void)
         koth_check_result(1);   /* King of the Hill: the fight's RESULT, a draw if none was recorded */
         end_hub_match("Match over; back in the room.");
     }
-    if (N.rb_on) {
-        /* Back in the menus with rollback still on: the per-update check that turns it off (every step
-         * final after the decision) never passed, e.g. the other PC went to its results or the room
-         * before this one had its last entries. Write tracking and the held frees stayed on through
-         * the menus, and the next venue loaded "in a fight" (ranked launch night: No after game 1,
-         * Game.Quit(), and the set's next game never came). Off here, on the game thread. */
-        fprintf(stderr, "[ROLLBACK] off: back in the menus with rollback still on (step %u, final %u)\n", N.step, N.final_step);
-        N.rb_on = N.predicting = N.resim = 0;
-        rollback_reset();
-    }
+    rollback_off_in_menus();
     if (N.koth_results) {       /* also after the next fight was called off meanwhile */
         fprintf(stderr, "[NETPLAY] back from the last fight's results: on the hill\n");
         xbox_NoteAnchorEvent("netplay.hill-back");     /* tests: a pad script's end of one fight's presses */
@@ -9319,6 +9325,23 @@ static DWORD WINAPI autostart_thread(LPVOID unused)
                 fprintf(stderr, "[NETPLAY] tests: after the quick match in room %s (%s the room it was removed from)\n", r.code,
                         strcmp(r.code, L97.kicked_code) ? "not" : "BACK IN");
                 rejoin_step = 3;
+            }
+            {   /* RECOMP_TEST_AFTER_HILL="0,2" (tests): out of its hill room (koth_script_run's leave, a START held) and its
+                 * game back from the last fight, this copy looks for a quick match of that mode, as a player does */
+                static int was_hill, asked_after;
+                static ULONGLONG out_since;
+                const char *ah = getenv("RECOMP_TEST_AFTER_HILL");
+                int am = 0, ax = 2;
+                if (r.in_room && NETPLAY_IS_HILL(r.settings.mode)) was_hill = 1;
+                if (!ah || !*ah || !was_hill || r.in_room || N.match_live) out_since = 0;
+                else if (!asked_after && sscanf(ah, "%d,%d", &am, &ax) >= 1) {
+                    if (!out_since) out_since = GetTickCount64();
+                    else if (GetTickCount64() - out_since > 5000) {
+                        asked_after = 1;
+                        fprintf(stderr, "[NETPLAY] tests: out of the hill room; quick match of mode %d for %d now\n", am, ax);
+                        netplay_lobby_quick(am, ax);
+                    }
+                }
             }
             if (!strcmp(mode, "ranked")) {
                 /* the found set: accept it (as the ACCEPT popup's A); a move to the host relay: go */
