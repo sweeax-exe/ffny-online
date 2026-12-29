@@ -26,11 +26,13 @@
 #include "rollback.h"
 #include "recomp_settings.h"
 #include "pc_settings.h"
+#include "page_track.h"
 
-/* Linux on x86-64 runs the same code: VirtualProtect is mprotect (the toolkit's win32_compat), and the first write
- * to a read-only page arrives as SIGSEGV instead of a vectored exception (posix_fault below). Not on macOS yet: Apple
- * Silicon's 16 KB pages are not the 4 KB the save states are made of. */
-#if defined(_WIN32) || (defined(__linux__) && defined(__x86_64__) && DEFJAM_ONLINE_POSIX)
+/* Linux on x86-64 and Macs with Apple Silicon run the same code: the first write to a read-only page arrives as a
+ * signal instead of a vectored exception, and Apple's 16 KB pages are protected in groups of four of the 4 KB pages
+ * the save states are made of (page_track.h). */
+#if defined(_WIN32) || (defined(__linux__) && defined(__x86_64__) && DEFJAM_ONLINE_POSIX) || \
+    (defined(__APPLE__) && defined(__aarch64__) && DEFJAM_ONLINE_POSIX)
 #define ROLLBACK_BUILT 1
 #else
 #define ROLLBACK_BUILT 0
@@ -41,9 +43,7 @@
 #if defined(_WIN32)
 #include <intrin.h>
 #else
-#include <errno.h>
-#include <signal.h>
-#include <ucontext.h>
+#include <unistd.h>
 #endif
 #include <stdio.h>
 #include <stdlib.h>
@@ -85,6 +85,7 @@ static int s_heap_found;
 #define HEAP_HI     s_heap_hi
 #define HEAP_PAGES  ((HEAP_HI - HEAP_LO) / PAGE)
 #define HEAP_PAGES_MAX (GUEST_WINDOW_BYTES / PAGE)  /* the whole contiguous window */
+typedef char heap_fits_page_track[HEAP_PAGES_MAX <= PT_MAX_PAGES && PAGE == PT_PAGE ? 1 : -1];
 #define AUDIO_RAM   0x0033E9E4u     /* AudioManagedRAM, the sound engine's first block */
 #define FRAME_QUEUE 0x003A017Cu     /* the frame-record queue object (registry 0x27) */
 #define QUEUE_BYTES 0x1AA0u
@@ -156,21 +157,18 @@ static const Range k_data_hole[] = {
 typedef struct {
     int valid;
     uint8_t *data;              /* the .data segments, in order */
-    uint8_t *heap;              /* pages s_change[0 .. npages) */
+    uint8_t *heap;              /* pages pt_change[0 .. npages) */
     size_t heap_cap;
     unsigned npages;
     LONG at;                    /* s_saves when it was taken: frees held after it are undone by its load */
 } Slot;
 
-static uint8_t s_skip[HEAP_PAGES_MAX];      /* 1: left alone */
 /* Per page, the words the mixer thread writes (one bit each): a load restores the page around them. A
  * whole page left alone for a few mixer words took the game objects beside them out of the saves (the
  * music's next track, about 2.8 minutes in: three heap pages, 8 bytes each, then a division by zero in
  * sub_00081170; five-match run, 2026-10-25). */
 static uint8_t *s_mixmask[HEAP_PAGES_MAX];
-static uint8_t s_known[HEAP_PAGES_MAX];     /* 1: in s_change */
-static uint32_t s_change[HEAP_PAGES_MAX];   /* heap pages known to change, in the order found */
-static unsigned s_nchange, s_cursor;
+static unsigned s_cursor;               /* the pages left alone, changing and read-only: pt_... (page_track.h) */
 static uint8_t *s_ref;                  /* the heap at the reference point */
 static Range s_dseg[MAX_DSEG];
 static int s_ndseg;
@@ -181,7 +179,6 @@ static uint32_t s_audio_lo, s_audio_hi;
 static uint64_t *s_boot_hash;
 static uint8_t s_audio_page[HEAP_PAGES_MAX];    /* 1: the audio subsystem's (left alone) */
 /* write tracking */
-static uint8_t s_guard[HEAP_PAGES_MAX];     /* 1: read-only, not written since the reference */
 /* Diagnostics: the saved pages are read-only for the length of a mixer tick, so the first write to each
  * names its thread and address (RECOMP_ROLLBACK_WRITERS=1, with the allocation log on). */
 static uint8_t s_mixguard[HEAP_PAGES_MAX];
@@ -256,7 +253,13 @@ static void call_chain(uint32_t sp, uint32_t *out, int max);
 static int arena_watch_wanted(void)
 {
     static int on = -1;
-    if (on < 0) on = getenv("RECOMP_ROLLBACK_ARENA_WATCH") != NULL;
+    if (on < 0) {
+        on = getenv("RECOMP_ROLLBACK_ARENA_WATCH") != NULL;
+        if (on && page_track_host_page() != PAGE) {     /* the arena's pieces are no whole host pages */
+            on = 0;
+            fprintf(stderr, "[ROLLBACK] the arena watch needs a host with 4 KB pages: off\n");
+        }
+    }
     return on;
 }
 
@@ -560,7 +563,7 @@ static void skip_heap(uint32_t lo, uint32_t hi)
     uint32_t a;
     if (lo < HEAP_LO) lo = HEAP_LO;
     if (hi > HEAP_HI) hi = HEAP_HI;
-    for (a = lo & ~(PAGE - 1); a < hi; a += PAGE) s_skip[(a - HEAP_LO) / PAGE] = 1;
+    for (a = lo & ~(PAGE - 1); a < hi; a += PAGE) pt_skip[(a - HEAP_LO) / PAGE] = 1;
 }
 
 static void slots_free(void)
@@ -586,23 +589,13 @@ static unsigned s_nrerun;               /* heap blocks allocated in re-runs this
 static void release_held_arena(int all);
 static uint8_t *s_data_before;          /* rollback_prepare: .data before the hold, to name what changed */
 
-/* The first write since the reference to page p, by the game thread or another. Lock-free: it runs
- * in the exception handler of whichever thread wrote, and two threads may meet on one page (both
- * make it writable; the one that cleared the flag decides). Printing waits for the game thread. */
+/* A write to page p, by the game thread or another (page_track_open). Lock-free: it runs in the exception handler
+ * of whichever thread wrote, and two threads may meet on one page. Printing waits for the game thread. */
 static void first_write(uint32_t p, int game)
 {
-    DWORD old;
-    char was = InterlockedExchange8((volatile char *)&s_guard[p], 0);
-    VirtualProtect(page_host(p), PAGE, PAGE_READWRITE, &old);
-    if (!was) return;
-    if (!game) {
-        LONG n;
-        s_skip[p] = 1;
-        n = InterlockedIncrement((volatile LONG *)&s_foreign);
+    if (page_track_open(p, game)) {
+        LONG n = InterlockedIncrement(&s_foreign);
         if (n <= 12) s_foreign_page[n - 1] = HEAP_LO + p * PAGE;
-    } else if (!s_known[p]) {
-        s_known[p] = 1;
-        s_change[s_nchange++] = p;
     }
 }
 
@@ -628,7 +621,7 @@ static int write_fault(uintptr_t a)
     }
     /* a page still guarded counts even while tracking starts or stops (the flag and the
      * protection change one after the other while other threads run) */
-    if (!s_tracking && !s_guard[p]) return 0;
+    if (!s_tracking && !pt_guard[p]) return 0;
     /* the game thread inside a sound command writes the engine's memory, not the fight's */
     first_write(p, GetCurrentThreadId() == s_game_tid && !t_in_sound);
     /* writable now (by this thread or another a moment ago): write again */
@@ -640,10 +633,7 @@ static int write_fault(uintptr_t a)
 #else
     /* The compat layer's VirtualQuery takes a lock, which a signal handler may not, and does not know a page's
      * protection. The change itself answers: asked once more, it fails only where the system refused it. */
-    {
-        DWORD old;
-        return VirtualProtect(page_host(p), PAGE, PAGE_READWRITE, &old) != 0;
-    }
+    return page_track_writable(p);
 #endif
 }
 
@@ -656,37 +646,8 @@ static LONG CALLBACK track_fault(PEXCEPTION_POINTERS e)
     return write_fault((uintptr_t)r->ExceptionInformation[1]) ? EXCEPTION_CONTINUE_EXECUTION : EXCEPTION_CONTINUE_SEARCH;
 }
 #else
-/* In front of the handlers installed before it (the APU's registers, main.c's crash report), which get every fault
- * that is no write to a tracked page. */
-static struct sigaction s_prev_segv;
-static void posix_fault(int sig, siginfo_t *si, void *uctx)
-{
-    int saved = errno;
-    /* bit 1 of the page fault's error code: a write */
-    if ((((ucontext_t *)uctx)->uc_mcontext.gregs[REG_ERR] & 2) && write_fault((uintptr_t)si->si_addr)) {
-        errno = saved;
-        return;
-    }
-    errno = saved;
-    if (s_prev_segv.sa_flags & SA_SIGINFO) {
-        if (s_prev_segv.sa_sigaction) { s_prev_segv.sa_sigaction(sig, si, uctx); return; }
-    } else if (s_prev_segv.sa_handler != SIG_DFL && s_prev_segv.sa_handler != SIG_IGN) {
-        s_prev_segv.sa_handler(sig);
-        return;
-    }
-    signal(sig, SIG_DFL);       /* the default: let the instruction fault again */
-}
-
-static PVOID posix_fault_install(void)
-{
-    struct sigaction sa;
-    memset(&sa, 0, sizeof(sa));
-    sa.sa_sigaction = posix_fault;
-    sa.sa_flags = SA_SIGINFO | SA_NODEFER;
-    sigemptyset(&sa.sa_mask);
-    sigaddset(&sa.sa_mask, SIGUSR2);        /* no guest-CPU hand-over inside a fault, as in the toolkit's mmio_trap.c */
-    return sigaction(SIGSEGV, &sa, &s_prev_segv) ? NULL : (PVOID)&s_prev_segv;
-}
+/* The signal handler is page_track_catch: in front of those installed before it (the APU's registers, main.c's crash
+ * report), which get every fault that is no write to a tracked page. */
 #endif
 
 static void track_read(void *host, size_t length)
@@ -709,7 +670,7 @@ static void track_read(void *host, size_t length)
     if (a < lo) a = lo;
     if (end > lo + (uintptr_t)HEAP_PAGES * PAGE) end = lo + (uintptr_t)HEAP_PAGES * PAGE;
     for (a = (a - lo) / PAGE; a < (end - lo + PAGE - 1) / PAGE; a++)
-        if (s_guard[a]) first_write((uint32_t)a, game && !t_in_sound);
+        if (pt_guard[a]) first_write((uint32_t)a, game && !t_in_sound);
 }
 
 /* Contiguous frees in a fight (RECOMP_HEAP_RECLAIM, on by default since build 19): a weapon's vertex
@@ -772,19 +733,40 @@ static void hold_contig_frees(void)
 static void run_late_frees(void);
 static void release_held_xapi(int all);
 
+/* Tests (RECOMP_ROLLBACK_GROUPCHECK=16384, on a host with 4 KB pages): what a host with larger pages would have made of
+ * this fight. Every write another thread made first to a page its rules save and put back is counted. */
+static uint32_t shadow_page(void)
+{
+    const char *v = getenv("RECOMP_ROLLBACK_GROUPCHECK");
+    return v ? (uint32_t)strtoul(v, NULL, 0) : 0;
+}
+
+static void shadow_report(void)
+{
+    static unsigned fights, all, fights_with;
+    uint32_t page[8];
+    unsigned n, i;
+    char line[120] = "";
+    size_t at = 0;
+    if (!shadow_page() || page_track_group() != 1) return;
+    n = page_track_shadow_missed(page, 8);
+    fights++;
+    all += n;
+    fights_with += n != 0;
+    for (i = 0; i < n && i < 8; i++) at += (size_t)snprintf(line + at, sizeof(line) - at, " %08X", HEAP_LO + page[i] * PAGE);
+    fprintf(stderr, "[ROLLBACK-GROUPS] pages of %u: %u pages would change (%u with 4 KB), %u first write(s) of another thread "
+            "unseen%s; so far %u in %u of %u fights, %u saves in this one\n", (unsigned)shadow_page(), page_track_shadow_changing(),
+            pt_nchange, n, line, all, fights_with, fights, (unsigned)s_saves);
+}
+
 static void track_stop(void)
 {
-    uint32_t p, q;
-    DWORD old;
     if (!InterlockedExchange(&s_tracking, 0)) return;
     xbox_guest_write_notify = NULL;
     EnterCriticalSection(&s_track_cs);
-    for (p = 0; p < HEAP_PAGES; p = q) {
-        for (q = p; q < HEAP_PAGES && s_guard[q] == s_guard[p]; q++) {}
-        if (s_guard[p]) VirtualProtect(page_host(p), (size_t)(q - p) * PAGE, PAGE_READWRITE, &old);
-    }
-    memset(s_guard, 0, sizeof(s_guard));
+    page_track_stop();
     LeaveCriticalSection(&s_track_cs);
+    shadow_report();
     release_contig_frees();
     release_held_arena(1);
     release_held_xapi(1);
@@ -793,15 +775,14 @@ static void track_stop(void)
 
 static int track_start(void)
 {
-    uint32_t p, q, guarded = 0;
-    DWORD old;
+    unsigned guarded;
     static int init;
     if (!init) {
         InitializeCriticalSection(&s_track_cs);
 #if defined(_WIN32)
         s_veh = AddVectoredExceptionHandler(1, track_fault);
 #else
-        s_veh = posix_fault_install();
+        s_veh = page_track_catch(write_fault) ? NULL : (PVOID)&s_veh;
 #endif
         init = 1;
     }
@@ -816,15 +797,13 @@ static int track_start(void)
     InterlockedExchange(&s_tracking, 1);
     hold_contig_frees();
     EnterCriticalSection(&s_track_cs);
-    for (p = 0; p < HEAP_PAGES; p = q) {
-        for (q = p; q < HEAP_PAGES && !s_skip[q] == !s_skip[p]; q++) {}
-        if (s_skip[p]) continue;
-        memset(s_guard + p, 1, q - p);          /* before the protection: a fault finds the flag set */
-        if (VirtualProtect(page_host(p), (size_t)(q - p) * PAGE, PAGE_READONLY, &old)) guarded += q - p;
-        else memset(s_guard + p, 0, q - p);
-    }
+    page_track_shadow(shadow_page());
+    guarded = page_track_start();
     LeaveCriticalSection(&s_track_cs);
     fprintf(stderr, "[ROLLBACK] write tracking on %u heap pages\n", guarded);
+    if (page_track_group() > 1)
+        fprintf(stderr, "[ROLLBACK] this host protects %u pages at a time: %u beside pages left alone are saved from the start\n",
+                page_track_group(), pt_nchange);
     return 0;
 }
 
@@ -845,14 +824,14 @@ const char *rollback_page_state(uint32_t addr)
     uint32_t p;
     if (addr < HEAP_LO || addr >= HEAP_HI) return "outside the heap";
     p = (addr - HEAP_LO) / PAGE;
-    if (s_skip[p]) return s_audio_page[p] ? "left alone (audio)" : "left alone";
+    if (pt_skip[p]) return s_audio_page[p] ? "left alone (audio)" : "left alone";
     if (s_mixmask[p]) {
         uint32_t w = ((addr - HEAP_LO) % PAGE) / 4u;
         if (s_mixmask[p][w >> 3] & (1u << (w & 7))) return mixmask_keep() ? "a mixer word (kept live)" : "a mixer word (restored by loads)";
-        if (s_known[p]) return "saved (page with mixer words)";
+        if (pt_known[p]) return "saved (page with mixer words)";
     }
-    if (s_known[p]) return "saved";
-    if (s_guard[p]) return "unchanged since the reference";
+    if (pt_known[p]) return "saved";
+    if (pt_guard[p]) return "unchanged since the reference";
     return "not tracked";
 }
 
@@ -1412,8 +1391,8 @@ void rollback_reset(void)
     InterlockedExchange(&s_mix_on, 0);
     mixer_stats();
     s_ready = 0;
-    s_nchange = s_cursor = 0;
-    memset(s_known, 0, sizeof(s_known));
+    pt_nchange = s_cursor = 0;
+    memset(pt_known, 0, sizeof(pt_known));
     {
         unsigned p;
         for (p = 0; p < HEAP_PAGES; p++) { free(s_mixmask[p]); s_mixmask[p] = NULL; }
@@ -1586,9 +1565,9 @@ int rollback_prepare(void)
     if (!heap_h) heap_h = (uint64_t *)malloc(HEAP_PAGES * sizeof(uint64_t));
     if (!s_ref) s_ref = (uint8_t *)malloc(HEAP_PAGES * PAGE);
     if (!heap_h || !s_ref) return -1;
-    memset(s_skip, 0, sizeof(s_skip));
+    memset(pt_skip, 0, sizeof(pt_skip));
     memset(data_bg, 0, sizeof(data_bg));
-    for (p = 0; p < HEAP_PAGES; p++) if (s_audio_page[p]) s_skip[p] = 1;
+    for (p = 0; p < HEAP_PAGES; p++) if (s_audio_page[p]) pt_skip[p] = 1;
     if (queue >= HEAP_LO && queue < HEAP_HI) skip_heap(queue, queue + QUEUE_BYTES);
     {   /* the file layer's worker slots and request objects (one heap block, [0x3C8F30]); its free
          * list head (0x3C8F34) is in .data the other threads own, so the block goes with it
@@ -1628,18 +1607,18 @@ int rollback_prepare(void)
             }
         }
     for (p = 0; p < HEAP_PAGES; p++)
-        if (!s_skip[p] && page_hash(HEAP_LO + p * PAGE) != heap_h[p]) { s_skip[p] = 1; held_heap++; }
+        if (!pt_skip[p] && page_hash(HEAP_LO + p * PAGE) != heap_h[p]) { pt_skip[p] = 1; held_heap++; }
     build_data(data_bg, DATA_PAGES);
     {
         unsigned skipped = 0;
-        for (p = 0; p < HEAP_PAGES; p++) skipped += s_skip[p];
+        for (p = 0; p < HEAP_PAGES; p++) skipped += pt_skip[p];
         fprintf(stderr, "[ROLLBACK] prepared: .data %zu KB in %d pieces (%u pages other threads wrote), heap %u pages "
                 "left alone (%u written by other threads)\n", s_dbytes / 1024, s_ndseg, held_data, skipped, held_heap);
         {   /* which: the heap pages no save or load touches */
             char line[300];
             int n = 0, shown = 0;
             for (p = 0; p < HEAP_PAGES && shown < 24; p++)
-                if (s_skip[p]) {
+                if (pt_skip[p]) {
                     n += snprintf(line + n, sizeof(line) - (size_t)n, " %08X%s", HEAP_LO + p * PAGE,
                                   s_audio_page[p] ? "(audio)" : "");
                     shown++;
@@ -1655,18 +1634,23 @@ int rollback_reference(void)
 {
     if (!s_game_thread)     /* called on the game thread */
         s_game_thread = OpenThread(THREAD_QUERY_LIMITED_INFORMATION, FALSE, GetCurrentThreadId());
+    if (!page_track_layout(page_host(0), HEAP_PAGES, page_track_host_page())) {
+        fprintf(stderr, "[ROLLBACK] off for this match: the heap at %08X cannot be tracked with pages of %u\n", HEAP_LO,
+                (unsigned)page_track_host_page());
+        return -1;
+    }
     if (!s_ref || !s_ndseg) {
         fprintf(stderr, "[ROLLBACK] off for this match: no reference copy (%s)\n",
                 !s_ref ? "no memory for the heap copy" : "no .data segments were built");
         return -1;
     }
     memcpy(s_ref, XBOX_PTR(HEAP_LO), (size_t)HEAP_PAGES * PAGE);
-    s_nchange = s_cursor = 0;
-    memset(s_known, 0, sizeof(s_known));
+    pt_nchange = s_cursor = 0;
+    memset(pt_known, 0, sizeof(pt_known));
     if (getenv("RECOMP_ROLLBACK_FULL")) {   /* tests: every page in every save (about 4 ms a save) */
         unsigned p;
         for (p = 0; p < HEAP_PAGES; p++)
-            if (!s_skip[p]) { s_known[p] = 1; s_change[s_nchange++] = p; }
+            if (!pt_skip[p]) { pt_known[p] = 1; pt_change[pt_nchange++] = p; }
     } else if (track_start()) {
         fprintf(stderr, "[ROLLBACK] off for this match: no write tracking\n");
         return -1;
@@ -1685,10 +1669,10 @@ void rollback_discover(int fraction)
     while (n--) {
         p = s_cursor;
         s_cursor = (s_cursor + 1) % HEAP_PAGES;
-        if (s_skip[p] || s_known[p]) continue;
+        if (pt_skip[p] || pt_known[p]) continue;
         if (memcmp(XBOX_PTR(HEAP_LO + p * PAGE), s_ref + (size_t)p * PAGE, PAGE)) {
-            s_known[p] = 1;
-            s_change[s_nchange++] = p;
+            pt_known[p] = 1;
+            pt_change[pt_nchange++] = p;
         }
     }
 }
@@ -1739,14 +1723,15 @@ int rollback_save(int slot)
         s_reads_told++;
     }
     game_mark();
+    page_track_drain();
     InterlockedIncrement(&s_saves);
     release_held_arena(0);
     release_held_xapi(0);
     s = &s_slot[slot];
     s->at = s_saves;
     if (!s->data && !(s->data = (uint8_t *)malloc(s_dbytes))) return -1;
-    if (s->heap_cap < (size_t)s_nchange * PAGE) {
-        size_t cap = ((size_t)s_nchange + 256) * PAGE;
+    if (s->heap_cap < (size_t)pt_nchange * PAGE) {
+        size_t cap = ((size_t)pt_nchange + 256) * PAGE;
         uint8_t *h = (uint8_t *)realloc(s->heap, cap);
         if (!h) return -1;
         s->heap = h;
@@ -1755,10 +1740,10 @@ int rollback_save(int slot)
     t0 = copy_clock();
     for (k = 0, at = 0; k < s_ndseg; at += s_dseg[k].hi - s_dseg[k].lo, k++)
         memcpy(s->data + at, XBOX_PTR(s_dseg[k].lo), s_dseg[k].hi - s_dseg[k].lo);
-    for (i = 0; i < s_nchange; i++)
-        memcpy(s->heap + (size_t)i * PAGE, XBOX_PTR(HEAP_LO + s_change[i] * PAGE), PAGE);
+    for (i = 0; i < pt_nchange; i++)
+        memcpy(s->heap + (size_t)i * PAGE, XBOX_PTR(HEAP_LO + pt_change[i] * PAGE), PAGE);
     copy_done(t0);
-    s->npages = s_nchange;
+    s->npages = pt_nchange;
     s->valid = 1;
     return 0;
 }
@@ -1817,16 +1802,17 @@ int rollback_load(int slot)
         s_lp_at[s_lp_phase] = s->at;
     }
     game_mark();
+    page_track_drain();     /* pages opened beside another thread's: the game may have written them since */
     forget_frees_since(s->at);
     t0 = copy_clock();
     for (k = 0, at = 0; k < s_ndseg; at += s_dseg[k].hi - s_dseg[k].lo, k++)
         memcpy(XBOX_PTR(s_dseg[k].lo), s->data + at, s_dseg[k].hi - s_dseg[k].lo);
     for (i = 0; i < s->npages; i++)
-        if (!s_skip[s_change[i]])
-            load_page(s_change[i], s->heap + (size_t)i * PAGE);
-    for (; i < s_nchange; i++)      /* found to change after this save: as it was at the reference */
-        if (!s_skip[s_change[i]])
-            load_page(s_change[i], s_ref + (size_t)s_change[i] * PAGE);
+        if (!pt_skip[pt_change[i]])
+            load_page(pt_change[i], s->heap + (size_t)i * PAGE);
+    for (; i < pt_nchange; i++)      /* found to change after this save: as it was at the reference */
+        if (!pt_skip[pt_change[i]])
+            load_page(pt_change[i], s_ref + (size_t)pt_change[i] * PAGE);
     copy_done(t0);
     game_mark();
     return 0;
@@ -1918,13 +1904,13 @@ void rollback_soak_after(int depth, long long step, int verbose)
             for (w = 0; w < PAGE / 4; w++) if (was[w] != now[w] && !(s_mixmask[p][w >> 3] & (1u << (w & 7)))) m++;
             if (!m) continue;
         }
-        if (!s_skip[p]) saved_pages++; else other_pages++;
-        if ((sd_new(HEAP_LO + p * PAGE) && s_sd_told++ < 300) || (verbose && !s_skip[p] && vtold++ < 800)) {
+        if (!pt_skip[p]) saved_pages++; else other_pages++;
+        if ((sd_new(HEAP_LO + p * PAGE) && s_sd_told++ < 300) || (verbose && !pt_skip[p] && vtold++ < 800)) {
             fprintf(stderr, "[SOAKDIFF] soak %u (back %d, step %lld): heap page %08X differs after the re-run (%s): %u words, "
                     "%08X..%08X, first %08X was %08X%s\n", s_sd_soaks, depth, step, HEAP_LO + p * PAGE, kind, n,
                     HEAP_LO + p * PAGE + first, HEAP_LO + p * PAGE + last + 4, now[first / 4], was[first / 4],
                     verbose ? " [steps differ]" : "");
-            if (!s_skip[p]) alloclog_page(HEAP_LO + p * PAGE + (first & ~0xFu), "soak diff");
+            if (!pt_skip[p]) alloclog_page(HEAP_LO + p * PAGE + (first & ~0xFu), "soak diff");
         }
     }
     if (saved_words || saved_pages) s_sd_bad++;
@@ -2006,9 +1992,9 @@ void rollback_unbind_textures(void)
 void rollback_stats(unsigned *save_kb, unsigned *changing, unsigned *skipped)
 {
     unsigned p, n = 0;
-    for (p = 0; p < HEAP_PAGES; p++) n += s_skip[p];
-    if (save_kb) *save_kb = (unsigned)((s_dbytes + (size_t)s_nchange * PAGE) / 1024);
-    if (changing) *changing = s_nchange;
+    for (p = 0; p < HEAP_PAGES; p++) n += pt_skip[p];
+    if (save_kb) *save_kb = (unsigned)((s_dbytes + (size_t)pt_nchange * PAGE) / 1024);
+    if (changing) *changing = pt_nchange;
     if (skipped) *skipped = n;
 }
 
@@ -2837,7 +2823,7 @@ static int mixer_watch_on(void)
 }
 static void mixer_begin(void)
 {
-    unsigned i, n = s_nchange;
+    unsigned i, n = pt_nchange;
     ULONG64 t0;
     s_mix_n = 0;
     if (!s_ready || !n || !s_game_thread || !mixer_watch_on()) return;
@@ -2856,7 +2842,7 @@ static void mixer_begin(void)
     s_mix_own = mixer_own_cycles();
     s_mix_tsc = __rdtsc();
     for (i = 0; i < n; i++)
-        memcpy(s_mix + (size_t)i * PAGE, XBOX_PTR(HEAP_LO + s_change[i] * PAGE), PAGE);
+        memcpy(s_mix + (size_t)i * PAGE, XBOX_PTR(HEAP_LO + pt_change[i] * PAGE), PAGE);
     s_mix_n = n;
     s_mixst.ms += copy_done(t0);
     if (s_writers_on < 0) s_writers_on = getenv("RECOMP_ROLLBACK_WRITERS") && s_live ? 1 : 0;
@@ -2864,8 +2850,8 @@ static void mixer_begin(void)
     if (s_writers_on == 1) {
         DWORD old;
         for (i = 0; i < n; i++) {
-            uint32_t q = s_change[i];
-            if (s_guard[q]) continue;           /* still guarded by the tracking itself */
+            uint32_t q = pt_change[i];
+            if (pt_guard[q]) continue;           /* still guarded by the tracking itself */
             s_mixguard[q] = 1;
             if (!VirtualProtect(page_host(q), PAGE, PAGE_READONLY, &old)) s_mixguard[q] = 0;
         }
@@ -2937,7 +2923,7 @@ static void mixer_compare(void)
     if (s_writers_on == 1) {
         DWORD old;
         for (i = 0; i < s_mix_n; i++) {
-            uint32_t q = s_change[i];
+            uint32_t q = pt_change[i];
             if (s_mixguard[q] && InterlockedExchange8((volatile char *)&s_mixguard[q], 0))
                 VirtualProtect(page_host(q), PAGE, PAGE_READWRITE, &old);
         }
@@ -2972,11 +2958,11 @@ static void mixer_compare(void)
     {
         unsigned pages = 0, words = 0;
         for (i = 0; i < s_mix_n; i++) {
-            uint32_t p = s_change[i];
+            uint32_t p = pt_change[i];
             const uint32_t *was = (const uint32_t *)(s_mix + (size_t)i * PAGE);
             const uint32_t *now = (const uint32_t *)XBOX_PTR(HEAP_LO + p * PAGE);
             unsigned w, here = 0;
-            if (s_skip[p] || !memcmp(was, now, PAGE)) continue;
+            if (pt_skip[p] || !memcmp(was, now, PAGE)) continue;
             for (w = 0; w < PAGE / 4; w++)
                 if (was[w] != now[w] && !(s_mixmask[p] && (s_mixmask[p][w >> 3] & (1u << (w & 7))))) here++;
             if (here) { pages++; words += here; }
@@ -2992,15 +2978,15 @@ static void mixer_compare(void)
     }
     s_mixst.clean++;
     for (i = 0; i < s_mix_n; i++) {
-        uint32_t p = s_change[i];
+        uint32_t p = pt_change[i];
         if (!memcmp(s_mix + (size_t)i * PAGE, XBOX_PTR(HEAP_LO + p * PAGE), PAGE)) continue;
         if (s_live) mixer_fields(HEAP_LO + p * PAGE, s_mix + (size_t)i * PAGE, (const uint8_t *)XBOX_PTR(HEAP_LO + p * PAGE));
-        if (s_skip[p]) continue;
+        if (pt_skip[p]) continue;
         {
             const uint32_t *was = (const uint32_t *)(s_mix + (size_t)i * PAGE);
             const uint32_t *now = (const uint32_t *)XBOX_PTR(HEAP_LO + p * PAGE);
             unsigned w, lo = PAGE, hi = 0, added = 0;
-            if (!s_mixmask[p] && !(s_mixmask[p] = (uint8_t *)calloc(PAGE / 32, 1))) { s_skip[p] = 1; continue; }
+            if (!s_mixmask[p] && !(s_mixmask[p] = (uint8_t *)calloc(PAGE / 32, 1))) { pt_skip[p] = 1; continue; }
             for (w = 0; w < PAGE / 4; w++) {
                 if (was[w] == now[w] || (s_mixmask[p][w >> 3] & (1u << (w & 7)))) continue;
                 s_mixmask[p][w >> 3] |= (uint8_t)(1u << (w & 7));

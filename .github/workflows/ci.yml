@@ -290,6 +290,8 @@ jobs:
       - run: python -m pip install pytest
       - name: Startup skip settings and guest-call ABI
         run: python -m pytest -q tests/unit/test_skip_intro.py
+      - name: Rollback's write tracking (16 KB pages on the Mac)
+        run: python -m pytest -q -s tests/unit/test_page_track_native.py
       - name: Dependencies (Linux)
         if: runner.os == 'Linux'
         run: sudo apt-get update && sudo apt-get install -y ninja-build pkg-config libsdl2-dev libepoxy-dev libssl-dev libvulkan-dev libshaderc-dev
