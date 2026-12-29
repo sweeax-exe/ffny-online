@@ -28,6 +28,7 @@
 #include "new_fighters.h"
 #include "fighter_gameplay.h"
 #include "fighter_voice.h"
+#include "speech_files.h"
 #include "fighter_skins.h"
 #include "fighter_banks.h"
 #include "guest_window.h"
@@ -563,12 +564,30 @@ static int new_fighter_voice(int fe_id)
 
 static int g_voice_banks_queued;     /* the speech set-up being run queued the banks (sub_0003DB00) */
 
+/* A row whose voice number no file can belong to gets the created fighters' first voice. sub_0003E170 reads a created
+ * fighter's from 0x28E48C[its profile's voice, 1..6]: with 0 there (a profile without one, or no profile at all, the
+ * voice then read from address 0x13C) that is 116, which has no files (docs/research/missing-speech-files.md); above 6
+ * it is whatever follows the table, and the bank flags (0x33EA78[voice - 400]) would be written far outside. */
+#define CREATED_VOICES 0x0028E48Cu
+static void voice_numbers_check(void)
+{
+    int s;
+    for (s = 0; s < 4; s++) {
+        uint32_t row = SPEECH_ROWS + SPEECH_ROW_SIZE * (uint32_t)s, was = MEM32(row + SPEECH_VOICE);
+        if (MEM32(row) == 0xFFFFFFFFu || speech_voice_plausible((int32_t)was)) continue;
+        MEM32(row + SPEECH_VOICE) = MEM32(CREATED_VOICES + 4u);
+        fprintf(stderr, "[VOICE] slot %d (core %u): voice %u has no files; voice %u\n", s, MEM32(row), was,
+                MEM32(row + SPEECH_VOICE));
+    }
+}
+
 void new_fighters_voice(void)
 {
     static uint32_t s_logged[4];
     uint32_t gd = game_data();
     int s, fe, voice;
     g_voice_banks_queued = 1;
+    voice_numbers_check();
     if (gd < 0x10000u) return;
     for (s = 0; s < 4; s++) {
         uint32_t row = SPEECH_ROWS + SPEECH_ROW_SIZE * (uint32_t)s, was = MEM32(row + SPEECH_VOICE);
