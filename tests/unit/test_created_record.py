@@ -69,7 +69,7 @@ def test_stat_limits_agree():
 
 def test_part_limits_agree():
     """The relay's part check (build 74, RecordPartsRefused) takes every record the game's clamp makes:
-    the same Blazin table and rows, the same body-value limit, the same table and colour bounds, the
+    the same Blazin table and rows, the same body and face ranges, the same table and colour bounds, the
     same offsets; and neither side caps the base stats' sum (a Story run can buy 5 x 50)."""
     game = (ROOT / "src/hooks/created_fighter.c").read_text(encoding="utf-8")
     go = (RELAY_SRC / "record_stats.go").read_text(encoding="utf-8")
@@ -77,7 +77,11 @@ def test_part_limits_agree():
     assert _int(game, r"#define BLAZIN_ROWS\s+(\d+)u") == _int(go, r"BlazinRows\s+= (\d+)") == 82
     assert _int(game, r"#define SOD_TABLES (\d+)") == _int(go, r"SodTables\s+= (\d+)")
     assert "colour < 16" in game and _int(go, r"SodColours = (\d+)") == 16
-    assert "v > 0xFF" in game and _int(go, r"MaxRecipeBody = (0x[0-9A-Fa-f]+)") == 0xFF
+    look = re.search(r"LOOK_RANGE\[12\]\[3\] = \{(.*?)\};", game, re.S)[1]
+    relay = re.search(r"recipeBodyRange = \[RecipeBody\]\[2\]uint32\{(.*?)\n\}", go, re.S)[1]
+    ours = [tuple(map(int, t)) for t in re.findall(r"\{(\d+), (\d+), (\d+)\}", look)]
+    assert [t[:2] for t in ours] == [tuple(map(int, t)) for t in re.findall(r"\{(\d+), (\d+)\}", relay)]
+    assert len(ours) == 12 and all(lo <= kept <= hi for lo, hi, kept in ours)
     assert "if (i < 12)" in game and _int(go, r"RecipeBody\s+= (\d+)") == 12
     assert _int(game, r"#define R_RECIPE\s+(0x[0-9A-Fa-f]+)") == _int(go, r"recRecipe = (0x[0-9A-Fa-f]+)")
     assert _int(game, r"#define R_MOVES\s+\(R_PROFILE \+ (0x[0-9A-Fa-f]+)\)") == _int(go, r"recMoves\s+= recProfile \+ (0x[0-9A-Fa-f]+)")
