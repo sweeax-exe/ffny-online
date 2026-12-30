@@ -8,8 +8,8 @@ How a fighter speaks. A voice number N names five things in ``audio/speech2.viv`
 
 * three banks, each an ``.hdr`` (entry table) and a ``.dat`` (the clips, one SCHl each at 0x100 steps):
   ``speech\\Character\\Def_Jam_Characters\\NNN`` (in-fight lines; entry field 0 is the line's event: 0 the Blazin
-  shout, 1 weapon lines, 2 environment-attack lines, 3 lines after a special move, in the order of the bank's
-  ``Events.evt``), ``speech\\Taunts\\...\\NNN`` (the taunt lines) and ``speech\\Enviro\\...\\NNN`` (crowd lines,
+  shout, 1 environment-attack lines, 2 weapon lines, 3 lines after a special move; heard on the stock lines,
+  2026-12-28), ``speech\\Taunts\\...\\NNN`` (the taunt lines) and ``speech\\Enviro\\...\\NNN`` (crowd lines,
   event ``Char_Enviro_CRD``); bank clips have no rate tag and play at the header parser's default, 24 kHz;
 * two streams, ``speech\\streams\\intro\\NNN.asf`` (the entrance line, 36 kHz, loaded into a 0x25800-byte buffer
   per slot) and ``speech\\streams\\extro\\NNN.asf`` (the victory line, 36 kHz).
@@ -60,15 +60,18 @@ DAT_ALIGN = 0x800
 
 # The modder's groups: key -> (label, where, how many clips at most, seconds at most). ``where``: "intro" /
 # "win" (the streams) or (bank, entry field 0 or None for every entry of the bank). The limits are a little under
-# the longest stock line of each kind (intro 7.78 s, extro 8.04 s, Blazin 6.38 s, weapon 4.63 s, environment
+# the longest stock line of each kind (intro 7.78 s, extro 8.04 s, Blazin 6.38 s, event 1 4.63 s, event 2
 # 5.51 s, after a special 6.97 s, taunt 4.12 s, crowd 5.65 s; measured over every stock voice).
+# The keys "weapon" and "environment" are the wrong way round (packs hold them, so they stay): the game says
+# event 1 ("weapon") on an attack against the surroundings and event 2 ("environment") with a weapon. The labels
+# say what the game does.
 GROUPS = (
     ("intro", "Intro (walking in)", "intro", 1, 7.8),
     ("win", "Win (after the KO)", "win", 1, 8.0),
     ("taunt", "Taunts", ("Taunts", None), 7, 4.0),
     ("blazin", "Blazin shout", ("Character", 0), 1, 6.0),
-    ("weapon", "Weapon lines", ("Character", 1), 8, 4.5),
-    ("environment", "Environment attacks", ("Character", 2), 8, 5.5),
+    ("weapon", "Environment attacks", ("Character", 1), 8, 4.5),
+    ("environment", "Weapon lines", ("Character", 2), 8, 5.5),
     ("special", "After a special move", ("Character", 3), 8, 6.0),
     ("crowd", "Crowd lines", ("Enviro", None), 8, 5.5),
 )

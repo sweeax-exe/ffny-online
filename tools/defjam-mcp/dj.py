@@ -13,6 +13,7 @@ the exit code is 1 on any failure.
            [--spectators 1] [--room-venues 4,14,21]
     python tools/defjam-mcp/dj.py scenario offline [--type 0] [--venue 1] [--f0 55] [--f1 22] [--human]
            [--bot] [--fast-ko 600] [--turbo] [--fixture <save folder>]
+           [--matches N]   (default 1; more: Rematch from the results menu, not with --fast-ko 0)
     python tools/defjam-mcp/dj.py scenario boot [--goto battle|story|rewards|online|slotN|exit]
     python tools/defjam-mcp/dj.py scenario gallery [--page-ms 1500]
     python tools/defjam-mcp/dj.py scenario towers [--content-root DIR]   (Towers T0: climb, save and quit, resume, loss)
@@ -91,7 +92,25 @@ def copy_env(items):
     return out
 
 
+COUNTED = {"online": 3, "offline": 1, "mute": 3, "factionwar": 3}     # the scenarios that play --matches fights, and their default
+
+
+def fights(kind, asked, fast_ko=600):
+    """How many fights --matches asks this scenario for. One that cannot play them ends here, before the lock:
+    until 2026-12-29 offline ignored the number, played one fight and said ok."""
+    if kind not in COUNTED:
+        if (asked or 0) > 1:
+            sys.exit("scenario %s has a fixed course and cannot play --matches %d (%s can)" % (kind, asked, ", ".join(sorted(COUNTED))))
+        return 3
+    n = COUNTED[kind] if asked is None else asked
+    why = scenarios.offline_refuses(n, fast_ko) if kind == "offline" else None
+    if why:
+        sys.exit("scenario offline: --" + why)
+    return n
+
+
 def cmd_scenario(a):
+    a.matches = fights(a.kind, a.matches, a.fast_ko)
     common = {"lock_timeout": a.lock_timeout, "log": say, "keep_roots": a.keep_roots}
     if getattr(a, "override", None):    # FFNY Studio: rebuilt archives on top of <data>/override in each root
         os.environ["DJ_OVERRIDE"] = os.path.abspath(a.override)
@@ -124,7 +143,7 @@ def cmd_scenario(a):
                              **common)
     elif a.kind == "offline":
         r = scenarios.offline(type=a.type, venue=a.venue, f0=a.f0, f1=a.f1, cpu=not a.human, bot=a.bot,
-                              fast_ko=a.fast_ko, turbo=a.turbo, timeout=a.timeout or 420,
+                              fast_ko=a.fast_ko, turbo=a.turbo, timeout=a.timeout or 330 + 90 * a.matches, matches=a.matches,
                               extra_env=env, fixture=a.fixture, shots_every=a.shots_every,
                               shots_from=a.shots_from, **common)
     elif a.kind == "boot":
@@ -338,7 +357,7 @@ def main(argv=None):
     sc.add_argument("--stress", action="store_true", help="social: more accounts with emoji, Arabic, combining-mark "
                     "and very long names and lines in every tab")
     sc.add_argument("--out", help="social, roomchat, crewbattle: also write the chosen captures (PNG) to this folder")
-    sc.add_argument("--matches", type=int, default=3)
+    sc.add_argument("--matches", type=int, help="online, mute, factionwar (default 3) and offline (default 1): fights in a row")
     sc.add_argument("--mode", default="1v1", choices=sorted(scenarios.MODES))
     sc.add_argument("--players", type=int, default=2)
     sc.add_argument("--fighters")

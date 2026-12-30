@@ -267,5 +267,38 @@ State in the saves whose worker or owner is outside, by reading the code:
 | file layer's requests and handle table | its worker threads | never put back |
 | overlay handle `0x2DBC40` | sound engine | kept live (`k_data_hole`) |
 | frame records `[0x3A017C]` | render side | never put back |
-| GUI pictures `sub_00181BF0` (`%s%s.big`), its own request outside the table | file layer | **open**: not waited for; whether one runs in a fight is not known |
+| menu screens `sub_00181BF0` (`screens\<name>.big`), a request of their own outside the table | file layer | waited for; rollback ends at such an order once the match is decided (7) |
 | shop and trophy models (`sub_00057CA0`, `sub_0005B190`, `sub_0005C480`) | file layer | menus only |
+
+## 7. A menu screen read over the fight (2026-12-29)
+
+A soak (reads slowed by 30 ms, back up to 9 steps, `Game.Quit()` between the fights) crashed in the second fight in
+`sub_0006C320+0x34`, called from the weapons' update (`sub_000BCC50` -> `sub_000BAF90`), 168 steps after the match was
+over, in a step that ran again.
+
+* **What lay there.** The loaded object `81EE9200` and the weapon's model `81ED7380` held raw bytes of
+  `screens/beloader.big` (269,890 bytes in `screens.viv`, at 0x6B5A4), the loading screen after a fight, both at the
+  offset they have in the file. One read buffer, `81ECEB80`..`81F109C2`, covers the two.
+* **How it came there.** A step after the knockout ordered the file. The step went back while the read ran, then ran again
+  with another button (the test pressed by the clock) and did not order it. The read ended in memory that was the weapons'
+  again. With presses bound to the step, and with wrong presses first and the right ones after, the same route is clean.
+* **Why the wait did not cover it.** Menu screens are not in the table `0x3319A0`. `sub_00181BF0` orders the screen named
+  by the queue at `0x2EAB88`, the index of the one being loaded is `[0x2EAB4C]`, its request
+  `[0x3B37A0] + index * 0x110 + 0x108`; `sub_00181D20` asks for it at every update.
+* **How often it was ordered.** A sound run reads `beloader.big` once after each match (counted in the logs of four sound runs). The
+  crashed run read it 12 times after its first fight and twice after the second.
+* **The missing load objects** (a likely reason, not traced): 11 of 128 were gone after that first fight, as many as
+  orders too many. An order that is taken back leaves its load object with nobody to take the result.
+* **A second crash, the same gap:** a rematch run with presses by the clock stopped in `sub_000E9010`, called from the
+  weapons' update too, 168 steps after the match was over. `beloader.big` had been read three times, and four words of the
+  broken draw command are in that file, two pairs with the distance they have in the command. With presses bound to the
+  step the same route went through three fights and two rematches.
+
+**Online.** A PC stops guessing when it sees the match decided, and rollback goes off once that step is final: at most 8
+steps go back, the loading screen comes some 160 steps later. A disconnect, a desync and leaving the fight switch it off
+in the same update. In six logs `screens.viv` was not read once between a match's start and its end. What is left, by
+reading the code: an ending that stops the fight's steps at once (venue 26, code 0x201) with steps not final yet, a stall of
+some seconds, and then a late packet that shows a wrong guess. Builds before 131 have that gap as well.
+
+**The rule since then.** `loads_finish` waits for a menu screen's file too, and `netplay_on_update` ends rollback when a
+menu screen is ordered after the decision, before anything can go back over the order.
