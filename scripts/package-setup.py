@@ -27,6 +27,8 @@ MOD_SOURCES = ('setup/mods.py', 'setup/mod_catalogue.py', 'config/mods/catalogue
                'config/mods/isrg-roots.pem',
                'setup/content_compose.py', 'setup/ffnycontent/__init__.py', 'setup/ffnycontent/clothing.py',
                'setup/ffnycontent/cpparts.py', 'setup/ffnycontent/delta.py', 'setup/ffnycontent/loc.py',
+               'setup/ffnycontent/motion.py',
+               'setup/ffnycontent/moveset.py',
                'setup/ffnycontent/newvenue.py', 'setup/ffnycontent/sod.py', 'setup/ffnycontent/sodwrite.py',
                'setup/ffnycontent/viv.py')
 HD_SOURCES = ('scripts/build-hd-pack.py', 'scripts/hd_assets.py',

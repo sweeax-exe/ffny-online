@@ -74,6 +74,7 @@
 #include "fight_hud.h"
 #include "hud_stats.h"
 #include "fighter_skins.h"
+#include "fighter_moves.h"
 #include "fighter_banks.h"
 #include "start_countdown.h"
 #include "detmath/detmath.h"
@@ -3593,6 +3594,36 @@ static void make_data_print(void)
             h = mix32(h ^ f ^ 0x46464C46u);
             if (n < (int)sizeof(text)) n += snprintf(text + n, sizeof(text) - (size_t)n, ", %s %08X", FB_SIDE_FILE, f);
             if (overridden && o < (int)sizeof(over)) o += snprintf(over + o, sizeof(over) - (size_t)o, " %s", FB_SIDE_FILE);
+        }
+    }
+    {   /* own move lists and their animation banks (fighter_moves.h), where there are any: root motion moves the
+         * fighters, so two PCs must hold the same ones; the print of a PC without any is as before. */
+        static const char *const k_own[2] = { FM_SIDE_FILE, FM_BANK_FILE };
+        for (i = 0; i < 2; i++) {
+            int overridden = 0;
+            uint32_t f = file_print(k_own[i], &overridden);
+            if (!f) continue;
+            h = mix32(h ^ f ^ 0x464D5631u);
+            if (n < (int)sizeof(text)) n += snprintf(text + n, sizeof(text) - (size_t)n, ", %s %08X", k_own[i], f);
+            if (overridden && o < (int)sizeof(over)) o += snprintf(over + o, sizeof(over) - (size_t)o, " %s", k_own[i]);
+        }
+    }
+    {   /* own Blazins: every archive the list names (the game uses no other); a missing one counts as 0 */
+        uint8_t list[FM_BLAZIN_LIMIT];
+        char path[32];
+        int overridden = 0, count, k;
+        size_t size = 0;
+        FILE *f = netplay_open_fight_file(FM_BLAZIN_FILE, &overridden);
+        if (f) { size = fread(list, 1, sizeof(list), f); fclose(f); }
+        count = fighter_moves_blazin_entry(list, (uint32_t)size, -1);
+        for (k = 0; k < count; k++) {
+            int fighter = fighter_moves_blazin_entry(list, (uint32_t)size, k);
+            uint32_t p;
+            if (!fighter_moves_blazin_path(k, path, (int)sizeof(path))) continue;
+            p = file_print(path, &overridden);
+            h = mix32(h ^ p ^ mix32((uint32_t)fighter ^ 0x46425A31u));
+            if (n < (int)sizeof(text)) n += snprintf(text + n, sizeof(text) - (size_t)n, ", %s %08X", path, p);
+            if (overridden && o < (int)sizeof(over)) o += snprintf(over + o, sizeof(over) - (size_t)o, " %s", path);
         }
     }
     snprintf(g_data_over, sizeof(g_data_over), "%s", o ? over + 1 : "");
@@ -13627,6 +13658,13 @@ void netplay_on_update(void)
             fprintf(stderr, "[ROLLBACK] the match is decided and every step is final: rollback ends with it, as in every "
                     "fight, not a fallback (step %u, %u rollbacks this session)\n", N.step, N.rb_count);
         rbm_summary(!N.lockstep ? "went on offline" : N.desync ? "went out of sync" : "decided");
+        return;
+    }
+    /* The match is decided, rollback is still on (the last entries never came) and the game loads its first menu screen: no
+     * step after such an order may run again. Its request is outside the saves, and the read would end in memory a step back
+     * has given back to the fight (rollback.c, loads_finish). The same as at Game.Quit(), only as early as it has to be. */
+    if (!rb_stays && N.rb_fought && (N.rb_decided_step || MEM32(G_MATCH_PHASE) >= 2u) && rollback_screen_loads()) {
+        rollback_off_leaving("a menu screen loads after the match");
         return;
     }
     if (N.rb_ref_due) {

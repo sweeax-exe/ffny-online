@@ -56,7 +56,7 @@ export DEFJAM_LOG_DIR="$LOGS"
 LOG=/dev/null
 if mkdir -p "$LOGS" 2> /dev/null; then
     ls -1 "$LOGS" 2> /dev/null | grep '^play-.*\.log$' | sort | head -n -9 | while read -r old; do
-        rm -f "$LOGS/$old" "$LOGS/$old.err"
+        rm -f "$LOGS/$old" "$LOGS/$old.err" "$LOGS/$old.err.seen" "$LOGS/$old.err.hang"
     done
     LOG="$LOGS/play-$(date +%Y%m%d-%H%M%S).log"
 fi

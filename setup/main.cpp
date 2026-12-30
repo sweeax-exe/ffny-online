@@ -67,7 +67,7 @@ static void nativeLogIfReady(const std::string& message) { nativeLog(message); }
 static void nativeLogIfReady(const std::string&) {}
 #endif
 
-HANDLE spawn(const fs::path& executable, const std::vector<std::wstring>& args, const fs::path& cwd) {
+HANDLE spawn(const fs::path& executable, const std::vector<std::wstring>& args, const fs::path& cwd, DWORD priority) {
     std::wstring command = quote(executable.wstring());
     for (const auto& arg : args) command += L" " + quote(arg);
     STARTUPINFOW si{sizeof(si)};
@@ -77,7 +77,7 @@ HANDLE spawn(const fs::path& executable, const std::vector<std::wstring>& args, 
     wchar_t hook[16];
     if (GetEnvironmentVariableW(L"FFNY_TEST_SPAWN_ERROR", hook, 16) > 0) error = (DWORD)_wtoi(hook);
     else if (!CreateProcessW(executable.c_str(), command.data(), nullptr, nullptr, FALSE,
-                             CREATE_NO_WINDOW, nullptr, cwd.empty() ? nullptr : cwd.c_str(), &si, &pi))
+                             CREATE_NO_WINDOW | priority, nullptr, cwd.empty() ? nullptr : cwd.c_str(), &si, &pi))
         error = GetLastError();
     if (error != ERROR_SUCCESS) {
         auto problem = describeToolStartFailure(error, executable.wstring());
@@ -224,7 +224,10 @@ HANDLE startEngine(std::vector<std::wstring> args) {
     bool hasLog = false;
     for (const auto& arg : args) if (arg == L"--log") hasLog = true;
     if (!hasLog) { command.push_back(L"--log"); command.push_back(logPath.wstring()); }
-    return spawn(payload / L"python/python.exe", command);
+    // Below normal, and with it every compiler the engine starts (Windows hands this class on): the build may use
+    // the whole processor, and the PC stays usable meanwhile. The launcher starts an update's setup the same way
+    // (src/hooks/updater.c). The game itself never starts from here.
+    return spawn(payload / L"python/python.exe", command, {}, BELOW_NORMAL_PRIORITY_CLASS);
 }
 #endif
 

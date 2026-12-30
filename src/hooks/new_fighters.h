@@ -53,6 +53,9 @@ const struct FighterGameplay *new_fighter_gameplay(int fe_id);
 void new_fighters_start_game_done(uint32_t gd);
 void new_fighters_fight_setup(void);
 void new_fighters_blazins(void);
+/* An own Blazin's archive (fighter_moves.c, fighter_moves_blazins): called as the fight loads the slots' animation
+ * banks, before it loads the Blazins (sub_00087090: sub_000A02E0 for each slot, then sub_000A0C40). */
+void new_fighters_blazin_archive(void);
 
 /* A new fighter's own voice (fighter_voice.h): at the speech set-up's bank queue (sub_0003DB00_enter) the slot's
  * voice number becomes the fighter's own when its row asks for it and the files are there; and a log of the bank

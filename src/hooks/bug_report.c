@@ -6,6 +6,9 @@
  * picture F9 just took, as multipart/form-data to POST /api/report on the account service.
  * The answer is a short id the toast shows, so a player can name the report in a ticket.
  *
+ * Without a keyboard: a pad's four shoulder buttons held for two seconds are F9 (report_chord.h), and the
+ * launcher's "Report a bug" sends the log of the last game session, without a picture (kind "session").
+ *
  * What leaves the PC: the log, cut to its first 512 KB and last 2.5 MB if it is longer, with the
  * Windows user folder blanked; the picture as a PNG; the build number; and, from F9, the one line
  * the player may write in the box that asks what is wrong (pc_ui.cpp). The privacy page
@@ -215,12 +218,21 @@ static int read_log(const char *path, Buf *out)
     if (tail.n) put(&head, tail.p, tail.n);
     free(tail.p);
     if (!head.p) return 0;
+#if defined(_WIN32)
     if (GetEnvironmentVariableA("USERPROFILE", profile, sizeof(profile)))
         head.n = blank(head.p, head.n, profile, "%USERPROFILE%");
     if (GetEnvironmentVariableA("USERNAME", user, sizeof(user))) {     /* in other folders: D:\<name>\Games */
         snprintf(seg, sizeof(seg), "\\%s\\", user);
         head.n = blank(head.p, head.n, seg, "\\%USER%\\");
     }
+#else
+    if (GetEnvironmentVariableA("HOME", profile, sizeof(profile)))
+        head.n = blank(head.p, head.n, profile, "~");
+    if (GetEnvironmentVariableA("USER", user, sizeof(user))) {         /* in other folders: /run/media/<name>/card */
+        snprintf(seg, sizeof(seg), "/%s/", user);
+        head.n = blank(head.p, head.n, seg, "/~/");
+    }
+#endif
     put(out, head.p, head.n);
     free(head.p);
     return 1;
@@ -417,8 +429,9 @@ static DWORD WINAPI send_thread(LPVOID param)
     else if (status == 429)
         snprintf(text, sizeof(text), "Bug report not sent: too many reports, try again in an hour.");
     else
-        snprintf(text, sizeof(text), "Bug report not sent (%s). The picture is beside settings.ini.",
-                 status ? "the server said no" : "no connection");
+        snprintf(text, sizeof(text), "Bug report not sent (%s).%s",
+                 status ? "the server said no" : "no connection",
+                 job->picture[0] ? " The picture is beside settings.ini." : "");
     set_toast(text, 1);
 done:
     free(log.p);
@@ -576,8 +589,129 @@ int bug_report_f9(void)
         return 0;
     }
     next_allowed = now + COOLDOWN_MS;
+#if defined(_WIN32)
     set_toast("Bug report: taking a picture...", 0);
+#endif
     return 1;
+}
+
+static const char k_hold_hint[] = "Keep holding to send a bug report...";
+void bug_report_hold_hint(int on)
+{
+    if (s_busy) return;                 /* a report is on its way: its own line stays */
+    if (on) { set_toast(k_hold_hint, 0); return; }
+    AcquireSRWLockExclusive(&s_lock);   /* let go: only this line, never a report's answer */
+    if (strcmp(s_toast, k_hold_hint) == 0) s_toast[0] = 0;
+    ReleaseSRWLockExclusive(&s_lock);
+}
+
+/* Where the runs' logs are, with the last slash. Windows: logs\ beside the game. On Linux and a Mac the installed game's
+ * start (setup/linux/launcher.sh, setup/macos/Launcher) writes them to DEFJAM_LOG_DIR as play-<time>.log.err; a copy
+ * started without it keeps its own in logs/ (pc_settings.c). */
+static const char *log_folder(void)
+{
+#if defined(_WIN32)
+    return "logs\\";
+#else
+    static char folder[MAX_PATH];
+    char dir[MAX_PATH - 2];
+    snprintf(folder, sizeof(folder), "%s/", GetEnvironmentVariableA("DEFJAM_LOG_DIR", dir, sizeof(dir)) ? dir : "logs");
+    return folder;
+#endif
+}
+
+/* A log's name from its time on ("20261229-094113.log.err"): these sort by time. NULL: not a run's log. */
+static const char *log_stamp(const char *name)
+{
+    if (!strncmp(name, "run-", 4)) return name + 4;
+#if !defined(_WIN32)
+    if (!strncmp(name, "play-", 5)) return name + 5;
+#endif
+    return NULL;
+}
+
+static const char *file_name(const char *path)
+{
+    const char *p, *name = path;
+    for (p = path; *p; p++) if (*p == '\\' || *p == '/') name = p + 1;
+    return name;
+}
+
+/* The newest log that is not this run's own, and older than below if that names one. Its name; 0: none. */
+static int newest_log(const char *below, char *best, int size)
+{
+    char own[MAX_PATH + 8] = "", pattern[MAX_PATH + 16], when[40];
+    WIN32_FIND_DATAA fd;
+    HANDLE find;
+    best[0] = 0;
+    if (!own_log(own, sizeof(own))) own[0] = 0;
+    snprintf(pattern, sizeof(pattern), "%s*.log.err", log_folder());
+    find = FindFirstFileA(pattern, &fd);
+    if (find == INVALID_HANDLE_VALUE) return 0;
+    do {
+        if (_stricmp(fd.cFileName, file_name(own)) == 0 || !bug_report_log_time(fd.cFileName, when, sizeof(when))) continue;
+        if (below && below[0] && strcmp(log_stamp(fd.cFileName), log_stamp(below)) >= 0) continue;
+        if (!best[0] || strcmp(log_stamp(fd.cFileName), log_stamp(best)) > 0) snprintf(best, size, "%s", fd.cFileName);
+    } while (FindNextFileA(find, &fd));
+    FindClose(find);
+    return best[0] != 0;
+}
+
+int bug_report_log_time(const char *name, char *out, int size)
+{
+    static const char *const months[] = { "Jan", "Feb", "Mar", "Apr", "May", "Jun", "Jul", "Aug", "Sep", "Oct", "Nov", "Dec" };
+    unsigned y, mo, d, h, mi, s;
+    int end = 0;
+    if ((name = log_stamp(name)) == NULL) return 0;
+    if (sscanf(name, "%4u%2u%2u-%2u%2u%2u%n", &y, &mo, &d, &h, &mi, &s, &end) != 6 || end != 15 ||
+        _stricmp(name + end, ".log.err") || mo < 1 || mo > 12 || d < 1 || d > 31 || h > 23 || mi > 59) return 0;
+    snprintf(out, size, "%u %s %u, %02u:%02u", d, months[mo - 1], y, h, mi);
+    return 1;
+}
+
+/* Whether a piece of a log holds text: the first `bytes` (from the start) or the last ones (from the end). */
+static int log_has(const char *path, const char *text, DWORD bytes, int from_end)
+{
+    HANDLE h = CreateFileA(path, GENERIC_READ, FILE_SHARE_READ | FILE_SHARE_WRITE, NULL, OPEN_EXISTING, 0, NULL);
+    size_t n = strlen(text);
+    LARGE_INTEGER size, at;
+    DWORD got = 0, i;
+    int found = 0;
+    char *piece;
+    if (h == INVALID_HANDLE_VALUE) return 0;
+    piece = (char *)malloc(bytes);
+    if (piece && GetFileSizeEx(h, &size)) {
+        at.QuadPart = from_end && size.QuadPart > (LONGLONG)bytes ? size.QuadPart - bytes : 0;
+        if (SetFilePointerEx(h, at, NULL, FILE_BEGIN) && ReadFile(h, piece, bytes, &got, NULL))
+            for (i = 0; i + n <= got && !found; i++) found = piece[i] == text[0] && memcmp(piece + i, text, n) == 0;
+    }
+    free(piece);
+    CloseHandle(h);
+    return found;
+}
+
+/* The game's own USB controller comes up as soon as the game runs (ohci.c, some 30 KB into a log); a start that stayed
+ * in the launcher never writes the line. Forty runs back at most. */
+#define SESSION_MARK "[OHCI0] operational after"
+#define SESSION_HEAD (4u << 20)
+int bug_report_last_session(BugReportSession *out)
+{
+    char below[64] = "", best[64], path[MAX_PATH + 96];
+    int tries;
+    memset(out, 0, sizeof(*out));
+    for (tries = 0; tries < 40 && newest_log(below, best, sizeof(best)); tries++) {
+        snprintf(path, sizeof(path), "%s%s", log_folder(), best);
+        if (strlen(path) < sizeof(out->path) && log_has(path, SESSION_MARK, SESSION_HEAD, 0)) {
+            snprintf(out->path, sizeof(out->path), "%s", path);
+            bug_report_log_time(best, out->when, sizeof(out->when));
+            out->crashed = log_has(path, "[CRASH]", 1u << 20, 1);
+            snprintf(path, sizeof(path), "%s%s.hang", log_folder(), best);
+            out->froze = GetFileAttributesA(path) != INVALID_FILE_ATTRIBUTES;
+            return 1;
+        }
+        snprintf(below, sizeof(below), "%s", best);
+    }
+    return 0;
 }
 
 /* The run before this one, if it ended in a crash report (main.c) not offered yet. Logs are
@@ -587,47 +721,18 @@ int bug_report_last_was_hang(void) { return g_last_was_hang; }
 
 int bug_report_last_crash(char *out, int size)
 {
-    WIN32_FIND_DATAA fd;
-    HANDLE find = FindFirstFileA("logs\\run-*.log.err", &fd);
-    char own[MAX_PATH + 8], best[MAX_PATH] = "", path[MAX_PATH + 16], *tail;
-    const char *own_name = NULL;
-    HANDLE h;
-    LARGE_INTEGER size_, at;
-    DWORD got = 0;
-    int crashed = 0;
-    if (find == INVALID_HANDLE_VALUE) return 0;
-    if (own_log(own, sizeof(own))) own_name = strrchr(own, '\\') ? strrchr(own, '\\') + 1 : own;
-    do {
-        if (own_name && _stricmp(fd.cFileName, own_name) == 0) continue;
-        if (strcmp(fd.cFileName, best) > 0) snprintf(best, sizeof(best), "%s", fd.cFileName);
-    } while (FindNextFileA(find, &fd));
-    FindClose(find);
-    if (!best[0]) return 0;
-    snprintf(path, sizeof(path), "logs\\%s.seen", best);
-    if (GetFileAttributesA(path) != INVALID_FILE_ATTRIBUTES) return 0;
+    char best[64], path[MAX_PATH + 96], mark[MAX_PATH + 104];
+    if (!newest_log(NULL, best, sizeof(best))) return 0;
+    snprintf(path, sizeof(path), "%s%s", log_folder(), best);
+    if (strlen(path) >= (size_t)size) return 0;
+    snprintf(mark, sizeof(mark), "%s.seen", path);
+    if (GetFileAttributesA(mark) != INVALID_FILE_ATTRIBUTES) return 0;
     /* Build 58: a run the hang watch left marked (hang_watch.c): it froze, and was closed by hand */
-    snprintf(path, sizeof(path), "logs\\%s.hang", best);
-    if (GetFileAttributesA(path) != INVALID_FILE_ATTRIBUTES) {
-        g_last_was_hang = 1;
-        snprintf(out, size, "logs\\%s", best);
-        return 1;
-    }
-    snprintf(path, sizeof(path), "logs\\%s", best);
-    h = CreateFileA(path, GENERIC_READ, FILE_SHARE_READ | FILE_SHARE_WRITE, NULL, OPEN_EXISTING, 0, NULL);
-    if (h == INVALID_HANDLE_VALUE) return 0;
-    tail = (char *)malloc((1 << 20) + 1);
-    if (tail && GetFileSizeEx(h, &size_)) {
-        at.QuadPart = size_.QuadPart > (1 << 20) ? size_.QuadPart - (1 << 20) : 0;
-        if (SetFilePointerEx(h, at, NULL, FILE_BEGIN) && ReadFile(h, tail, 1 << 20, &got, NULL)) {
-            DWORD i;
-            for (i = 0; i + 7 <= got && !crashed; i++)
-                crashed = memcmp(tail + i, "[CRASH]", 7) == 0;
-        }
-    }
-    free(tail);
-    CloseHandle(h);
-    if (crashed) snprintf(out, size, "%s", path);
-    return crashed;
+    snprintf(mark, sizeof(mark), "%s.hang", path);
+    g_last_was_hang = GetFileAttributesA(mark) != INVALID_FILE_ATTRIBUTES;
+    if (!g_last_was_hang && !log_has(path, "[CRASH]", 1u << 20, 1)) return 0;
+    snprintf(out, size, "%s", path);
+    return 1;
 }
 
 void bug_report_crash_seen(const char *log_path)
@@ -653,6 +758,9 @@ void bug_report_note_drop(void) {}
 void bug_report_add_note(const char *note) { (void)note; }
 int bug_report_busy(void) { return 0; }
 int bug_report_f9(void) { return 0; }
+void bug_report_hold_hint(int on) { (void)on; }
+int bug_report_log_time(const char *name, char *out, int size) { (void)name; (void)out; (void)size; return 0; }
+int bug_report_last_session(BugReportSession *out) { out->path[0] = 0; return 0; }
 int bug_report_last_crash(char *out, int size) { (void)out; (void)size; return 0; }
 int bug_report_last_was_hang(void) { return 0; }
 void bug_report_crash_seen(const char *log_path) { (void)log_path; }

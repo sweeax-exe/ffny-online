@@ -97,6 +97,9 @@ typedef char heap_fits_page_track[HEAP_PAGES_MAX <= PT_MAX_PAGES && PAGE == PT_P
  * the end, which sets "done", and sub_0001AB20 (asked every update by who ordered it) takes the result. The load itself is
  * one of 0x80 objects of 0x30 bytes in the block at [0x3C9100], named by the request's low byte. */
 #define LOADS       0x003319A0u
+#define SCREENS     0x003B37A0u     /* the menu screens, 0x110 bytes each: +0 state, +8 name, +0x108 the load's request */
+#define SCREEN_BYTES 0x110u
+#define SCREEN_NOW  0x002EAB4Cu     /* the index of the one being loaded, 0xFFFFFFFF: none */
 #define LOADS_N     32
 #define LOAD_BYTES  0x14u
 #define LOAD_OBJECTS 0x003C9100u
@@ -1508,7 +1511,7 @@ static void mark_words(const uint32_t *w, size_t n)
             unsigned mid = (lo + hi) / 2;
             if (v < s_kept[mid].lo) hi = mid;
             else if (v >= s_kept[mid].hi) lo = mid + 1;
-            else { s_kept[mid].ref = 1; break; }
+            else { if (!s_kept[mid].ref) s_kept[mid].ref = 1; break; }
         }
     }
 }
@@ -1526,6 +1529,23 @@ static void mark_range(uint32_t lo, uint32_t hi)
             mark_words((const uint32_t *)XBOX_PTR(a), (end - a) / 4);
         a = end;
     }
+}
+
+/* ref: 0 nobody names it, 1 named, 2 named and what it names is marked too. A kept block alone keeps nothing (two dead
+ * ones that name each other go), but one the game still names keeps what lies behind it: the ambience handle [0x33EBC4]
+ * names a 0x10-byte object whose first word is the engine's sound object. Both were made in a step a rollback went back
+ * over, so both were kept; the scan found the first and gave the second away, and the next ambience (sub_00034FD0)
+ * released what had become another's memory (crash 3b7f68 of build 130, sub_0013A430; rollback-sound-crashes.md). */
+static void mark_behind_kept(void)
+{
+    unsigned k, more = 1;
+    while (more)
+        for (k = 0, more = 0; k < s_nkept; k++) {
+            if (s_kept[k].ref != 1) continue;
+            s_kept[k].ref = 2;
+            mark_words((const uint32_t *)XBOX_PTR(s_kept[k].lo), (s_kept[k].hi - s_kept[k].lo) / 4u);
+            more = 1;
+        }
 }
 
 static void release_kept_arena(void)
@@ -1561,6 +1581,7 @@ static void release_kept_arena(void)
             if (s_blk[i].addr + s_blk[i].size > at) at = s_blk[i].addr + s_blk[i].size;
         }
         mark_range(at, GUEST_WINDOW_HI);
+        mark_behind_kept();
     }
     LeaveCriticalSection(&s_arena_cs);
     for (k = 0; k < n; k++)
@@ -1724,9 +1745,13 @@ static double clock_ms(ULONG64 from);
  *   saves; objects put back under it dropped out of the list (24 of 128 in one fight), and with none left no load starts.
  * - The music's loads (+0x12, only the audio code orders those) belong to a director the saves leave out: they are not
  *   waited for by a save, and a step back carries their entries over as they are.
+ * - A menu screen's file (sub_00181BF0, `screens\<name>.big`) is not in the table: its request lies with the screen. Waited
+ *   for in the same way. Ordered in a step that then went back, screens/beloader.big was read over the venue's weapons
+ *   (docs/research/rollback-async-loads.md, 7). Once the match is decided rollback ends at such an order (netplay.c).
  * RECOMP_ROLLBACK_LOAD_WAIT=0 (tests): all as it was before. */
 static uint32_t s_pool_lo, s_pool_hi;
-static struct { uint32_t request; int late; } s_load[LOADS_N];
+#define SCREEN_LOAD LOADS_N              /* after the table's entries: the menu screen being loaded */
+static struct { uint32_t request; int late; } s_load[LOADS_N + 1];
 static struct { unsigned waited[2], given_up, dead, orphans, told, free0; double ms[2], longest[2]; } s_loads;
 static uint8_t s_music_load[LOADS_N][LOAD_BYTES];
 static unsigned s_music_loads;
@@ -1741,12 +1766,31 @@ static int loads_rule(void)
     return on;
 }
 
-static int load_is_music(int i) { return MEM8(LOADS + (uint32_t)i * LOAD_BYTES + 0x12u) != 0; }
+static int load_is_music(int i) { return i != SCREEN_LOAD && MEM8(LOADS + (uint32_t)i * LOAD_BYTES + 0x12u) != 0; }
+
+/* The request of the menu screen being loaded (one at a time), 0: none. */
+static uint32_t screen_request(void)
+{
+    uint32_t base = MEM32(SCREENS), at = MEM32(SCREEN_NOW);
+    if (at >= 1024u || base < HEAP_LO || base >= HEAP_HI) return 0;
+    at = base + at * SCREEN_BYTES + 0x108u;
+    return at < HEAP_HI ? MEM32(at) : 0;
+}
+
+/* The file layer is not done with it: the load's object still names a lower request (sub_001E6960 reads the same). */
+static int screen_running(uint32_t request)
+{
+    uint32_t object = MEM32(LOAD_OBJECTS) + (request & 0xFFu) * LOAD_OBJECT_BYTES;
+    if (!request || object < HEAP_LO || object + LOAD_OBJECT_BYTES > HEAP_HI) return 0;
+    return MEM32(object) == request && MEM32(object + 0x1Cu) != 0;
+}
+
+int rollback_screen_loads(void) { return screen_request() != 0; }
 
 static int load_pending(int i)
 {
-    uint32_t e = LOADS + (uint32_t)i * LOAD_BYTES, request = MEM32(e);
-    if (!request || MEM8(e + 0x11u)) { s_load[i].request = 0; s_load[i].late = 0; return 0; }
+    uint32_t e = LOADS + (uint32_t)i * LOAD_BYTES, request = i == SCREEN_LOAD ? screen_request() : MEM32(e);
+    if (i == SCREEN_LOAD ? !screen_running(request) : !request || MEM8(e + 0x11u)) { s_load[i].request = 0; s_load[i].late = 0; return 0; }
     if (s_load[i].request != request) { s_load[i].request = request; s_load[i].late = 0; }
     return s_load[i].late != 2;
 }
@@ -1777,7 +1821,7 @@ static int loads_finish(int back)
     double ms = 0;
     if (!loads_rule()) return 0;
     for (;;) {
-        for (i = running = fresh = 0; i < LOADS_N; i++) {
+        for (i = running = fresh = 0; i <= SCREEN_LOAD; i++) {
             if (!load_pending(i) || (!back && load_is_music(i))) continue;
             running++;
             if (!s_load[i].late || back) fresh++;
@@ -1798,7 +1842,7 @@ static int loads_finish(int back)
                     (long)s_saves);
     }
     if (!running) return 0;
-    for (i = running = 0; i < LOADS_N; i++) {
+    for (i = running = 0; i <= SCREEN_LOAD; i++) {
         if (!load_pending(i) || load_is_music(i)) continue;
         if (!s_load[i].late || back) {
             s_load[i].late = load_alive(s_load[i].request) ? 1 : 2;
@@ -3386,6 +3430,7 @@ int rollback_ready(void) { return 0; }
 int rollback_save(int slot) { (void)slot; return -1; }
 int rollback_load(int slot) { (void)slot; return -1; }
 void rollback_reset(void) {}
+int rollback_screen_loads(void) { return 0; }
 void rollback_watch_blazin(void) {}
 void rollback_unbind_textures(void) {}
 int rollback_device_bindings(void) { return 0; }

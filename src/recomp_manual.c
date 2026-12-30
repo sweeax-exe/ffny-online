@@ -22,6 +22,7 @@
 #include <stdint.h>
 #include <string.h>
 #include <stdlib.h>
+#include "hooks/fighter_moves.h"
 #include "host.h"
 
 /* The generated register model: MEM8/16/32, XBOX_PTR, and the guest registers
@@ -95,6 +96,7 @@ void sub_001A50B0_enter(void)
  * called directly): it stops at the retail items. The other container methods come through
  * recomp_lookup_manual (item_ext_lookup). */
 #include "hooks/item_ext.h"
+#include "hooks/speech_files.h"
 extern void sub_000148B0_gen(void);
 void sub_000148B0(void)
 {
@@ -253,6 +255,7 @@ void sub_00087700_enter(void)
     defjam_test_step();
     netplay_on_step();
     if (combo_log_on()) combo_log_step();
+    fighter_moves_step();       /* RECOMP_MOVES_TRACE and the tests' position help only */
     s_ws_hud_live = 1;
     ws_hud_heartbeat();
     if (!ffny_online_locked())
@@ -323,6 +326,10 @@ void sub_001A4D90_enter(void)
 /* The fight's Blazins (sub_001A4D90 tail-jumps here once the records spawned): a new fighter on its template's
  * moves gets its own four Blazins in its record before the body registers them (src/hooks/new_fighters.c). */
 void sub_001A8180_enter(void) { new_fighters_blazins(); }
+/* The loader of a slot's animation bank (thiscall: slot, bank number; the fight's set-up calls it once per slot):
+ * a community fighter with moves of its own gets its own bank (src/hooks/fighter_moves.c). */
+extern void sub_000A02E0_gen(void);
+void sub_000A02E0(void) { fighter_moves_bank_load(sub_000A02E0_gen); }
 /* The match's speech set-up queues each slot's voice banks here (from sub_0003E170 once its per-slot speech rows
  * are written, and from 0x3DE08 / 0x3E0AD): a new fighter's own voice number goes into its row first, so the
  * banks, the intro and the extro are its own (src/hooks/new_fighters.c, fighter_voice.h). Audio only. */
@@ -336,6 +343,14 @@ void sub_0003E170(void)
     new_fighters_voice_setup(0);
     sub_0003E170_8w();
     new_fighters_voice_setup(1);
+}
+/* sub_0001D1F0 (cdecl (player, stream in memory, ..), returns al): a speech line plays, one from the audio code's work
+ * buffer only when it is whole (src/hooks/speech_files.c). 1 as for a player that is not open: the callers go on. */
+extern void sub_0001D1F0_gen(void);
+void sub_0001D1F0(void)
+{
+    if (!speech_may_play(MEM32(g_esp + 8u))) { g_eax = 1; g_esp += 4; return; }
+    sub_0001D1F0_gen();
 }
 /* A bank line's place in its .dat (cdecl: bank header, entry index, out offset, out size): which line of which
  * voice plays (RECOMP_SPEECH_LOG=1; always for a new fighter's own voice). */
@@ -2755,6 +2770,8 @@ recomp_func_t recomp_lookup_manual(uint32_t xbox_va)
         return netplay_crowd_update;
     if (xbox_va == 0x0011EC80u)         /* the mixer's stream packet callback: released chunks */
         return stream_retire_guard;
+    if (xbox_va == 0x0001AA10u)         /* a background load is done: a speech file that is not there (speech_files.c) */
+        return speech_load_done;
     if (xbox_va == 0x00137010u)         /* the sound engine's commands: silent while steps re-run */
         return netplay_sound_command;
     if (netplay_sound_handler(xbox_va))  /* and the audio subsystem's bus handlers */

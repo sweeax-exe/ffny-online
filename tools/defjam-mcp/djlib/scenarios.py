@@ -1873,6 +1873,19 @@ def turf(timeout=None, relay_port=27900, off=False, lock_timeout=None, log=None,
 
 # ---- offline --------------------------------------------------------------------------------------
 
+REWARDS = "[FUNCCALL] Game.UpdateMatchRewardsPoints()"      # a fight's reward screen, accepted: that fight is finished
+
+
+def offline_refuses(matches, fast_ko, summary=True):
+    """Why offline cannot play so many fights in a row, None when it can."""
+    if matches < 1:
+        return "matches %d: at least 1" % matches
+    if matches > 1 and not (fast_ko and summary):
+        return ("matches %d needs a fast KO and the summary: Rematch comes after the reward screen, which shows only when "
+                "the first fighter wins" % matches)
+    return None
+
+
 def offline(type=0, venue=1, f0=55, f1=22, cpu=True, bot=None, fast_ko=600, turbo=False, timeout=420,
             extra_env=None, lock_timeout=None, log=None, fixture=None, keep_roots=False, summary=True,
             shots_every=0, shots_from=6, matches=1):
@@ -1881,7 +1894,11 @@ def offline(type=0, venue=1, f0=55, f1=22, cpu=True, bot=None, fast_ko=600, turb
     virtual pad plays it). fast_ko: the knockout step (0: fight it out). Ends after the summary.
     shots_from: the first fight capture this many seconds after the match starts (the start countdown
     is over by 6 s; 0.5 catches its 3). matches: more than 1 plays Rematches from the results menu (the first
-    fighter has to win: a lost match shows no reward screen); the result is the first match's."""
+    fighter has to win: a lost match shows no reward screen); the result is the first match's, and fewer
+    finished fights than asked for are a failure."""
+    refused = offline_refuses(matches, fast_ko, summary)
+    if refused:
+        raise ValueError(refused)
     t0 = time.time()
     s = copies.Session("offline", lock_timeout=lock_timeout, log=log, keep_roots=keep_roots).open()
     result = {"scenario": "offline", "ok": False,
@@ -1897,8 +1914,10 @@ def offline(type=0, venue=1, f0=55, f1=22, cpu=True, bot=None, fast_ko=600, turb
             tail.append(h.raw_stages(["game.getmatchsummary(=a@4+3x12"]))
         if matches > 1:
             tail = [rematch_tail(matches, False)]
-        env = {"RECOMP_AUTOMATCH": spec, "RECOMP_SCRIPT_ANCHOR": TITLE_ANCHOR,
-               "RECOMP_PAD_SCRIPT": h.build_pad_script(stages, ",".join(tail))}
+        # a first-time help card holds a fight's start until A; without presses in the fight a rematch stood there
+        env = {"RECOMP_TEST_HELP_CARDS_SEEN": "1"} if matches > 1 else {}
+        env.update({"RECOMP_AUTOMATCH": spec, "RECOMP_SCRIPT_ANCHOR": TITLE_ANCHOR,
+                    "RECOMP_PAD_SCRIPT": h.build_pad_script(stages, ",".join(tail))})
         if not cpu:
             env.update(VIRTUAL_PAD_ENV)
             env["RECOMP_INPUT_VIRTUAL_PADS"] = "2"
@@ -1929,7 +1948,7 @@ def offline(type=0, venue=1, f0=55, f1=22, cpu=True, bot=None, fast_ko=600, turb
             elif shots_every and shot_at and time.time() >= shot_at and done_at is None:
                 _png(s, 0, "fight-%02d" % len(shots), shots)     # FFNY Studio: a series through the fight
                 shot_at = time.time() + shots_every
-            if done_at is None and (w.count("[FUNCCALL] Game.UpdateMatchRewardsPoints()") >= matches or
+            if done_at is None and (w.count(REWARDS) >= matches or
                                     (not summary and w.count('"event":"match_over"'))):
                 done_at = time.time() + 2
             if done_at and time.time() >= done_at:
@@ -1949,6 +1968,11 @@ def offline(type=0, venue=1, f0=55, f1=22, cpu=True, bot=None, fast_ko=600, turb
             problems.append("no result")
         if summary and o["result"] and not o["rewards"]:
             problems.append("summary not accepted (no UpdateMatchRewardsPoints)")
+        if matches > 1:
+            finished = text.count(REWARDS)
+            result["fights"] = {"asked": matches, "finished": finished}
+            if finished < matches:
+                problems.append("only %d of %d fights finished" % (finished, matches))
         if o["crashes"]:
             problems += [cr[0] for cr in o["crashes"]]
         if not c.alive() and c.proc.returncode not in (None, 1) and not o["crashes"]:

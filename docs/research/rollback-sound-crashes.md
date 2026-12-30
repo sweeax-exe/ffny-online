@@ -258,3 +258,21 @@ rollbacks); crashes left: early in a fight a dynamic load (`sub_0010AC20` from `
 whose buffer the audio subsystem's async loader (`0x1AA99`, another thread) had allocated in the arena a
 moment before (run `run-20261025-154502`; the async-load class of `rollback-async-loads.md`), and occasional
 second-match faults not yet analysed. Rollback ships as an opt-in beta in build 26.
+
+## The ambience handle after a fight (2026-12-29, crash 3b7f68 of build 130)
+
+A player's game crashed at the start of a match in `sub_0013A430`: the ambience (`sub_00034FD0`) releases the sound it
+still holds before it makes a new one, and the sound object was another's memory by then.
+
+* `sub_00034FD0` makes two arena blocks: a 0x10-byte object (`sub_00029680`) and the engine's sound object
+  (`sub_0013A9E0`), which only the first word of the small one names. The small one's address goes into `[0x33EBC4]`, one
+  of the audio globals a load leaves alone (item 3 above).
+* A step back over the step that made them marks both blocks as kept until the fight's end (`forget_frees_since`).
+* The clean-up at the fight's end (`release_kept_arena`) looks for names of the kept blocks in memory, but not inside kept
+  blocks, because two dead ones may name each other. So it found the small object (named by `[0x33EBC4]`) and gave the
+  sound object away. The player's log has that clean-up just before the crash: 31 kept blocks, 6 freed, 25 still named.
+
+What a kept block names is now marked too, once that block is named itself, and so on until nothing is added. Two dead
+blocks that name each other still go. Read from the code and the log, not reproduced in a run. The other places that release
+the handle are not the cause: `sub_0003A340` is silent in re-run steps, `sub_000350C0` and `sub_00035170` have no caller.
+Unit test: `tests/unit/test_rollback_kept_sound_native.py`.

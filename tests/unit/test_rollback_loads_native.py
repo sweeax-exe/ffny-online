@@ -60,6 +60,8 @@ static void fresh(void)
     MEM32(LOAD_OBJECTS) = POOL; MEM32(LOAD_OBJECTS_N) = 128; MEM32(FILE_REQUESTS) = IO;
     fight_loads_begin();
 }
+#define SCREEN_LIST 0x510000u
+static DWORD WINAPI screen_worker(void *p) { Sleep(40); MEM32(POOL + (uint32_t)(intptr_t)p * 0x30u + 0x1Cu) = 0; return 0; }
 static DWORD WINAPI worker(void *p) { Sleep(40); MEM8(entry((int)(intptr_t)p) + 0x11u) = 1; return 0; }
 int main(void)
 {
@@ -99,6 +101,21 @@ int main(void)
     loads_after_back();
     CHECK(MEM32(entry(3)) == 0x704u && MEM32(entry(0)) == 0x111u && MEM32(entry(1)) == 0x709u);
     CHECK(MEM8(entry(1) + 0x11u) == 1 && MEM8(entry(1) + 0x12u) == 1 && MEM32(entry(5)) == 0 && s_loads.orphans == 0);
+    fresh();                                        /* a menu screen's file, outside the table: a save and a step back wait */
+    MEM32(SCREEN_NOW) = 0xFFFFFFFFu; MEM32(SCREENS) = SCREEN_LIST;
+    CHECK(!rollback_screen_loads() && loads_finish(0) == 0 && loads_finish(1) == 0);
+    for (i = 0; i < 2; i++) {
+        MEM32(SCREEN_NOW) = 3; MEM32(SCREEN_LIST + 3u * SCREEN_BYTES + 0x108u) = order(4, 6, 1, 0);
+        MEM32(entry(4)) = 0;
+        CloseHandle(CreateThread(NULL, 0, screen_worker, (void *)(intptr_t)6, 0, NULL));
+        t = copy_clock();
+        CHECK(rollback_screen_loads() && loads_finish((int)i) == 0 && clock_ms(t) >= 20.0 && s_loads.waited[i] == 1);
+        CHECK(rollback_screen_loads());             /* read, but not taken by the game yet */
+    }
+    order(4, 6, 1, 0); MEM32(entry(4)) = 0;         /* one that does not end: neither of the two */
+    CHECK(loads_finish(0) == 1 && loads_finish(1) == 1 && s_loads.dead == 0);
+    MEM32(SCREEN_NOW) = 0xFFFFFFFFu;
+    CHECK(!rollback_screen_loads() && loads_finish(0) == 0);
     fresh();                                        /* the load objects are never put back, what lies beside them is */
     for (i = 0; i < PAGE; i++) { memory[HEAP_LO + i] = 1; memory[HEAP_LO + PAGE + i] = 1; saved[i] = 2; }
     load_page(0, saved); load_page(1, saved);
@@ -150,3 +167,11 @@ def test_a_save_and_a_step_back_ask_first():
     assert save.index('loads_finish(0)') < save.index('memcpy(')
     assert back.index('loads_finish(1)') < back.index('loads_before_back()') < back.index('memcpy(')
     assert back.index('load_page(') < back.index('loads_after_back()')
+
+
+def test_no_step_runs_again_after_a_menu_screen_is_ordered():
+    netplay = (ROOT / 'src/hooks/netplay.c').read_text(encoding='utf-8')
+    update = netplay[netplay.index('\nvoid netplay_on_update(void)\n{'):]
+    rule = update.index('rollback_screen_loads()')
+    assert update.index('N.rb_fought = 1;') < rule < update.index('if (f) rollback_to(f);') < update.index('rollback_to(f0);')
+    assert 'N.rb_fought &&' in update[update.rindex('if (', 0, rule):rule]     # not the last match's phase, at a rematch

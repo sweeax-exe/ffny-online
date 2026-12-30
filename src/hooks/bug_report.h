@@ -2,7 +2,9 @@
  * Copyright (c) 2026 sweeax-exe (FFNY Online) */
 /* Bug reports: the game's log and a picture of the screen, sent to the developers through the
  * account service (server/relay/accounts/reports.go). F9 in the game takes the picture
- * (d3d11_translator.c) and sends both. Windows only, like the account service. */
+ * (d3d11_translator.c) and sends both; both shoulder buttons and both triggers of a pad held for two
+ * seconds do the same (report_chord.h, pc_ui.cpp). The launcher's "Report a bug" sends the last game
+ * session's log. Windows only, like the account service. */
 #pragma once
 
 #ifdef __cplusplus
@@ -35,6 +37,19 @@ int bug_report_busy(void);
 /* F9 pressed: 1 to take the picture and send it now, 0 while the last one is under a minute old
  * or still on its way (a toast says so). */
 int bug_report_f9(void);
+/* The pad's four buttons, before they count as F9: 1 shows "keep holding ...", 0 takes the line away. */
+void bug_report_hold_hint(int on);
+
+/* The launcher's "Report a bug": the newest run before this one in which the game itself ran (a start
+ * that never left the launcher has nothing to tell). 0 when there is none. */
+typedef struct {
+    char path[300];
+    char when[40];      /* "29 Dec 2026, 09:41" */
+    int crashed, froze;
+} BugReportSession;
+int bug_report_last_session(BugReportSession *out);
+/* A log's name as the launcher shows its time ("run-20261229-094113.log.err"); 0 for any other name. */
+int bug_report_log_time(const char *name, char *out, int size);
 
 /* After a crash: the previous run's log, when it ended in a crash report and the launcher has not
  * offered it yet (1, path in out). bug_report_crash_seen marks it offered, sent or not. */

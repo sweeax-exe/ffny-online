@@ -139,6 +139,23 @@ the key and, for a signed-in report, the same account; once; within three hours)
 the box is up sends the report without text (the late box: with what is typed so far). The service keeps
 the line in the report's `info.txt` as `note: ...`; the bot's post shows it as *What's wrong*.
 
+**On Linux and a Mac** F9 sends the log alone: no picture is taken there and no box asks what is wrong (`report_now` in
+`src/hooks/pc_ui.cpp`). The installed game's logs are `play-<time>.log.err` in the folder `DEFJAM_LOG_DIR` names
+(`setup/linux/launcher.sh`, `setup/macos/Launcher`); the search for the last game knows both names. The freeze mark
+(`hang_watch.c`) is Windows only, so a frozen game is not offered there, but *Report a bug* sends its log.
+
+**Without a keyboard** (a Steam Deck has no F9, a Mac laptop needs fn for it): **both shoulder buttons and both
+triggers of one pad held for two seconds** are F9, over every screen (`src/hooks/report_chord.h` is the rule,
+`report_pad_poll` in `src/hooks/pc_ui.cpp` asks the pads once a frame). After one second a line says *Keep
+holding to send a bug report...*; letting go then sends nothing. It fires once per hold, not while a pad button is
+being chosen in the settings nor while the *What's wrong?* box is up. In a fight the four buttons still do what
+they always do.
+
+**Afterwards**: the launcher's **Report a bug**, under the four small buttons, sends the log of the last game with
+one optional line and no picture (kind `session`, or `crash` when that game crashed or froze, which also answers
+the offer after a crash). The window shows when that game started. `bug_report_last_session` skips starts that
+never left the launcher: only a run whose game came up has the line `[OHCI0] operational after`.
+
 ## The pages
 
 | Page | What it has |
@@ -255,6 +272,7 @@ nobody at it (a locked screen, a remote run):
 | `RECOMP_TEST_SOCIAL=<steps>` | With `RECOMP_SOCIAL=on`: the social thread runs these once its lists are loaded, `;` between them: `wait:<s>`, `friend:<name>`, `accept`, `dm:<friend>:<text>`, `global:<region>:<text>`, `remove:<friend>`, `log`; each writes a `[SOCIAL-TEST]` line (`dj.py scenario social`) |
 | `RECOMP_TEST_SOCIAL_UI=<steps>` | The chat window's own steps, `<s>:<action>` from the moment the lists are loaded: `chat=<tab>`, `keyboard=<text>`, `friend=<name>`, `dm=<friend>`, `type=<text>`, `send`, `close` (build 76: `chat=online`, `onlinemenu=<name>`, `crewleave1`: LEAVE CREW pressed once); the overlay captures are then named after the tab (`social-global`, `social-keyboard`, ...) |
 | `RECOMP_TEST_PICTURE_REPORT_SECS=<secs>` | Presses F9 (a picture report) once at that point on the pad script's clock (`RECOMP_SCRIPT_ANCHOR`). Only with `RECOMP_ACCOUNT_SERVER` set, so the report goes to a local service or a closed port. On Windows the picture is the window's, the overlay included (`[REPORT] picture report: the window's picture with the overlay ...`); the game's own frame is what the next frame's `[BATCH]` draws belong to |
+| `RECOMP_LAUNCHER_PAGE=report` | The launcher opens with the *Report a bug* window (pictures) |
 | `RECOMP_TEST_REPORT_NOTE=<text>` | With `RECOMP_ACCOUNT_SERVER` set: once F9's *What's wrong?* box has been up 1.5 s, types `<text>` into it, a character a frame through the overlay's own input queue, then presses Enter 2.5 s later. `<esc>` presses Esc instead, `<wait>` lets the minute run out. The log says `[REPORT] "What's wrong?" box open ...`, `... box closed (Send): sent with the note` and `[REPORT] note (<n> characters): <text>` |
 | `RECOMP_TEST_PICTURE_REPORT_STEP=<n>` | With `RECOMP_ACCOUNT_SERVER` set: presses F9 once at lockstep step `n` of the first online match (`[REPORT] test: F9 at online step n`); the report goes at once and the note offer follows after the match. `RECOMP_TEST_REPORT_NOTE` then also takes the offer 1.5 s after it shows and types the note into the box |
 | `RECOMP_TEST_REPORT_BODY=<file>` | With `RECOMP_ACCOUNT_SERVER` set: keeps a copy of the report's multipart body (`kind`, `build`, `log`, `picture`, `note`) before it is sent, to read the fields back when the send goes to a closed port |

@@ -37,7 +37,9 @@ The Windows wizard has three steps and an end screen, in FFNY Online's own look 
    to the silent options: **HD textures** (`--hd-textures`, off by default), **Desktop shortcut**
    (off = `--no-desktop-shortcut`), **Missing Windows parts** (`--install-prerequisites`, which lets
    Microsoft's publisher-verified Build Tools installer ask for consent).
-4. **Installing.** Percent, bar and steps from the engine's status, stage and progress files; an
+4. **Installing.** Everything setup runs, compilers included, has a below-normal priority: the build may use the
+   whole processor, and the PC stays usable. An update from the launcher does the same. Percent,
+   bar and steps from the engine's status, stage and progress files; an
    estimate only once the build has run a minute (Ninja's file count, so "about"). **Show details**
    shows the session log; **Cancel** asks first, then stops after the current step (rerun resumes
    verified work). When setup finishes in the background, Windows shows a notification.
