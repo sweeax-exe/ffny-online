@@ -193,9 +193,11 @@ keys are Blazins and must be rows of the Blazin table (table 6, colour 0, rows 0
 PC's djv2.sod holds; build 72, before which a key of any table passed), else the fresh-fighter move
 0x06000033; recipe parts must be keys the game's database has (`(table<<24)|(colour<<16)|row`: a
 table of djv2.sod, a row below its record count, colour below 16 [I]), else the default part (-1);
-the twelve body/face values at most 0xFF. The relay checks the shape (size, version, CRC, name,
+the twelve body/face values inside what the create menu writes (`LOOK_RANGE`: skin tone 0..5, height
+67..79, values 2 and 4 always 3, the others 1..8; anything else stopped the fight at load,
+`sub_00098EE0`), else a default. The relay checks the shape (size, version, CRC, name,
 archetype, first style, flag), the stat limits (build 46) and, since build 74, the parts' ranges: move keys
-in the Blazin table, body values at most 0xFF, parts -1 or a table below 64 and a colour below 16
+in the Blazin table, body values inside the same ranges, parts -1 or a table below 64 and a colour below 16
 (`server/relay/record_stats.go`, `RecordPartsRefused`; it has no djv2.sod, so not the rows).
 
 **The database the check reads (build 74).** djv2.sod (table sizes) and fighter.xml (archetype names, for

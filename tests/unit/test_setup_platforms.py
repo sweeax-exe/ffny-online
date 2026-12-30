@@ -47,7 +47,7 @@ def test_without_the_switch_nothing_of_it_is_compiled():
         assert word not in ui, word
         assert word in read('src/hooks/pc_ui.cpp'), word
     assert 'FFNY Online  \\xC2\\xB7  build %d' in ui
-    assert 'play_h = 64, row_y = 578, legal_y = 648;' in ui        # the left column as it was
+    assert 'play_h = 64, row_y = 578, report_y = 622, report_h = 30, legal_y = 661;' in ui        # the left column as it was
 
 
 def test_a_platform_that_does_not_run_yet_is_not_ready():

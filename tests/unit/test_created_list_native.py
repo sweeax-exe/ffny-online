@@ -146,6 +146,24 @@ int main(int argc, char **argv)
         printf("\n");
         return 0;
     }
+    if (argc > 2 && !strcmp(argv[1], "look")) {   /* body and face values 0.. = argv[2..], checked */
+        static uint8_t p[0x5950];
+        uint8_t rec[CP_REC_LEN], ok[CP_REC_LEN];
+        int i;
+        memcpy(p + 0xC, "LOOK", 4);
+        p[0x143] = 98; p[0x140] = 1; p[0x141] = p[0x142] = 0xFF; p[0x13C] = 3; p[0x4D8A] = 1;
+        memset(p + 0x5564, 0xFF, 0x98);
+        for (i = 0; i + 2 < argc && i < 12; i++) {
+            unsigned v = (unsigned)strtoul(argv[2 + i], NULL, 10);
+            memcpy(p + 0x5564 + 4 * i, &v, 4);
+        }
+        cp_record_from_profile(p, rec);
+        if (!cp_record_sanitize(rec, ok)) { printf("look|0\n"); return 0; }
+        printf("look|1");
+        for (i = 0; i < 12; i++) { unsigned v; memcpy(&v, ok + 1 + 0x69 + 4 * i, 4); printf("|%u", v); }
+        printf("|%d\n", cp_record_sealed(ok));
+        return 0;
+    }
     if (argc > 13 && !strcmp(argv[1], "stats")) {   /* base[0..5] bonus[0..5] (argv[2..13]), checked */
         static uint8_t p[0x5950];
         uint8_t rec[CP_REC_LEN], ok[CP_REC_LEN];
@@ -525,6 +543,18 @@ def recipe(exe, cwd, *parts):
     row = run(exe, cwd, {}, 'recipe', *parts)['recipe'][0]
     assert row[0] == '1'
     return row[1:]
+
+
+@pytest.mark.parametrize('given,kept', [
+    ('2 6 3 74 3 4 4 8 1 4 2 3', None),                       # a real fighter (created-fighter-online.md)
+    ('0 1 3 67 3 1 1 1 1 1 1 1', None), ('5 8 3 79 3 8 8 8 8 8 8 8', None),    # the menu's ends
+    ('6 9 4 80 0 9 9 9 9 9 9 9', '2 1 3 74 3 4 1 1 1 1 1 1'),
+    ('128 0 0 66 255 0 0 0 0 0 0 0', '2 1 3 74 3 4 1 1 1 1 1 1'),
+    ('4294967295 6 3 74 3 4 4 8 1 4 2 4294967295', '2 6 3 74 3 4 4 8 1 4 2 1'),
+])
+def test_look_stays_inside_the_create_menu(exe, tmp_path, given, kept):
+    row = run(exe, tmp_path, {}, 'look', *given.split())['look'][0]
+    assert row == ['1', *(kept or given).split(), '1']
 
 
 def test_recipe_parts_against_the_database(exe, tmp_path):

@@ -270,6 +270,15 @@ int cp_move_key_ok(uint32_t key)
 
 static int32_t clamp32(int32_t v, int32_t lo, int32_t hi) { return v < lo ? lo : v > hi ? hi : v; }
 
+/* What the create menu writes into the twelve body and face values: lowest, highest, and what a value outside
+ * becomes. The game takes them unchecked: 0 is the row of a table with six entries (0x2A4B84, sub_00098EE0),
+ * 5 to 11 are the number in a file name (V2CP_541 to _581) of which eight exist, 3 is the height in inches. The
+ * relay refuses a record outside them (record_stats.go, recipeBodyRange). */
+static const uint8_t LOOK_RANGE[12][3] = {
+    {0, 5, 2}, {1, 8, 1}, {3, 3, 3}, {67, 79, 74}, {3, 3, 3}, {1, 8, 4},
+    {1, 8, 1}, {1, 8, 1}, {1, 8, 1}, {1, 8, 1}, {1, 8, 1}, {1, 8, 1},
+};
+
 int cp_record_sanitize(const uint8_t in[CP_REC_LEN], uint8_t out[CP_REC_LEN])
 {
     uint8_t *p;
@@ -310,7 +319,9 @@ int cp_record_sanitize(const uint8_t in[CP_REC_LEN], uint8_t out[CP_REC_LEN])
         if (!cp_move_key_ok(rd32(p + R_MOVES + 4 * i))) wr32(p + R_MOVES + 4 * i, DEFAULT_MOVE);
     for (i = 0; i < 38; i++) {
         uint32_t v = rd32(p + R_RECIPE + 4 * i);
-        if (i < 12) { if (v > 0xFF) wr32(p + R_RECIPE + 4 * i, 0); }      /* body and face values */
+        if (i < 12) {                                                     /* body and face values */
+            if (v < LOOK_RANGE[i][0] || v > LOOK_RANGE[i][1]) wr32(p + R_RECIPE + 4 * i, LOOK_RANGE[i][2]);
+        }
         else if (v != 0xFFFFFFFFu && !key_ok(v)) wr32(p + R_RECIPE + 4 * i, 0xFFFFFFFFu);
     }
     seal(out);
