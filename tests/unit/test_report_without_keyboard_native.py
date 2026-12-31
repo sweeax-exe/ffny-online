@@ -93,6 +93,8 @@ def built(tmp_path_factory):
     cc = shutil.which('cl') if WINDOWS else shutil.which('clang') or shutil.which('cc')
     if not cc:
         pytest.skip('needs MSVC' if WINDOWS else 'no C compiler on PATH')
+    if not WINDOWS and not (ROOT / 'tools/xboxrecomp/src/platform/win32_compat.h').is_file():
+        pytest.skip('tools/xboxrecomp is not checked out')
     for name, text, libs in (('chord', CHORD, []), ('session', SESSION, ['bcrypt.lib', 'kernel32.lib'])):
         (tmp / (name + '.c')).write_text(text, encoding='utf-8')
         if WINDOWS:
